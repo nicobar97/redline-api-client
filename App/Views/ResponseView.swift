@@ -36,8 +36,7 @@ struct ResponseView: View {
                     .frame(maxHeight: 120)
                 }
                 ScrollView {
-                    Text(pretty ? prettyBody(result) : result.bodyText)
-                        .font(.system(size: 11, design: .monospaced))
+                    Text(SyntaxHighlighter.highlight(displayBody(result), language: displayLanguage(result)))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(DS.gutter)
@@ -72,6 +71,11 @@ struct ResponseView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Text("\(result.body.count) bytes")
                     .font(.caption).foregroundStyle(.secondary)
+                Text(displayLanguage(result).rawValue)
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, DS.space2).padding(.vertical, 2)
+                    .background(.quaternary.opacity(0.6), in: Capsule())
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Button {
                     pretty.toggle()
@@ -106,5 +110,15 @@ struct ResponseView: View {
             return json.serialized()
         }
         return result.bodyText
+    }
+
+    private func displayBody(_ result: ExecutionResult) -> String {
+        pretty ? prettyBody(result) : result.bodyText
+    }
+
+    private func displayLanguage(_ result: ExecutionResult) -> SyntaxLanguage {
+        if pretty, (try? JSONValue.parse(result.body)) != nil { return .json }
+        let contentType = result.headers.first(where: { $0.name.lowercased() == "content-type" })?.value
+        return SyntaxLanguage.detect(contentType: contentType, text: displayBody(result))
     }
 }

@@ -10,8 +10,8 @@ Design bar: native macOS, Liquid Glass (macOS 26/27), one spacing scale.
       reopen old responses, compare. (brief §3.3)
 - [ ] 🔴 **Undo/redo for Overlay edits** — typed edit commands with an undo stack;
       ⌘Z / ⌘⇧Z in the editor. (brief §8)
-- [ ] 🟠 **Request tabs** — several open requests side by side (Postman-style tab bar
-      above the editor), middle-click close, ⌘W.
+- [x] 🟠 **Request tabs** — done: scrollable glass tab bar, close/close-others/close-all,
+      unsaved-draft confirmation, ⌘W/⌘S/⌘⇧N.
 - [ ] 🟠 **Response validation against the contract** — validate the last response
       body against the declared response schema; show pass/fail + diffs in Responses.
 - [ ] 🟠 **Schema-driven body editor** — generate example from JSON Schema, form mode
@@ -21,11 +21,14 @@ Design bar: native macOS, Liquid Glass (macOS 26/27), one spacing scale.
 - [ ] 🟠 **External `$ref` resolution policy** — explicit fetch/cache/version with
       SSRF guards; show unresolved refs in diagnostics with a resolve action.
 - [ ] 🟠 **cURL import** — paste a cURL command → draft request (export already done).
-- [ ] 🟡 **Drag & drop** — reorder collections/folders/requests; drop a file on the
-      window to import; drag requests between collections.
+- [x] 🟡 **Drag & drop** — done for requests/drafts/folders between collections and
+      folders with drop indicators and reorder-before-row. Still open: drop a file on
+      the window to import; drag whole collections.
+- [x] 🟡 **Syntax highlighting** — done: JSON/YAML/XML-HTML tokenizer, semantic colors,
+      language badge in response header.
 - [ ] 🟡 **Search in response body** + JSON tree view with collapse/search.
-- [ ] 🟡 **Keyboard navigation** — ↑/↓ through sidebar requests, ⌘F focuses filter,
-      ⌘1…⌘6 switch editor tabs.
+- [x] 🟡 **Keyboard navigation** — native List selection gives ↑/↓ + type-select.
+      Still open: ⌘F focuses filter, ⌘1…⌘6 switch editor tabs.
 - [ ] 🟡 **App icon + launch assets**; deeper Liquid Glass pass on sheets and the
       Settings window; consider `.containerBackground` glass for the sidebar column.
 - [ ] 🟡 **Multiple workspaces** + switcher; workspace export/import (zip of store).

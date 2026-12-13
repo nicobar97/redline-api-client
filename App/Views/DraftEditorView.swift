@@ -81,6 +81,16 @@ struct DraftEditorView: View {
                 .font(.title3.weight(.semibold))
                 .onSubmit { model.updateDraft(draft.id) { $0.name = nameDraft } }
             Spacer()
+            if model.activeDraftIsDirty {
+                Button {
+                    model.saveDraft(draft.id)
+                } label: {
+                    Label("Save", systemImage: "square.and.arrow.down")
+                        .font(.caption)
+                }
+                .buttonStyle(.bordered)
+                .help("Save draft to collection (⌘S)")
+            }
             if model.isExecuting { ProgressView().controlSize(.small) }
             Menu {
                 Button("Duplicate") {
@@ -159,6 +169,7 @@ struct DraftEditorView: View {
             })
             .font(.system(.body, design: .monospaced))
             .scrollContentBackground(.hidden)
+            .writingToolsBehavior(.disabled)
             .frame(minHeight: 180)
             .contentCard()
         }

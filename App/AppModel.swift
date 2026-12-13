@@ -21,6 +21,28 @@ final class AppModel: ObservableObject {
     @Published var selectedOperationId: String?
     @Published var selectedDraftId: String?
 
+    // Open-request tab bar
+    @Published var openTabs: [RequestTab] = []
+    @Published var activeTabId: String?
+    @Published var dirtyDraftIds: Set<String> = []
+    @Published var pendingClose: PendingClose?
+
+    enum PendingClose: Equatable {
+        case single(String)
+        case others(String)
+        case all
+    }
+
+    struct RequestTab: Identifiable, Equatable {
+        enum Kind: Equatable {
+            case operation(sourceId: String, method: String, path: String)
+            case draft(String)
+        }
+        let id: String
+        let kind: Kind
+        let collectionId: String
+    }
+
     // Client data
     @Published var clientData: ClientData
     @Published var selectedCollectionId: String?
@@ -103,6 +125,7 @@ final class AppModel: ObservableObject {
         selectedCollectionId = id
         selectedOperationId = nil
         selectedDraftId = nil
+        activeTabId = nil
         lastExecution = nil
         let sourceId = currentCollection?.sourceId
         selectedSourceId = sourceId
@@ -634,10 +657,142 @@ final class AppModel: ObservableObject {
         selectCollection(collection.id)
     }
 
-    func addFolder(named name: String, toCollection collectionId: String) {
+    func addFolder(named name: String, toCollection collectionId: String, parentFolderId: String? = nil) {
         guard let i = clientData.collections.firstIndex(where: { $0.id == collectionId }) else { return }
-        clientData.collections[i].items.append(.folder(ClientData.Collection(name: name)))
+        let folder = ClientData.Collection(name: name)
+        if let parentFolderId {
+            clientData.collections[i].items = Self.inserting(.folder(folder), into: clientData.collections[i].items, parentFolderId: parentFolderId)
+        } else {
+            clientData.collections[i].items.append(.folder(folder))
+        }
         saveClientData()
+    }
+
+    static func inserting(_ item: ClientData.Collection.Item, into items: [ClientData.Collection.Item],
+                          parentFolderId: String) -> [ClientData.Collection.Item] {
+        items.map { existing in
+            if case .folder(var c) = existing, c.id == parentFolderId {
+                c.items.append(item)
+                return .folder(c)
+            }
+            if case .folder(let c) = existing {
+                return .folder(ClientData.Collection(id: c.id, name: c.name,
+                                                     items: inserting(item, into: c.items, parentFolderId: parentFolderId),
+                                                     variables: c.variables, secretVariableNames: c.secretVariableNames,
+                                                     sourceId: c.sourceId, pollIntervalMinutes: c.pollIntervalMinutes,
+                                                     lastPolledAt: c.lastPolledAt))
+            }
+            return existing
+        }
+    }
+
+    func renameCollection(_ id: String, to name: String) {
+        guard let i = clientData.collections.firstIndex(where: { $0.id == id }) else { return }
+        clientData.collections[i].name = name
+        saveClientData()
+    }
+
+    func renameFolder(collectionId: String, folderId: String, to name: String) {
+        guard let i = clientData.collections.firstIndex(where: { $0.id == collectionId }) else { return }
+        clientData.collections[i].items = Self.renaming(folderId, in: clientData.collections[i].items, to: name)
+        saveClientData()
+    }
+
+    static func renaming(_ folderId: String, in items: [ClientData.Collection.Item], to name: String) -> [ClientData.Collection.Item] {
+        items.map { item in
+            if case .folder(var c) = item, c.id == folderId {
+                c.name = name
+                return .folder(c)
+            }
+            if case .folder(let c) = item {
+                return .folder(ClientData.Collection(id: c.id, name: c.name,
+                                                     items: renaming(folderId, in: c.items, to: name),
+                                                     variables: c.variables, secretVariableNames: c.secretVariableNames,
+                                                     sourceId: c.sourceId, pollIntervalMinutes: c.pollIntervalMinutes,
+                                                     lastPolledAt: c.lastPolledAt))
+            }
+            return item
+        }
+    }
+
+    /// Deletes a folder and the references inside it (contract data is untouched).
+    func deleteFolder(collectionId: String, folderId: String) {
+        guard let i = clientData.collections.firstIndex(where: { $0.id == collectionId }) else { return }
+        clientData.collections[i].items = Self.removing(folderId, from: clientData.collections[i].items)
+        saveClientData()
+    }
+
+    // MARK: Drag & drop moving of requests/drafts/folders between containers
+
+    func move(_ payload: SidebarDragPayload, toCollection collectionId: String,
+              folderId: String?, beforeItemId: String?) {
+        guard payload.collectionId != collectionId || payload.itemId != folderId else { return }
+        // Extract the item from its current location.
+        var extracted: ClientData.Collection.Item?
+        clientData.collections = clientData.collections.map { collection in
+            var c = collection
+            let (items, found) = Self.extracting(payload.itemId, from: c.items)
+            c.items = items
+            if let found { extracted = found }
+            return c
+        }
+        guard let item = extracted else { return }
+        // Prevent dropping a folder into itself/descendants: extraction already removed
+        // it, so inserting into its own (now gone) subtree is impossible.
+        guard let i = clientData.collections.firstIndex(where: { $0.id == collectionId }) else { return }
+        if let folderId {
+            clientData.collections[i].items = Self.inserting(item, into: clientData.collections[i].items, parentFolderId: folderId, beforeItemId: beforeItemId)
+        } else if let beforeItemId,
+                  let idx = clientData.collections[i].items.firstIndex(where: { $0.id == beforeItemId }) {
+            clientData.collections[i].items.insert(item, at: idx)
+        } else {
+            clientData.collections[i].items.append(item)
+        }
+        saveClientData()
+    }
+
+    static func extracting(_ itemId: String, from items: [ClientData.Collection.Item]) -> ([ClientData.Collection.Item], ClientData.Collection.Item?) {
+        var found: ClientData.Collection.Item?
+        var result: [ClientData.Collection.Item] = []
+        for item in items {
+            if item.id == itemId {
+                found = item
+                continue
+            }
+            if case .folder(let c) = item {
+                let (children, childFound) = extracting(itemId, from: c.items)
+                if let childFound { found = childFound }
+                result.append(.folder(ClientData.Collection(id: c.id, name: c.name, items: children,
+                                                            variables: c.variables, secretVariableNames: c.secretVariableNames,
+                                                            sourceId: c.sourceId, pollIntervalMinutes: c.pollIntervalMinutes,
+                                                            lastPolledAt: c.lastPolledAt)))
+            } else {
+                result.append(item)
+            }
+        }
+        return (result, found)
+    }
+
+    static func inserting(_ item: ClientData.Collection.Item, into items: [ClientData.Collection.Item],
+                          parentFolderId: String, beforeItemId: String?) -> [ClientData.Collection.Item] {
+        items.map { existing in
+            if case .folder(var c) = existing, c.id == parentFolderId {
+                if let beforeItemId, let idx = c.items.firstIndex(where: { $0.id == beforeItemId }) {
+                    c.items.insert(item, at: idx)
+                } else {
+                    c.items.append(item)
+                }
+                return .folder(c)
+            }
+            if case .folder(let c) = existing {
+                return .folder(ClientData.Collection(id: c.id, name: c.name,
+                                                     items: inserting(item, into: c.items, parentFolderId: parentFolderId, beforeItemId: beforeItemId),
+                                                     variables: c.variables, secretVariableNames: c.secretVariableNames,
+                                                     sourceId: c.sourceId, pollIntervalMinutes: c.pollIntervalMinutes,
+                                                     lastPolledAt: c.lastPolledAt))
+            }
+            return existing
+        }
     }
 
     func openRequest(_ ref: ClientData.RequestReference, collectionId: String? = nil) {
@@ -649,6 +804,135 @@ final class AppModel: ObservableObject {
         }
         selectedDraftId = nil
         selectedOperationId = "\(ref.method.uppercased()) \(ref.path)"
+        let owner = collectionId ?? clientData.collections.first(where: { $0.sourceId == ref.sourceId })?.id ?? ""
+        ensureTab(RequestTab(id: "op:\(ref.sourceId):\(ref.method.uppercased()) \(ref.path)",
+                             kind: .operation(sourceId: ref.sourceId, method: ref.method.uppercased(), path: ref.path),
+                             collectionId: owner))
+    }
+
+    // MARK: Open-request tabs
+
+    func ensureTab(_ tab: RequestTab) {
+        if !openTabs.contains(where: { $0.id == tab.id }) {
+            openTabs.append(tab)
+        }
+        activeTabId = tab.id
+    }
+
+    func activateTab(_ tab: RequestTab) {
+        switch tab.kind {
+        case .operation(let sourceId, let method, let path):
+            if let ref = Self.findReference(method: method, path: path,
+                                            in: clientData.collections.first(where: { $0.id == tab.collectionId })?.items ?? []),
+               ref.sourceId == sourceId {
+                openRequest(ref, collectionId: tab.collectionId)
+            } else if let owner = clientData.collections.first(where: { $0.sourceId == sourceId }),
+                      let ref = Self.findReference(method: method, path: path, in: owner.items) {
+                openRequest(ref, collectionId: owner.id)
+            }
+        case .draft(let id):
+            openDraft(id, collectionId: tab.collectionId)
+        }
+    }
+
+    func tabTitle(_ tab: RequestTab) -> String {
+        switch tab.kind {
+        case .operation(_, _, let path): return path
+        case .draft(let id): return Self.findDraft(id, in: clientData.collections)?.name ?? "Draft"
+        }
+    }
+
+    func tabMethod(_ tab: RequestTab) -> String {
+        switch tab.kind {
+        case .operation(_, let method, _): return method
+        case .draft(let id): return Self.findDraft(id, in: clientData.collections)?.method ?? "GET"
+        }
+    }
+
+    /// Returns false when a confirmation is required (unsaved draft).
+    @discardableResult
+    func requestCloseTab(_ id: String) -> Bool {
+        if id.hasPrefix("draft:"), dirtyDraftIds.contains(id) {
+            pendingClose = .single(id)
+            return false
+        }
+        performClose([id])
+        return true
+    }
+
+    func requestCloseOthers(_ id: String) {
+        let others = openTabs.map(\.id).filter { $0 != id }
+        if others.contains(where: { $0.hasPrefix("draft:") && dirtyDraftIds.contains($0) }) {
+            pendingClose = .others(id)
+        } else {
+            performClose(others)
+        }
+    }
+
+    func requestCloseAll() {
+        if openTabs.contains(where: { $0.id.hasPrefix("draft:") && dirtyDraftIds.contains($0.id) }) {
+            pendingClose = .all
+        } else {
+            performClose(openTabs.map(\.id))
+        }
+    }
+
+    func resolvePendingClose(save: Bool) {
+        guard let pending = pendingClose else { return }
+        pendingClose = nil
+        let ids: [String]
+        switch pending {
+        case .single(let id): ids = [id]
+        case .others(let id): ids = openTabs.map(\.id).filter { $0 != id }
+        case .all: ids = openTabs.map(\.id)
+        }
+        if save {
+            saveClientData()
+            dirtyDraftIds.removeAll()
+        } else {
+            // Discard in-memory draft edits by reloading persisted client data.
+            if let persisted = try? store.loadClientData() {
+                clientData = persisted
+            }
+            dirtyDraftIds.removeAll()
+        }
+        performClose(ids)
+    }
+
+    func performClose(_ ids: [String]) {
+        let closingActive = ids.contains(activeTabId ?? "")
+        let remaining = openTabs.filter { !ids.contains($0.id) }
+        let closedIndex = openTabs.firstIndex(where: { $0.id == activeTabId }) ?? 0
+        openTabs = remaining
+        for id in ids where id.hasPrefix("draft:") {
+            dirtyDraftIds.remove(id)
+            if selectedDraftId == String(id.dropFirst(6)) { selectedDraftId = nil }
+        }
+        if closingActive {
+            if !remaining.isEmpty {
+                activateTab(remaining[min(closedIndex, remaining.count - 1)])
+            } else {
+                activeTabId = nil
+                selectedOperationId = nil
+                selectedDraftId = nil
+            }
+        }
+    }
+
+    func saveDraft(_ id: String) {
+        saveClientData()
+        dirtyDraftIds.remove("draft:\(id)")
+        statusMessage = "Draft saved"
+    }
+
+    func saveActiveDraft() {
+        guard let draft = currentDraft else { return }
+        saveDraft(draft.id)
+    }
+
+    var activeDraftIsDirty: Bool {
+        guard let draft = currentDraft else { return false }
+        return dirtyDraftIds.contains("draft:\(draft.id)")
     }
 
     // MARK: Draft requests (workspace-owned, Postman-style add/duplicate)
@@ -681,6 +965,7 @@ final class AppModel: ObservableObject {
         selectedOperationId = nil
         selectedDraftId = id
         lastExecution = nil
+        ensureTab(RequestTab(id: "draft:\(id)", kind: .draft(id), collectionId: collectionId))
     }
 
     func addDraftRequest(collectionId: String?) {
@@ -698,9 +983,11 @@ final class AppModel: ObservableObject {
         openDraft(draft.id, collectionId: targetId!)
     }
 
+    /// Draft edits are in-memory until saved (⌘S / Save button) so closing an
+    /// unsaved draft can warn, Postman-style.
     func updateDraft(_ id: String, _ mutate: (inout ClientData.DraftRequest) -> Void) {
         clientData.collections = Self.mappingDraft(id, in: clientData.collections, mutate: mutate)
-        saveClientData()
+        dirtyDraftIds.insert("draft:\(id)")
     }
 
     static func mappingDraft(_ id: String, in collections: [ClientData.Collection],
@@ -764,6 +1051,7 @@ final class AppModel: ObservableObject {
         clientData.collections[i].items = Self.removing(id, from: clientData.collections[i].items)
         if selectedDraftId == id { selectedDraftId = nil }
         saveClientData()
+        performClose(["draft:\(id)"])
     }
 
     func removeOperationFromCollection(_ op: ApiOperation, collectionId: String) {
@@ -876,6 +1164,7 @@ final class AppModel: ObservableObject {
         }
         clientData.collections.removeAll { $0.id == collectionId }
         saveClientData()
+        performClose(openTabs.filter { $0.collectionId == collectionId }.map(\.id))
         if selectedCollectionId == collectionId {
             selectedCollectionId = nil
             selectedSourceId = nil

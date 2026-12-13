@@ -40,6 +40,17 @@ struct RedlineApp: App {
                     model.addDraftRequest(collectionId: model.selectedCollectionId)
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
+                Button("Save Draft") { model.saveActiveDraft() }
+                    .keyboardShortcut("s", modifiers: .command)
+                    .disabled(!model.activeDraftIsDirty)
+                Divider()
+                Button("Close Tab") {
+                    if let id = model.activeTabId { _ = model.requestCloseTab(id) }
+                }
+                .keyboardShortcut("w", modifiers: .command)
+                .disabled(model.activeTabId == nil)
+                Button("Close All Tabs") { model.requestCloseAll() }
+                    .disabled(model.openTabs.isEmpty)
             }
             CommandGroup(after: .newItem) {
                 Button("Import OpenAPI File…") { NotificationCenter.default.post(name: .importFile, object: nil) }

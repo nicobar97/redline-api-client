@@ -251,6 +251,7 @@ struct OperationDetailView: View {
                     TextEditor(text: $descriptionDraft)
                         .font(.body)
                         .scrollContentBackground(.hidden)
+                        .writingToolsBehavior(.disabled)
                         .frame(minHeight: 96)
                     HStack {
                         if isCustomized {
@@ -283,7 +284,8 @@ struct OperationDetailView: View {
             }
             DisclosureGroup("Raw effective operation") {
                 ScrollView {
-                    MonoText(operation.raw.serialized())
+                    Text(SyntaxHighlighter.highlight(operation.raw.serialized(), language: .json))
+                        .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 260)
@@ -497,6 +499,7 @@ struct OperationDetailView: View {
                         TextEditor(text: bodyBinding)
                             .font(.system(.body, design: .monospaced))
                             .scrollContentBackground(.hidden)
+                            .writingToolsBehavior(.disabled)
                             .frame(minHeight: 140)
                         HStack {
                             if media.value["example"] != nil {

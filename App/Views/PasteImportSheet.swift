@@ -33,6 +33,7 @@ struct PasteImportSheet: View {
             TextEditor(text: $text)
                 .font(.system(.body, design: .monospaced))
                 .scrollContentBackground(.hidden)
+                .writingToolsBehavior(.disabled)
                 .frame(minHeight: 280)
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
                 .overlay(alignment: .topTrailing) {

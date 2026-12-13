@@ -15,25 +15,24 @@ struct ContentView: View {
         NavigationSplitView {
             SidebarView(showNewCollection: $showNewCollection, newCollectionName: $newCollectionName)
         } detail: {
-            if let draft = model.currentDraft {
-                DraftEditorView(draft: draft)
-            } else if let op = model.selectedOperation {
-                OperationDetailView(operation: op)
-            } else if let collection = model.currentCollection {
-                CollectionOverviewView(collection: collection)
-            } else {
-                VStack(spacing: 14) {
-                    Image(systemName: "doc.text.magnifyingglass")
-                        .font(.system(size: 44)).foregroundStyle(.secondary)
-                    Text("Import an OpenAPI document to begin").font(.title3)
-                    HStack {
-                        Button("Import File…") { showFileImporter = true }
-                        Button("Paste OpenAPI…") { showPasteImporter = true }
-                        Button("Import from URL…") { showURLImporter = true }
-                    }
+            VStack(spacing: 0) {
+                if !model.openTabs.isEmpty {
+                    OpenTabsBar()
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                detailContent
             }
+        }
+        .confirmationDialog(
+            "Unsaved changes",
+            isPresented: Binding(get: { model.pendingClose != nil },
+                                 set: { if !$0 { model.pendingClose = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Save & Close") { model.resolvePendingClose(save: true) }
+            Button("Close Without Saving", role: .destructive) { model.resolvePendingClose(save: false) }
+            Button("Cancel", role: .cancel) { model.pendingClose = nil }
+        } message: {
+            Text("One or more drafts have unsaved changes. Save them to the collection, or discard the edits.")
         }
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
@@ -152,6 +151,28 @@ struct ContentView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.errorMessage ?? "")
+        }
+    }
+
+    @ViewBuilder private var detailContent: some View {
+        if let draft = model.currentDraft {
+            DraftEditorView(draft: draft)
+        } else if let op = model.selectedOperation {
+            OperationDetailView(operation: op)
+        } else if let collection = model.currentCollection {
+            CollectionOverviewView(collection: collection)
+        } else {
+            VStack(spacing: 14) {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.system(size: 44)).foregroundStyle(.secondary)
+                Text("Import an OpenAPI document to begin").font(.title3)
+                HStack {
+                    Button("Import File…") { showFileImporter = true }
+                    Button("Paste OpenAPI…") { showPasteImporter = true }
+                    Button("Import from URL…") { showURLImporter = true }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 

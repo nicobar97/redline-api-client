@@ -85,6 +85,34 @@ material with real interactive feedback, one spacing scale, semantic colors.
 - `25-search.png` — Petstore request open, Params categorized, **200** response,
   edit bar, URL preview, glass everywhere.
 
+## Second pass — native sidebar, tabs, drag & drop, highlighting
+
+21. **Replaced the custom glass-bubble sidebar with native components** (`List` +
+    `DisclosureGroup`, `.listStyle(.sidebar)`): native chevrons, native row sizing and
+    selection (fixes the resize problems), native ↑/↓ keyboard navigation and
+    type-select. Selection is bound to the model, so sidebar, tabs and editor stay in
+    sync. Glass remains on functional bars/cards, not on custom row chrome.
+22. **Drag & drop**: requests, drafts and folders are `Transferable` payloads; drop on
+    a collection header (to root), a folder (into it), or a row (insert before it),
+    with accent drop indicators. Moving never touches contract data.
+23. **Folder right-click menu**: New Request Here, New Subfolder, Rename, Delete
+    (confirmation explains references-only semantics). Collections gained Rename;
+    requests gained Copy URL; drafts gained Save when dirty.
+24. **Open-request tab bar** (glass, horizontal scroll): method badge + title, dirty
+    dot, per-tab close, context menu Close/Close Others/Close All, trailing menu;
+    ⌘W closes tab (falls through to native Close Window when none), ⌘S saves draft,
+    ⌘⇧N new request. **Unsaved drafts prompt** Save & Close / Close Without Saving /
+    Cancel; discarding reloads persisted client data.
+25. **Syntax highlighting** for JSON, YAML, XML/HTML via a dependency-free tokenizer
+    rendering `AttributedString` with semantic colors; language badge in the response
+    header; applied to response body and Raw effective operation. Verified live:
+    401 JSON from SoundCloud rendered with colored keys/strings/numbers (`32-highlight.png`).
+26. Disabled the macOS Writing Tools affordance inside code TextEditors and hid their
+    opaque scroll backgrounds so glass shows through.
+27. **Expand All / Collapse All** right-click actions: on the sidebar header (whole
+    tree), on collection headers and on folder headers (their subtree). Expansion
+    state centralized so subtrees apply atomically.
+
 ## Known automation quirks (not product bugs)
 
 - Setting a SwiftUI `searchable` field's value via AX does not update the binding;
