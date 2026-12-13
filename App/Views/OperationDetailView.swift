@@ -84,16 +84,6 @@ struct OperationDetailView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer()
-            if isCustomized {
-                Button {
-                    model.resetCustomization(target: OverlayAuthor.operationTarget(method: operation.method, path: operation.path))
-                } label: {
-                    Label("Restore", systemImage: "arrow.uturn.backward")
-                        .font(.caption)
-                }
-                .buttonStyle(.borderless)
-                .help("Deviates from the provider's source — restore the original operation")
-            }
             if hasAuth {
                 Image(systemName: "lock.fill")
                     .font(.caption)
@@ -252,13 +242,6 @@ struct OperationDetailView: View {
                         .writingToolsBehavior(.disabled)
                         .frame(minHeight: 96)
                     HStack {
-                        if isCustomized {
-                            Button("Restore") {
-                                model.resetCustomization(target: OverlayAuthor.operationTarget(method: operation.method, path: operation.path))
-                            }
-                            .font(.caption)
-                            .help("Restore the provider's original operation")
-                        }
                         Spacer()
                         Text("Edits stay in the app until you save (⌘S).")
                             .font(.caption2).foregroundStyle(.tertiary)

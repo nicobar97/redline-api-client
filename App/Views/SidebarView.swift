@@ -41,14 +41,9 @@ struct SidebarView: View {
     private var selection: Binding<String?> {
         Binding {
             if let draft = model.selectedDraftId { return "draft:\(draft)" }
-            if let op = model.selectedOperationId { return op }
-            return model.selectedCollectionId.map { "collection:\($0)" }
+            return model.selectedOperationId
         } set: { newValue in
             guard let newValue else { return }
-            if newValue.hasPrefix("collection:") {
-                model.selectCollection(String(newValue.dropFirst(11)))
-                return
-            }
             if newValue.hasPrefix("draft:") {
                 let id = String(newValue.dropFirst(6))
                 if let owner = model.clientData.collections.first(where: {
@@ -200,6 +195,14 @@ private struct CollectionSection: View {
         collection.sourceId.flatMap { id in model.sources.first { $0.id == id } }
     }
 
+    /// Header highlight is manual so selecting a collection never highlights its
+    /// child rows (native DisclosureGroup selection would tint the whole subtree).
+    private var isHeaderSelected: Bool {
+        model.selectedCollectionId == collection.id
+        && model.selectedOperationId == nil
+        && model.selectedDraftId == nil
+    }
+
     private var expansionBinding: Binding<Bool> {
         Binding {
             expandedMap[collection.id] ?? true
@@ -266,6 +269,9 @@ private struct CollectionSection: View {
                     Spacer()
                 }
                 .padding(.vertical, DS.space1)
+                .padding(.horizontal, DS.space1)
+                .background(isHeaderSelected ? Color.accentColor.opacity(0.18) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: DS.cornerSmall))
                 .contentShape(Rectangle())
                 .accessibilityLabel("Collection \(collection.name)")
                 .onTapGesture { model.selectCollection(collection.id) }
@@ -314,7 +320,6 @@ private struct CollectionSection: View {
                     Button("Delete Collection…", role: .destructive) { confirmDelete = true }
                 }
             }
-            .tag("collection:\(collection.id)")
             .sheet(isPresented: $showVariables) {
                 CollectionVariablesSheet(collectionId: collection.id, isPresented: $showVariables)
             }
@@ -567,7 +572,7 @@ private struct RequestRow: View {
             }
             if let op = operation {
                 Button("Restore Customizations") {
-                    model.resetCustomization(target: OverlayAuthor.operationTarget(method: op.method, path: op.path))
+                    model.resetOperationCustomizations(op, requestKey: reference.id)
                 }
             }
             Divider()

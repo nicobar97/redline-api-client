@@ -362,6 +362,18 @@ final class AppModel: ObservableObject {
         commitOverlayEdit { author in author.clearCustomizations(target: target) }
     }
 
+    /// Restore an operation to the provider's original: drop every Overlay action
+    /// under its target (description, summary, parameter examples, body) and any
+    /// unsaved in-app edits for the open request.
+    func resetOperationCustomizations(_ op: ApiOperation, requestKey: String?) {
+        let target = OverlayAuthor.operationTarget(method: op.method, path: op.path)
+        commitOverlayEdit { author in
+            author.document.actions.removeAll { $0.target.hasPrefix(target) }
+        }
+        if let requestKey { discardEdits(for: requestKey) }
+        statusMessage = "Restored the provider's original operation"
+    }
+
     // MARK: Base URL (servers) — customized the OpenAPI way, via Overlay
 
     /// The effective first server URL, resolved for display (relative servers
@@ -784,16 +796,19 @@ final class AppModel: ObservableObject {
         if let source = currentSource { exportOriginal(sourceId: source.id) }
     }
 
-    func exportOriginal(sourceId: String) {
+    func exportOriginal(sourceId: String, format: SourceStore.Format? = nil) {
         guard let source = sources.first(where: { $0.id == sourceId }) else { return }
-        let panel = NSSavePanel()
         let info = try? store.sources.currentSnapshotInfo(source.id)
-        panel.nameFieldStringValue = "\(source.displayName)-original.\(info?.format.fileExtension ?? "json")"
+        let wanted = format ?? info?.format ?? .json
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "\(source.displayName)-original.\(wanted.fileExtension)"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            let data = try Exporter.exportOriginal(store: store, sourceId: source.id)
+            let data = try Exporter.exportOriginal(store: store, sourceId: source.id, format: format)
             try data.write(to: url)
-            statusMessage = "Original source exported (byte-for-byte)"
+            statusMessage = wanted == info?.format
+                ? "Original source exported (byte-for-byte)"
+                : "Original source exported as \(wanted.rawValue.uppercased()) (semantic conversion)"
         } catch {
             errorMessage = "Export failed: \(error)"
         }
@@ -820,17 +835,34 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func exportOverlay(sourceId: String) {
+    func exportOverlay(sourceId: String, format: SourceStore.Format = .yaml) {
         guard let overlay = try? store.loadOverlay(sourceId: sourceId) else { return }
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "overlay.yaml"
+        panel.nameFieldStringValue = "overlay.\(format.fileExtension)"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try Data(overlay.serializedYAML().utf8).write(to: url)
+            let text = format == .yaml ? try overlay.serializedYAML() : overlay.serializedJSON()
+            try Data(text.utf8).write(to: url)
             statusMessage = "Overlay exported"
         } catch {
             errorMessage = "Overlay export failed: \(error)"
         }
+    }
+
+    /// The three artifacts × two formats, for menus and Settings.
+    func exportArtifact(_ artifact: ExportArtifact, format: SourceStore.Format, sourceId: String) {
+        switch artifact {
+        case .original: exportOriginal(sourceId: sourceId, format: format)
+        case .overlay: exportOverlay(sourceId: sourceId, format: format)
+        case .effective: exportCustomized(sourceId: sourceId, format: format)
+        }
+    }
+
+    enum ExportArtifact: String, CaseIterable, Identifiable {
+        case original = "Original OpenAPI"
+        case overlay = "Overlay only"
+        case effective = "Effective (Overlay applied)"
+        var id: String { rawValue }
     }
 
     /// Destructive: removes every collection and its source. Confirmed by the caller.
