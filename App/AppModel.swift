@@ -287,15 +287,37 @@ final class AppModel: ObservableObject {
             errorMessage = "Select a collection with a source first"
             return
         }
-        var author = OverlayAuthor(document: overlay)
+        commitOverlayEdit(sourceId: sourceId, mutate)
+    }
+
+    /// Source-scoped commit so saves work for any collection, not just the open one.
+    private func commitOverlayEdit(sourceId: String, _ mutate: (inout OverlayAuthor) -> Void) {
+        var author = OverlayAuthor(document: (try? store.loadOverlay(sourceId: sourceId))
+                                   ?? OverlayDocument.empty(title: "Collection customizations"))
         mutate(&author)
         do {
             try store.saveOverlay(author.document, sourceId: sourceId)
-            overlay = author.document
-            refreshEffective()
+            if sourceId == selectedSourceId {
+                overlay = author.document
+                refreshEffective()
+            }
         } catch {
             errorMessage = "Could not save customization: \(error)"
         }
+    }
+
+    /// The operation a request reference points at, projected from its own source.
+    func operation(forRefId refId: String) -> ApiOperation? {
+        for collection in clientData.collections {
+            if let ref = Self.findReferenceById(refId, in: collection.items) {
+                guard let (doc, _) = try? store.effectiveDocument(sourceId: ref.sourceId),
+                      let projection = try? Projector.project(doc) else { return nil }
+                return projection.operations.first {
+                    $0.method == ref.method.uppercased() && $0.path == ref.path
+                }
+            }
+        }
+        return nil
     }
 
     func setOperationDescription(_ op: ApiOperation, _ text: String) {
@@ -384,7 +406,117 @@ final class AppModel: ObservableObject {
         }
     }
 
-    // MARK: Runtime & execution
+    // MARK: In-app edits (third layer: source → Overlay → edits until saved)
+
+    /// Unsaved, in-memory edits for one request. Nothing touches the Overlay until
+    /// the user saves (⌘S / Save). Parameter values save as `example` in the Overlay.
+    struct RequestEdits: Equatable {
+        /// key: "<in>:<name>"
+        var parameterValues: [String: String] = [:]
+        var addedQuery: [String: String] = [:]
+        var addedHeaders: [String: String] = [:]
+        var description: String?
+        var summary: String?
+        var body: String?
+    }
+
+    @Published var pendingEdits: [String: RequestEdits] = [:]
+
+    func edits(for key: String) -> RequestEdits {
+        pendingEdits[key] ?? RequestEdits()
+    }
+
+    func mutateEdits(for key: String, _ mutate: (inout RequestEdits) -> Void) {
+        var e = edits(for: key)
+        mutate(&e)
+        if e == RequestEdits() {
+            pendingEdits.removeValue(forKey: key)
+        } else {
+            pendingEdits[key] = e
+        }
+    }
+
+    func isDirty(_ key: String) -> Bool {
+        pendingEdits[key] != nil || dirtyDraftIds.contains(key)
+    }
+
+    var activeIsDirty: Bool {
+        guard let key = currentRequestKey else { return false }
+        return isDirty(key)
+    }
+
+    func discardEdits(for key: String) {
+        pendingEdits.removeValue(forKey: key)
+        dirtyDraftIds.remove(key)
+    }
+
+    /// Commit one request's in-app edits into the Overlay.
+    func saveRequest(key: String, operation: ApiOperation?) {
+        if key.hasPrefix("draft:") {
+            saveDraft(String(key.dropFirst(6)))
+            return
+        }
+        guard let op = operation, let e = pendingEdits[key] else { return }
+        let sourceId = clientData.collections.lazy
+            .compactMap { Self.findReferenceById(key, in: $0.items) }.first?.sourceId
+            ?? selectedSourceId ?? ""
+        let target = OverlayAuthor.operationTarget(method: op.method, path: op.path)
+        commitOverlayEdit(sourceId: sourceId) { author in
+            var update = JSONObject()
+            if let description = e.description { update.set("description", .string(description)) }
+            if let summary = e.summary { update.set("summary", .string(summary)) }
+            if !update.isEmpty {
+                author.setUpdate(target: target, value: .object(update), description: "Edited \(op.id)")
+            }
+            for (paramKey, value) in e.parameterValues {
+                let parts = paramKey.split(separator: ":", maxSplits: 1).map(String.init)
+                guard parts.count == 2 else { continue }
+                let paramTarget = OverlayAuthor.parameterTarget(method: op.method, path: op.path,
+                                                                parameterName: parts[1], location: parts[0])
+                if value.isEmpty {
+                    // Clearing restores the provider's example.
+                    if let i = author.document.actions.firstIndex(where: { $0.target == paramTarget }),
+                       var upd = author.document.actions[i].update?.objectValue {
+                        upd.remove("example")
+                        if upd.isEmpty { author.document.actions.remove(at: i) }
+                        else { author.document.actions[i].update = .object(upd) }
+                    }
+                } else {
+                    author.setUpdate(target: paramTarget, value: ["example": .string(value)],
+                                     description: "Example for \(paramKey) of \(op.id)")
+                }
+            }
+            // New query/header parameters append via Overlay array concatenation.
+            if !e.addedQuery.isEmpty {
+                let params: [JSONValue] = e.addedQuery.sorted { $0.key < $1.key }.map { name, value in
+                    ["name": .string(name), "in": "query", "schema": ["type": "string"], "example": .string(value)]
+                }
+                author.setUpdate(target: target + ".parameters", value: .array(params),
+                                 description: "Added query parameters to \(op.id)")
+            }
+            if !e.addedHeaders.isEmpty {
+                let params: [JSONValue] = e.addedHeaders.sorted { $0.key < $1.key }.map { name, value in
+                    ["name": .string(name), "in": "header", "schema": ["type": "string"], "example": .string(value)]
+                }
+                author.setUpdate(target: target + ".parameters", value: .array(params),
+                                 description: "Added header parameters to \(op.id)")
+            }
+            if let body = e.body, let media = op.requestBody?.content.first?.mediaType {
+                let exampleValue = (try? JSONValue.parse(body)) ?? .string(body)
+                author.setUpdate(target: target + "['requestBody']['content']['\(media)']",
+                                 value: ["example": exampleValue], description: "Body example for \(op.id)")
+            }
+        }
+        pendingEdits.removeValue(forKey: key)
+        statusMessage = "Saved to Overlay"
+    }
+
+    func saveActiveRequest() {
+        guard let key = currentRequestKey else { return }
+        saveRequest(key: key, operation: selectedOperation)
+    }
+
+    // MARK: Runtime & execution (session-only: undeclared path vars, server override)
 
     func runtime(for op: ApiOperation) -> RuntimeInputs {
         runtimeByOperation[op.id] ?? RuntimeInputs()
@@ -469,12 +601,36 @@ final class AppModel: ObservableObject {
         send(op)
     }
 
+    /// Session runtime values + unsaved edits (edits win for declared parameters).
+    func effectiveInputs(for op: ApiOperation) -> RuntimeInputs {
+        var inputs = runtime(for: op)
+        let e = edits(for: currentRequestKey ?? op.id)
+        for (paramKey, value) in e.parameterValues {
+            let parts = paramKey.split(separator: ":", maxSplits: 1).map(String.init)
+            guard parts.count == 2, !value.isEmpty else { continue }
+            switch parts[0] {
+            case "path": inputs.pathParameters[parts[1]] = value
+            case "query": inputs.queryParameters[parts[1]] = value
+            case "header": inputs.headers[parts[1]] = value
+            default: break
+            }
+        }
+        for (name, value) in e.addedQuery { inputs.queryParameters[name] = value }
+        for (name, value) in e.addedHeaders { inputs.headers[name] = value }
+        if let body = e.body {
+            inputs.body = body
+        } else if inputs.body == nil {
+            inputs.body = op.requestBody?.content.first?.value["example"]?.serialized()
+        }
+        inputs.variables = activeVariables.merging(inputs.variables) { _, runtime in runtime }
+        inputs.sourceRetrievalURL = currentSource?.remoteURL
+        return inputs
+    }
+
     func send(_ op: ApiOperation) {
         isExecuting = true
         let key = currentRequestKey ?? op.id
-        var inputs = runtime(for: op)
-        inputs.variables = activeVariables.merging(inputs.variables) { _, runtime in runtime }
-        inputs.sourceRetrievalURL = currentSource?.remoteURL
+        let inputs = effectiveInputs(for: op)
         let authProfile = auth(for: op)
         Task {
             do {
@@ -494,9 +650,7 @@ final class AppModel: ObservableObject {
     /// Lenient live preview of the URL that Send will produce (unresolved path
     /// tokens stay visible instead of throwing).
     func previewURL(for op: ApiOperation) -> String {
-        var inputs = runtime(for: op)
-        inputs.variables = activeVariables.merging(inputs.variables) { _, runtime in runtime }
-        inputs.sourceRetrievalURL = currentSource?.remoteURL
+        let inputs = effectiveInputs(for: op)
         let serverRaw = inputs.serverURL ?? op.servers.first?["url"]?.stringValue ?? ""
         var base = RequestBuilder.resolveServerURL(serverRaw, variables: inputs.variables,
                                                   relativeTo: inputs.sourceRetrievalURL) ?? serverRaw
@@ -924,10 +1078,10 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Returns false when a confirmation is required (unsaved draft).
+    /// Returns false when a confirmation is required (unsaved edits).
     @discardableResult
     func requestCloseTab(_ id: String) -> Bool {
-        if id.hasPrefix("draft:"), dirtyDraftIds.contains(id) {
+        if isDirty(id) {
             pendingClose = .single(id)
             return false
         }
@@ -937,7 +1091,7 @@ final class AppModel: ObservableObject {
 
     func requestCloseOthers(_ id: String) {
         let others = openTabs.map(\.id).filter { $0 != id }
-        if others.contains(where: { $0.hasPrefix("draft:") && dirtyDraftIds.contains($0) }) {
+        if others.contains(where: { isDirty($0) }) {
             pendingClose = .others(id)
         } else {
             performClose(others)
@@ -945,7 +1099,7 @@ final class AppModel: ObservableObject {
     }
 
     func requestCloseAll() {
-        if openTabs.contains(where: { $0.id.hasPrefix("draft:") && dirtyDraftIds.contains($0.id) }) {
+        if openTabs.contains(where: { isDirty($0.id) }) {
             pendingClose = .all
         } else {
             performClose(openTabs.map(\.id))
@@ -962,14 +1116,22 @@ final class AppModel: ObservableObject {
         case .all: ids = openTabs.map(\.id)
         }
         if save {
+            for id in ids {
+                if id.hasPrefix("draft:") {
+                    saveDraft(String(id.dropFirst(6)))
+                } else {
+                    saveRequest(key: id, operation: operation(forRefId: id))
+                }
+            }
             saveClientData()
             dirtyDraftIds.removeAll()
         } else {
-            // Discard in-memory draft edits by reloading persisted client data.
-            if let persisted = try? store.loadClientData() {
+            // Discard in-memory edits; drafts revert to persisted client data.
+            if ids.contains(where: { $0.hasPrefix("draft:") }),
+               let persisted = try? store.loadClientData() {
                 clientData = persisted
             }
-            dirtyDraftIds.removeAll()
+            for id in ids { discardEdits(for: id) }
         }
         performClose(ids)
     }

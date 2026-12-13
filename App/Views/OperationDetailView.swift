@@ -8,9 +8,6 @@ struct OperationDetailView: View {
     @EnvironmentObject var model: AppModel
     let operation: ApiOperation
     @State private var tab = EditorTab.documentation
-    @State private var descriptionDraft = ""
-    @State private var summaryDraft = ""
-    @State private var exampleDrafts: [String: String] = [:]
     @State private var showServerPopover = false
     @State private var serverDraft = ""
     @State private var newQueryName = ""
@@ -64,15 +61,6 @@ struct OperationDetailView: View {
             ResponseView()
                 .frame(minHeight: 160)
         }
-        .onAppear { syncDrafts() }
-        .onChange(of: operation.id) { _, _ in syncDrafts() }
-        .onChange(of: operation.description) { _, _ in syncDrafts() }
-        .onChange(of: operation.summary) { _, _ in syncDrafts() }
-    }
-
-    private func syncDrafts() {
-        descriptionDraft = operation.description ?? ""
-        summaryDraft = operation.summary ?? ""
     }
 
     private var isCustomized: Bool {
@@ -111,6 +99,17 @@ struct OperationDetailView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .help("Authentication configured")
+            }
+            if model.activeIsDirty {
+                Badge("unsaved", .accentColor)
+                Button {
+                    model.saveActiveRequest()
+                } label: {
+                    Label("Save", systemImage: "square.and.arrow.down")
+                        .font(.caption)
+                }
+                .buttonStyle(.bordered)
+                .help("Save edits to the OpenAPI Overlay (⌘S)")
             }
             if model.isExecuting {
                 ProgressView().controlSize(.small)
@@ -240,15 +239,14 @@ struct OperationDetailView: View {
         VStack(alignment: .leading, spacing: DS.sectionSpacing) {
             VStack(alignment: .leading, spacing: DS.space2) {
                 Text("Summary").sectionHeader()
-                TextField("Operation summary", text: $summaryDraft)
+                TextField("Operation summary", text: summaryBinding)
                     .textFieldStyle(.plain)
                     .contentCard()
-                    .onSubmit { model.setOperationSummary(operation, summaryDraft) }
             }
             VStack(alignment: .leading, spacing: DS.space2) {
                 Text("Description").sectionHeader()
                 VStack(alignment: .leading, spacing: DS.space2) {
-                    TextEditor(text: $descriptionDraft)
+                    TextEditor(text: descriptionBinding)
                         .font(.body)
                         .scrollContentBackground(.hidden)
                         .writingToolsBehavior(.disabled)
@@ -259,11 +257,11 @@ struct OperationDetailView: View {
                                 model.resetCustomization(target: OverlayAuthor.operationTarget(method: operation.method, path: operation.path))
                             }
                             .font(.caption)
-                            .help("Restore the provider's original description")
+                            .help("Restore the provider's original operation")
                         }
                         Spacer()
-                        Button("Save") { model.setOperationDescription(operation, descriptionDraft) }
-                            .disabled(descriptionDraft == (operation.description ?? ""))
+                        Text("Edits stay in the app until you save (⌘S).")
+                            .font(.caption2).foregroundStyle(.tertiary)
                     }
                 }
                 .contentCard()
@@ -314,7 +312,7 @@ struct OperationDetailView: View {
                     undeclaredPathCard(name)
                 }
             }
-            let addedQuery = model.runtime(for: operation).queryParameters
+            let addedQuery = edits.addedQuery
                 .filter { !Set(queryParams.map(\.name)).contains($0.key) }
                 .sorted { $0.key < $1.key }
             if !queryParams.isEmpty || !addedQuery.isEmpty {
@@ -328,7 +326,7 @@ struct OperationDetailView: View {
                             Badge("added", .accentColor)
                             Spacer()
                             Button {
-                                model.updateRuntime(for: operation) { $0.queryParameters.removeValue(forKey: name) }
+                                mutateEdits { $0.addedQuery.removeValue(forKey: name) }
                             } label: {
                                 Image(systemName: "minus.circle")
                             }
@@ -337,13 +335,9 @@ struct OperationDetailView: View {
                         }
                         HStack(spacing: DS.space2) {
                             Text("Value").font(.caption).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
-                            TextField("value or {{variable}}", text: Binding {
-                                model.runtime(for: operation).queryParameters[name] ?? ""
-                            } set: { newValue in
-                                model.updateRuntime(for: operation) { $0.queryParameters[name] = newValue }
-                            })
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(.caption, design: .monospaced))
+                            TextField("value or {{variable}}", text: addedQueryBinding(name))
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(.caption, design: .monospaced))
                         }
                     }
                     .contentCard()
@@ -369,7 +363,7 @@ struct OperationDetailView: View {
                 Button("Add") {
                     let name = newQueryName.trimmingCharacters(in: .whitespaces)
                     guard !name.isEmpty else { return }
-                    model.updateRuntime(for: operation) { $0.queryParameters[name] = newQueryValue }
+                    mutateEdits { $0.addedQuery[name] = newQueryValue }
                     newQueryName = ""
                     newQueryValue = ""
                 }
@@ -380,40 +374,7 @@ struct OperationDetailView: View {
     }
 
     private func parameterCard(_ param: ApiParameter) -> some View {
-        VStack(alignment: .leading, spacing: DS.space2) {
-            HStack(spacing: DS.space2) {
-                MonoText(param.name, size: 12).fontWeight(.semibold)
-                Badge(param.location, .secondary)
-                if param.required { Badge("required", .red) }
-                Spacer()
-            }
-            if let desc = param.description {
-                Text(desc).font(.caption).foregroundStyle(.secondary)
-            }
-            HStack(spacing: DS.space2) {
-                Text("Value").font(.caption).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
-                TextField(runtimePlaceholder(param), text: runtimeBinding(param))
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(.caption, design: .monospaced))
-            }
-            HStack(spacing: DS.space2) {
-                Text("Example").font(.caption).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
-                TextField("example", text: exampleBinding(param))
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(.caption, design: .monospaced))
-                Button("Save") {
-                    let text = exampleBinding(param).wrappedValue
-                    if !text.isEmpty {
-                        model.setParameterExample(operation, parameter: param, example: text)
-                    }
-                }
-                .font(.caption)
-            }
-            if let schema = param.schema {
-                MonoText(schema.serialized(pretty: false), size: 10, secondary: true)
-            }
-        }
-        .contentCard()
+        ParameterCard(operation: operation, param: param)
     }
 
     private func undeclaredPathCard(_ name: String) -> some View {
@@ -438,37 +399,49 @@ struct OperationDetailView: View {
         .contentCard()
     }
 
-    private func runtimePlaceholder(_ param: ApiParameter) -> String {
-        if let example = param.example { return example.serialized(pretty: false) }
-        if let def = param.schema?["default"] { return "default: \(def.serialized(pretty: false))" }
-        return param.location == "path" ? "required" : "optional"
+    // MARK: Edit bindings (in-memory until saved)
+
+    private var requestKey: String { model.currentRequestKey ?? operation.id }
+    private var edits: AppModel.RequestEdits { model.edits(for: requestKey) }
+
+    private func mutateEdits(_ mutate: @escaping (inout AppModel.RequestEdits) -> Void) {
+        model.mutateEdits(for: requestKey, mutate)
     }
 
-    private func runtimeBinding(_ param: ApiParameter) -> Binding<String> {
+    private var committedBody: String {
+        operation.requestBody?.content.first?.value["example"]?.serialized() ?? ""
+    }
+
+    private var descriptionBinding: Binding<String> {
         Binding {
-            let inputs = model.runtime(for: operation)
-            switch param.location {
-            case "path": return inputs.pathParameters[param.name] ?? ""
-            case "query": return inputs.queryParameters[param.name] ?? ""
-            case "header": return inputs.headers[param.name] ?? ""
-            default: return ""
-            }
+            edits.description ?? operation.description ?? ""
         } set: { newValue in
-            model.updateRuntime(for: operation) { inputs in
-                switch param.location {
-                case "path": inputs.pathParameters[param.name] = newValue
-                case "query": inputs.queryParameters[param.name] = newValue
-                case "header": inputs.headers[param.name] = newValue
-                default: break
-                }
-            }
+            mutateEdits { $0.description = newValue == (operation.description ?? "") ? nil : newValue }
         }
     }
 
-    private func exampleBinding(_ param: ApiParameter) -> Binding<String> {
+    private var summaryBinding: Binding<String> {
         Binding {
-            exampleDrafts[param.id] ?? param.example?.stringValue ?? ""
-        } set: { exampleDrafts[param.id] = $0 }
+            edits.summary ?? operation.summary ?? ""
+        } set: { newValue in
+            mutateEdits { $0.summary = newValue == (operation.summary ?? "") ? nil : newValue }
+        }
+    }
+
+    private var bodyBinding: Binding<String> {
+        Binding {
+            edits.body ?? committedBody
+        } set: { newValue in
+            mutateEdits { $0.body = newValue == committedBody ? nil : newValue }
+        }
+    }
+
+    private func addedQueryBinding(_ name: String) -> Binding<String> {
+        Binding {
+            edits.addedQuery[name] ?? ""
+        } set: { newValue in
+            mutateEdits { $0.addedQuery[name] = newValue.isEmpty ? nil : newValue }
+        }
     }
 
     // MARK: Body
@@ -501,35 +474,14 @@ struct OperationDetailView: View {
                             .scrollContentBackground(.hidden)
                             .writingToolsBehavior(.disabled)
                             .frame(minHeight: 140)
-                        HStack {
-                            if media.value["example"] != nil {
-                                Button("Use example") {
-                                    model.updateRuntime(for: operation) { $0.body = media.value["example"]?.serialized() }
-                                }
-                                .font(.caption)
-                            }
-                            Spacer()
-                            Button("Save as example") {
-                                model.setRequestBodyExample(operation, mediaType: media.mediaType,
-                                                            exampleText: model.runtime(for: operation).body ?? "")
-                            }
-                            .font(.caption)
-                            .disabled((model.runtime(for: operation).body ?? "").isEmpty)
-                        }
+                        Text("Saved as the request body example in the Overlay (⌘S).")
+                            .font(.caption2).foregroundStyle(.tertiary)
                     }
                     .contentCard()
                 }
             } else {
                 Text("This operation has no request body.").font(.callout).foregroundStyle(.secondary)
             }
-        }
-    }
-
-    private var bodyBinding: Binding<String> {
-        Binding {
-            model.runtime(for: operation).body ?? ""
-        } set: { newValue in
-            model.updateRuntime(for: operation) { $0.body = newValue }
         }
     }
 
@@ -543,11 +495,9 @@ struct OperationDetailView: View {
 
     private var extraHeadersBinding: Binding<[(String, String)]> {
         Binding {
-            model.runtime(for: operation).headers.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
+            edits.addedHeaders.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
         } set: { pairs in
-            model.updateRuntime(for: operation) { inputs in
-                inputs.headers = Dictionary(pairs, uniquingKeysWith: { _, last in last })
-            }
+            mutateEdits { $0.addedHeaders = Dictionary(pairs, uniquingKeysWith: { _, last in last }) }
         }
     }
 
@@ -693,5 +643,57 @@ struct AuthEditor: View {
         case "apiKey": model.setAuth(forKey: authKey, .apiKey(header: apiKeyHeader, value: apiKeyValue))
         default: model.setAuth(forKey: authKey, .none)
         }
+    }
+}
+/// One Value field per parameter, prefilled from the effective example.
+/// Edits stay in memory (third layer) until ⌘S / Save writes them to the Overlay
+/// as `example`. Clearing the field restores the provider's value on save.
+private struct ParameterCard: View {
+    @EnvironmentObject var model: AppModel
+    let operation: ApiOperation
+    let param: ApiParameter
+
+    private var requestKey: String { model.currentRequestKey ?? operation.id }
+    private var paramKey: String { "\(param.location):\(param.name)" }
+    private var committed: String { param.example?.stringValue ?? "" }
+
+    private var value: Binding<String> {
+        Binding {
+            model.edits(for: requestKey).parameterValues[paramKey] ?? committed
+        } set: { newValue in
+            model.mutateEdits(for: requestKey) {
+                $0.parameterValues[paramKey] = newValue == committed ? nil : newValue
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.space2) {
+            HStack(spacing: DS.space2) {
+                MonoText(param.name, size: 12).fontWeight(.semibold)
+                Badge(param.location, .secondary)
+                if param.required { Badge("required", .red) }
+                if value.wrappedValue != committed { Badge("unsaved", .accentColor) }
+                Spacer()
+            }
+            if let desc = param.description {
+                Text(desc).font(.caption).foregroundStyle(.secondary)
+            }
+            HStack(spacing: DS.space2) {
+                Text("Value").font(.caption).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
+                TextField(placeholder, text: value)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(.caption, design: .monospaced))
+            }
+            if let schema = param.schema {
+                MonoText(schema.serialized(pretty: false), size: 10, secondary: true)
+            }
+        }
+        .contentCard()
+    }
+
+    private var placeholder: String {
+        if let def = param.schema?["default"] { return "default: \(def.serialized(pretty: false))" }
+        return param.location == "path" ? "required" : "optional"
     }
 }

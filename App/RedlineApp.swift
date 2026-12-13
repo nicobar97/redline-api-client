@@ -40,9 +40,9 @@ struct RedlineApp: App {
                     model.addDraftRequest(collectionId: model.selectedCollectionId)
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
-                Button("Save Draft") { model.saveActiveDraft() }
+                Button("Save") { model.saveActiveRequest() }
                     .keyboardShortcut("s", modifiers: .command)
-                    .disabled(!model.activeDraftIsDirty)
+                    .disabled(!model.activeIsDirty)
                 Divider()
                 Button("Close Tab") {
                     if let id = model.activeTabId { _ = model.requestCloseTab(id) }
