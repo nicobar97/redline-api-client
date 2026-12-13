@@ -9,6 +9,7 @@ struct OperationDetailView: View {
     let operation: ApiOperation
     @State private var tab = EditorTab.documentation
     @State private var showServerPopover = false
+    @State private var selectedMedia = ""
     @State private var serverDraft = ""
     @State private var newQueryName = ""
     @State private var newQueryValue = ""
@@ -78,7 +79,7 @@ struct OperationDetailView: View {
     private var requestLine: some View {
         HStack(spacing: DS.space3) {
             MethodPill(method: edits.method ?? operation.method)
-            Text(operation.path)
+            Text(displayPath)
                 .font(.system(.title3, design: .monospaced))
                 .textSelection(.enabled)
                 .lineLimit(1)
@@ -99,10 +100,7 @@ struct OperationDetailView: View {
                         .font(.caption)
                 }
                 .buttonStyle(.bordered)
-                .disabled(urlConflictOp != nil)
-                .help(urlConflictOp != nil
-                      ? "URL conflicts with an existing request — open it instead"
-                      : "Save edits to the OpenAPI Overlay (⌘S)")
+                .help("Save edits to the OpenAPI Overlay (⌘S)")
             }
             if model.isExecuting {
                 ProgressView().controlSize(.small)
@@ -166,10 +164,9 @@ struct OperationDetailView: View {
                     }
                 }
             } label: {
-                MethodPill(method: edits.method ?? operation.method, selectable: true, compact: true)
+                MethodPill(method: edits.method ?? operation.method, compact: true)
             }
             .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
             .fixedSize()
             .help("HTTP method — saving retargets the request via the Overlay")
             TextField("https://…", text: urlBinding)
@@ -188,16 +185,16 @@ struct OperationDetailView: View {
             }
             .buttonStyle(.borderless)
             .help("Copy URL")
-            if let conflict = urlConflictOp {
-                Badge("conflict", .orange)
+            if let existing = urlConflictOp {
+                Badge("existing", .secondary)
                 Button("Open request") {
                     if let owner = model.clientData.collections.first(where: { $0.sourceId == model.selectedSourceId }),
-                       let ref = AppModel.findReference(method: conflict.method, path: conflict.path, in: owner.items) {
+                       let ref = AppModel.findReference(method: existing.method, path: existing.path, in: owner.items) {
                         model.openRequest(ref, collectionId: owner.id)
                     }
                 }
                 .font(.caption)
-                .help("This URL belongs to \(conflict.id) — open it instead of saving")
+                .help("This URL matches \(existing.id) — saving re-attaches this request to it")
             }
             Spacer()
             Menu {
@@ -419,7 +416,13 @@ struct OperationDetailView: View {
     }
 
     private var committedBody: String {
-        operation.requestBody?.content.first?.value["example"]?.serialized() ?? ""
+        if let example = operation.requestBody?.content.first(where: { $0.mediaType == currentMediaType })?.value["example"] {
+            return example.serialized()
+        }
+        if let schema = currentMediaSchema {
+            return SchemaExample.generate(schema).serialized()
+        }
+        return ""
     }
 
     private var descriptionBinding: Binding<String> {
@@ -446,6 +449,14 @@ struct OperationDetailView: View {
         }
     }
 
+    /// Top-bar path mirrors the URL edit live, just as the pill mirrors the method edit.
+    private var displayPath: String {
+        if let edited = edits.url, let target = model.urlTarget(for: operation, url: edited) {
+            return target.path
+        }
+        return operation.path
+    }
+
     private var urlConflictOp: ApiOperation? {
         guard let edited = edits.url else { return nil }
         return model.urlConflict(for: operation, url: edited, method: edits.method)
@@ -470,39 +481,70 @@ struct OperationDetailView: View {
 
     // MARK: Body
 
+    private var mediaTypes: [String] {
+        operation.requestBody?.content.map(\.mediaType) ?? []
+    }
+
+    private var currentMediaType: String {
+        if mediaTypes.contains(selectedMedia) { return selectedMedia }
+        return edits.bodyMediaType ?? mediaTypes.first ?? "application/json"
+    }
+
+    private var currentMediaSchema: JSONValue? {
+        operation.requestBody?.content.first(where: { $0.mediaType == currentMediaType })?.value["schema"]
+    }
+
     private var bodyTab: some View {
         VStack(alignment: .leading, spacing: DS.sectionSpacing) {
             if let body = operation.requestBody {
                 if let desc = body.description {
                     Text(desc).font(.caption).foregroundStyle(.secondary)
                 }
-                if let media = body.content.first {
-                    HStack(spacing: DS.space2) {
-                        Text("Content type").font(.caption).foregroundStyle(.secondary)
-                        MonoText(media.mediaType, secondary: true)
-                        if body.required { Badge("required", .red) }
-                    }
-                    if let schema = media.value["schema"] {
-                        DisclosureGroup("Schema") {
-                            ScrollView {
-                                MonoText(schema.serialized())
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .frame(maxHeight: 180)
+                HStack(spacing: DS.space2) {
+                    Text("Content type").font(.caption).foregroundStyle(.secondary)
+                    if mediaTypes.count > 1 {
+                        Picker("", selection: Binding(get: { currentMediaType }, set: { newValue in
+                            selectedMedia = newValue
+                            mutateEdits { $0.bodyMediaType = newValue }
+                        })) {
+                            ForEach(mediaTypes, id: \.self) { Text($0).tag($0) }
                         }
-                        .font(.caption)
+                        .labelsHidden()
+                        .fixedSize()
+                    } else {
+                        MonoText(currentMediaType, secondary: true)
                     }
-                    VStack(alignment: .leading, spacing: DS.space2) {
-                        TextEditor(text: bodyBinding)
-                            .font(.system(.body, design: .monospaced))
-                            .scrollContentBackground(.hidden)
-                            .writingToolsBehavior(.disabled)
-                            .frame(minHeight: 140)
-                        Text("Saved as the request body example in the Overlay (⌘S).")
-                            .font(.caption2).foregroundStyle(.tertiary)
+                    if body.required { Badge("required", .red) }
+                    Spacer()
+                    Button("Insert skeleton") {
+                        if let schema = currentMediaSchema {
+                            let skeleton = SchemaExample.generate(schema).serialized()
+                            mutateEdits { $0.body = skeleton; $0.bodyMediaType = currentMediaType }
+                        }
                     }
-                    .contentCard()
+                    .font(.caption)
+                    .help("Prefill a JSON skeleton generated from the schema")
                 }
+                if let schema = currentMediaSchema {
+                    DisclosureGroup("Schema") {
+                        ScrollView {
+                            MonoText(schema.serialized())
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 180)
+                    }
+                    .font(.caption)
+                }
+                VStack(alignment: .leading, spacing: DS.space2) {
+                    TextEditor(text: bodyBinding)
+                        .font(.system(.body, design: .monospaced))
+                        .scrollContentBackground(.hidden)
+                        .writingToolsBehavior(.disabled)
+                        .frame(minHeight: 140)
+                    Text("Raw body text for \(currentMediaType). Saved as the example in the Overlay (⌘S).")
+                        .font(.caption2).foregroundStyle(.tertiary)
+                }
+                .contentCard()
             } else {
                 Text("This operation has no request body.").font(.callout).foregroundStyle(.secondary)
             }

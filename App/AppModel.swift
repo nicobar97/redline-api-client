@@ -455,8 +455,10 @@ final class AppModel: ObservableObject {
         /// Full-URL edit. Saving retargets/creates the operation via the Overlay;
         /// blocked when it collides with another existing operation.
         var url: String?
-        /// HTTP method edit (same retarget/conflict rules as the URL).
+        /// HTTP method edit (same retarget rules as the URL).
         var method: String?
+        /// Which request-body media type the body edit targets.
+        var bodyMediaType: String?
     }
 
     /// Decompose an edited URL into contract path + query + server. The server's base
@@ -544,39 +546,43 @@ final class AppModel: ObservableObject {
         if e.url != nil || e.method != nil {
             let t = e.url.flatMap { urlTarget(for: op, url: $0) }
             let targetPath = t?.path ?? op.path
-            if projection?.operations.contains(where: {
-                $0.method == targetMethod && $0.path == targetPath && $0.id != op.id
-            }) == true {
-                statusMessage = "Conflicts with an existing request — open it instead"
-                return
-            }
-            if let t {
-                if let server = t.server, server != effectiveServerURL {
-                    updateRuntime(for: op) { $0.serverURL = server }
-                }
-                if !t.query.isEmpty {
-                    updateRuntime(for: op) { $0.queryParameters.merge(t.query) { _, new in new } }
-                }
+            if let t, !t.query.isEmpty {
+                updateRuntime(for: op) { $0.queryParameters.merge(t.query) { _, new in new } }
             }
             if targetMethod != op.method || targetPath != op.path {
                 let oldID = op.id
-                commitOverlayEdit(sourceId: sourceId) { author in
-                    var copy = op.raw.objectValue ?? JSONObject()
-                    copy.set("operationId", .string("redline-\(UUID().uuidString.prefix(8))"))
-                    author.setUpdate(target: "$.paths", value: .object(JSONObject([
-                        (targetPath, .object(JSONObject([(targetMethod.lowercased(), .object(copy))]))),
-                    ])), description: "Retargeted \(oldID) → \(targetMethod) \(targetPath)")
+                if let existing = projection?.operations.first(where: {
+                    $0.method == targetMethod && $0.path == targetPath && $0.id != op.id
+                }) {
+                    // Target already exists (e.g. a provider operation): re-attach this
+                    // request to it. No Overlay write, no conflict — it's a real operation.
+                    for ci in clientData.collections.indices {
+                        clientData.collections[ci].items = Self.retargeting(key, in: clientData.collections[ci].items,
+                                                                           toPath: existing.path, toMethod: existing.method)
+                    }
+                    saveClientData()
+                    refreshEffective()
+                    op = existing
+                    selectedOperationId = op.id
+                } else {
+                    commitOverlayEdit(sourceId: sourceId) { author in
+                        var copy = op.raw.objectValue ?? JSONObject()
+                        copy.set("operationId", .string("redline-\(UUID().uuidString.prefix(8))"))
+                        author.setUpdate(target: "$.paths", value: .object(JSONObject([
+                            (targetPath, .object(JSONObject([(targetMethod.lowercased(), .object(copy))]))),
+                        ])), description: "Retargeted \(oldID) → \(targetMethod) \(targetPath)")
+                    }
+                    for ci in clientData.collections.indices {
+                        clientData.collections[ci].items = Self.retargeting(key, in: clientData.collections[ci].items,
+                                                                           toPath: targetPath, toMethod: targetMethod)
+                    }
+                    saveClientData()
+                    refreshEffective()
+                    if let updated = projection?.operations.first(where: { $0.method == targetMethod && $0.path == targetPath }) {
+                        op = updated
+                    }
+                    selectedOperationId = op.id
                 }
-                for ci in clientData.collections.indices {
-                    clientData.collections[ci].items = Self.retargeting(key, in: clientData.collections[ci].items,
-                                                                       toPath: targetPath, toMethod: targetMethod)
-                }
-                saveClientData()
-                refreshEffective()
-                if let updated = projection?.operations.first(where: { $0.method == targetMethod && $0.path == targetPath }) {
-                    op = updated
-                }
-                selectedOperationId = op.id
             }
         }
         let target = OverlayAuthor.operationTarget(method: op.method, path: op.path)
@@ -620,7 +626,8 @@ final class AppModel: ObservableObject {
                 author.setUpdate(target: target + ".parameters", value: .array(params),
                                  description: "Added header parameters to \(op.id)")
             }
-            if let body = e.body, let media = op.requestBody?.content.first?.mediaType {
+            if let body = e.body {
+                let media = e.bodyMediaType ?? op.requestBody?.content.first?.mediaType ?? "application/json"
                 let exampleValue = (try? JSONValue.parse(body)) ?? .string(body)
                 author.setUpdate(target: target + "['requestBody']['content']['\(media)']",
                                  value: ["example": exampleValue], description: "Body example for \(op.id)")
@@ -736,11 +743,18 @@ final class AppModel: ObservableObject {
         }
         for (name, value) in e.addedQuery { inputs.queryParameters[name] = value }
         for (name, value) in e.addedHeaders { inputs.headers[name] = value }
+        let media = e.bodyMediaType ?? op.requestBody?.content.first?.mediaType
         if let body = e.body {
             inputs.body = body
         } else if inputs.body == nil {
-            inputs.body = op.requestBody?.content.first?.value["example"]?.serialized()
+            let mediaValue = op.requestBody?.content.first(where: { $0.mediaType == media })?.value
+            if let example = mediaValue?["example"] {
+                inputs.body = example.serialized()
+            } else if let schema = mediaValue?["schema"] {
+                inputs.body = SchemaExample.generate(schema).serialized()
+            }
         }
+        if let media { inputs.contentType = media }
         inputs.variables = activeVariables.merging(inputs.variables) { _, runtime in runtime }
         inputs.sourceRetrievalURL = currentSource?.remoteURL
         return inputs

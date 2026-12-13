@@ -88,7 +88,7 @@ struct RedlineApp: App {
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 Button("Save") { model.saveActiveRequest() }
                     .keyboardShortcut("s", modifiers: .command)
-                    .disabled(!model.activeIsDirty || model.activeURLConflict)
+                    .disabled(!model.activeIsDirty)
                 Divider()
                 Button("Close Tab") {
                     if let id = model.activeTabId { _ = model.requestCloseTab(id) }

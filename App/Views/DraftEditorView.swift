@@ -133,10 +133,9 @@ struct DraftEditorView: View {
                     }
                 }
             } label: {
-                MethodPill(method: draft.method, selectable: true, compact: true)
+                MethodPill(method: draft.method, compact: true)
             }
             .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
             .fixedSize()
             .help("HTTP method")
             TextField("https://api.example.com/path?query={{variable}}", text: $urlDraft)

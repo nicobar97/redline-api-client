@@ -250,3 +250,29 @@ final class ExportMatrixTests: XCTestCase {
         XCTAssertTrue(effJSONValue.semanticallyEquals(effYAMLValue))
     }
 }
+
+final class SchemaExampleTests: XCTestCase {
+    func testSkeletonFromSchema() throws {
+        let schema: JSONValue = [
+            "type": "object",
+            "properties": [
+                "name": ["type": "string"],
+                "age": ["type": "integer"],
+                "active": ["type": "boolean"],
+                "tags": ["type": "array", "items": ["type": "string"]],
+                "nested": ["type": "object", "properties": ["x": ["type": "number"]]],
+            ],
+        ]
+        let skeleton = SchemaExample.generate(schema)
+        XCTAssertEqual(skeleton["name"], .string(""))
+        XCTAssertEqual(skeleton["age"], .number("0"))
+        XCTAssertEqual(skeleton["active"], .bool(false))
+        XCTAssertEqual(skeleton["tags"]?.arrayValue?.count, 1)
+        XCTAssertEqual(skeleton["nested"]?["x"], .number("0"))
+    }
+
+    func testExamplePreferredOverSkeleton() throws {
+        let schema: JSONValue = ["type": "object", "example": ["a": 1], "properties": ["b": ["type": "string"]]]
+        XCTAssertEqual(SchemaExample.generate(schema)["a"], .number("1"))
+    }
+}
