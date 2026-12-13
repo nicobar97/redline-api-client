@@ -188,13 +188,10 @@ struct OperationDetailView: View {
             if let existing = urlConflictOp {
                 Badge("existing", .secondary)
                 Button("Open request") {
-                    if let owner = model.clientData.collections.first(where: { $0.sourceId == model.selectedSourceId }),
-                       let ref = AppModel.findReference(method: existing.method, path: existing.path, in: owner.items) {
-                        model.openRequest(ref, collectionId: owner.id)
-                    }
+                    model.openOperation(existing, collectionId: model.selectedCollectionId ?? "")
                 }
                 .font(.caption)
-                .help("This URL matches \(existing.id) — saving re-attaches this request to it")
+                .help("This URL matches \(existing.id) — open it, or save to re-attach this request to it")
             }
             Spacer()
             Menu {

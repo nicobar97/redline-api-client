@@ -69,10 +69,16 @@ struct ContentView: View {
                 }
                 .help("Active environment for {{variables}}")
 
-                if model.isSyncing { ProgressView().controlSize(.small) }
                 Button {
                     Task { await model.syncCurrentSource() }
-                } label: { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
+                } label: {
+                    // Spinner lives inside the button so it stays within the glass toolbar.
+                    if model.isSyncing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label("Sync", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                }
                 .disabled(model.currentSource?.remoteURL == nil || model.isSyncing)
                 .help("Sync remote source (⌘⇧R)")
 

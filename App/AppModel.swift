@@ -370,6 +370,29 @@ final class AppModel: ObservableObject {
     /// Restore an operation to the provider's original: drop every Overlay action
     /// under its target (description, summary, parameter examples, body) and any
     /// unsaved in-app edits for the open request.
+    /// Remove a workspace-created path/method from the Overlay's $.paths merge action
+    /// (used when retargeting away from a created operation, so it moves rather than
+    /// leaving a dead entry). Source operations are never touched.
+    func pruneCreatedOperation(sourceId: String, method: String, path: String) {
+        commitOverlayEdit(sourceId: sourceId) { author in
+            guard let i = author.document.actions.firstIndex(where: { $0.target == "$.paths" }),
+                  var paths = author.document.actions[i].update?.objectValue,
+                  var pathItem = paths[path]?.objectValue else { return }
+            pathItem.remove(method.lowercased())
+            if pathItem.isEmpty { paths.remove(path) } else { paths.set(path, .object(pathItem)) }
+            if paths.isEmpty { author.document.actions.remove(at: i) }
+            else { author.document.actions[i].update = .object(paths) }
+        }
+    }
+
+    /// True when the operation exists only via the Overlay (not in the provider source).
+    func isCreatedOperation(_ op: ApiOperation, sourceId: String) -> Bool {
+        guard op.raw["x-redline-created"]?.boolValue == true else { return false }
+        let hash = sources.first(where: { $0.id == sourceId })?.currentSnapshot ?? ""
+        guard let source = try? store.sources.snapshotValue(sourceId: sourceId, hash: hash) else { return true }
+        return source.value(atKeyPath: ["paths", op.path, op.method.lowercased()]) == nil
+    }
+
     func resetOperationCustomizations(_ op: ApiOperation, requestKey: String?) {
         let target = OverlayAuthor.operationTarget(method: op.method, path: op.path)
         commitOverlayEdit { author in
@@ -551,6 +574,9 @@ final class AppModel: ObservableObject {
             }
             if targetMethod != op.method || targetPath != op.path {
                 let oldID = op.id
+                let oldMethod = op.method
+                let oldPath = op.path
+                let oldWasCreated = isCreatedOperation(op, sourceId: sourceId)
                 if let existing = projection?.operations.first(where: {
                     $0.method == targetMethod && $0.path == targetPath && $0.id != op.id
                 }) {
@@ -582,6 +608,11 @@ final class AppModel: ObservableObject {
                         op = updated
                     }
                     selectedOperationId = op.id
+                }
+                // Moving away from a workspace-created operation removes its old
+                // Overlay entry (source operations are never pruned).
+                if oldWasCreated {
+                    pruneCreatedOperation(sourceId: sourceId, method: oldMethod, path: oldPath)
                 }
             }
         }
@@ -1181,6 +1212,24 @@ final class AppModel: ObservableObject {
             }
             return existing
         }
+    }
+
+    /// Open an operation even if no request reference points at it yet: find or
+    /// create a reference in the collection, then open it.
+    func openOperation(_ op: ApiOperation, collectionId: String) {
+        if let ref = Self.findReference(method: op.method, path: op.path,
+                                        in: clientData.collections.first(where: { $0.id == collectionId })?.items ?? []) {
+            openRequest(ref, collectionId: collectionId)
+            return
+        }
+        let ref = ClientData.RequestReference(sourceId: selectedSourceId ?? "",
+                                              method: op.method, path: op.path,
+                                              operationId: op.operationId, displayName: op.summary)
+        if let i = clientData.collections.firstIndex(where: { $0.id == collectionId }) {
+            clientData.collections[i].items.append(.request(ref))
+            saveClientData()
+        }
+        openRequest(ref, collectionId: collectionId)
     }
 
     func openRequest(_ ref: ClientData.RequestReference, collectionId: String? = nil) {
