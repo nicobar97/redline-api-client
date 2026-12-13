@@ -37,7 +37,7 @@ struct RedlineApp: App {
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(model.selectedOperation == nil && model.currentDraft == nil)
                 Button("New Request") {
-                    model.addDraftRequest(collectionId: model.selectedCollectionId)
+                    model.beginNewRequest(collectionId: model.selectedCollectionId)
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 Button("Save") { model.saveActiveRequest() }

@@ -133,6 +133,9 @@ struct ContentView: View {
             .padding(20)
         }
         .sheet(isPresented: $showPasteImporter) { PasteImportSheet(isPresented: $showPasteImporter) }
+        .sheet(item: $model.pendingCreation) { creation in
+            RequestCreationSheet(creation: creation)
+        }
         .sheet(isPresented: $model.showDiagnostics) { DiagnosticsSheet() }
         .sheet(isPresented: $model.showSyncReport) { SyncReportSheet() }
         .alert("New Collection", isPresented: $showNewCollection) {

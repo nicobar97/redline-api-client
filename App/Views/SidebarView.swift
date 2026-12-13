@@ -123,7 +123,7 @@ struct SidebarView: View {
                     Spacer()
                     Menu {
                         Button("New Request") {
-                            model.addDraftRequest(collectionId: model.selectedCollectionId)
+                            model.beginNewRequest(collectionId: model.selectedCollectionId)
                         }
                         Button("New Collection…") { showNewCollection = true }
                         Divider()
@@ -289,7 +289,7 @@ private struct CollectionSection: View {
                         SidebarView.setSubtree(&expandedMap, collection.id, items: collection.items, false)
                     }
                     Divider()
-                    Button("New Request") { model.addDraftRequest(collectionId: collection.id) }
+                    Button("New Request") { model.beginNewRequest(collectionId: collection.id) }
                     Button("New Folder…") { showNewFolder = true }
                     Button("Rename…") {
                         renameText = collection.name
@@ -413,7 +413,7 @@ private struct FolderSection: View {
                 }
                 Divider()
                 Button("New Request Here") {
-                    model.addDraftRequest(collectionId: collectionId)
+                    model.beginNewRequest(collectionId: collectionId, folderId: folder.id)
                 }
                 Button("New Subfolder…") { showNewFolder = true }
                 Button("Rename…") {
@@ -553,9 +553,9 @@ private struct RequestRow: View {
             }
         }
         .contextMenu {
-            Button("Duplicate as Editable Request") {
+            Button("Duplicate") {
                 if let op = operation {
-                    model.duplicateAsDraft(from: op, collectionId: collectionId)
+                    model.beginDuplicate(op: op, collectionId: collectionId)
                 }
             }
             Button("Copy URL") {

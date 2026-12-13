@@ -131,9 +131,9 @@ struct OperationDetailView: View {
     /// Request action bar: duplicate, copy, remove.
     private var editBar: some View {
         Menu {
-            Button("Duplicate as Editable Request") {
+            Button("Duplicate") {
                 if let collectionId = model.selectedCollectionId {
-                    model.duplicateAsDraft(from: operation, collectionId: collectionId)
+                    model.beginDuplicate(op: operation, collectionId: collectionId)
                 }
             }
             Button("Copy URL") {

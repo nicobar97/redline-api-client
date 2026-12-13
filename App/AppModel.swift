@@ -1205,19 +1205,73 @@ final class AppModel: ObservableObject {
         ensureTab(RequestTab(id: "draft:\(id)", kind: .draft(id), collectionId: collectionId))
     }
 
-    func addDraftRequest(collectionId: String?) {
-        var targetId = collectionId
-        if targetId == nil || !clientData.collections.contains(where: { $0.id == targetId }) {
+    // MARK: Creating / duplicating requests (written into the Overlay immediately)
+
+    struct RequestCreation: Identifiable {
+        let id = UUID()
+        var collectionId: String
+        var folderId: String?
+        var method: String
+        var path: String
+        var summary: String
+        var copyOf: ApiOperation?
+    }
+
+    @Published var pendingCreation: RequestCreation?
+
+    func beginNewRequest(collectionId: String?, folderId: String? = nil) {
+        pendingCreation = RequestCreation(
+            collectionId: collectionId ?? selectedCollectionId ?? clientData.collections.first?.id ?? "",
+            folderId: folderId, method: "GET", path: "/new-request", summary: "New request", copyOf: nil)
+    }
+
+    func beginDuplicate(op: ApiOperation, collectionId: String) {
+        pendingCreation = RequestCreation(
+            collectionId: collectionId, folderId: nil, method: op.method,
+            path: op.path + "-copy", summary: "Copy of \(op.summary ?? op.id)", copyOf: op)
+    }
+
+    /// Creates the operation in the OpenAPI Overlay (so it survives sync and appears
+    /// in exports), then adds a request reference and opens it in the normal editor.
+    func confirmCreation(_ creation: RequestCreation) {
+        var targetId = creation.collectionId
+        if !clientData.collections.contains(where: { $0.id == targetId }) {
             let collection = ClientData.Collection(name: "My Requests")
             clientData.collections.append(collection)
             targetId = collection.id
         }
-        let draft = ClientData.DraftRequest(name: "New Request", url: effectiveServerURL ?? "https://")
+        guard let collection = clientData.collections.first(where: { $0.id == targetId }),
+              let sourceId = collection.sourceId ?? selectedSourceId else {
+            errorMessage = "This collection has no OpenAPI source to add the request to"
+            return
+        }
+        let path = creation.path.hasPrefix("/") ? creation.path : "/" + creation.path
+        let method = creation.method.uppercased()
+        commitOverlayEdit(sourceId: sourceId) { author in
+            var opObject = creation.copyOf?.raw.objectValue ?? JSONObject()
+            opObject.set("summary", .string(creation.summary))
+            opObject.set("operationId", .string("redline-\(UUID().uuidString.prefix(8))"))
+            opObject.set("x-redline-created", .bool(true))
+            if creation.copyOf == nil {
+                opObject.set("responses", ["200": ["description": "OK"]])
+            }
+            author.setUpdate(target: OverlayAuthor.operationTarget(method: method, path: path),
+                             value: .object(opObject),
+                             description: "Created request \(method) \(path)")
+        }
+        let ref = ClientData.RequestReference(sourceId: sourceId, method: method, path: path,
+                                              operationId: nil, displayName: creation.summary)
         if let i = clientData.collections.firstIndex(where: { $0.id == targetId }) {
-            clientData.collections[i].items.append(.draft(draft))
+            if let folderId = creation.folderId {
+                clientData.collections[i].items = Self.inserting(.request(ref), into: clientData.collections[i].items, parentFolderId: folderId)
+            } else {
+                clientData.collections[i].items.append(.request(ref))
+            }
         }
         saveClientData()
-        openDraft(draft.id, collectionId: targetId!)
+        pendingCreation = nil
+        openRequest(ref, collectionId: targetId)
+        statusMessage = "Request added to the Overlay"
     }
 
     /// Draft edits are in-memory until saved (⌘S / Save button) so closing an
@@ -1251,24 +1305,6 @@ final class AppModel: ObservableObject {
             case .request: return item
             }
         }
-    }
-
-    func duplicateAsDraft(from op: ApiOperation, collectionId: String) {
-        let inputs = runtime(for: op)
-        let exampleBody = op.requestBody?.content.first?.value["example"]?.serialized()
-        let draft = ClientData.DraftRequest(
-            name: "Copy of \(op.summary ?? op.id)",
-            method: op.method,
-            url: previewURL(for: op),
-            headers: inputs.headers,
-            body: inputs.body ?? exampleBody
-        )
-        if let i = clientData.collections.firstIndex(where: { $0.id == collectionId }) {
-            clientData.collections[i].items.append(.draft(draft))
-        }
-        saveClientData()
-        openDraft(draft.id, collectionId: collectionId)
-        statusMessage = "Duplicated as editable request"
     }
 
     func duplicateDraft(_ id: String, collectionId: String) {
