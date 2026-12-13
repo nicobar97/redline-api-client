@@ -261,7 +261,7 @@ struct AboutSettings: View {
                     model.statusMessage = "Version copied"
                 }
                 Button("Redline on GitHub") {
-                    NSWorkspace.shared.open(URL(string: "https://github.com/nicobar97/native-open-api-client")!)
+                        NSWorkspace.shared.open(URL(string: "https://github.com/nicobar97/redline-api-client")!)
                 }
                 Button("OpenAPI Overlay Specification") {
                     NSWorkspace.shared.open(URL(string: "https://spec.openapis.org/overlay/latest.html")!)

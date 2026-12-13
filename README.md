@@ -1,59 +1,86 @@
 # Redline
 
-An **OpenAPI-first API contract workspace** for macOS — a native API client where the
-provider's OpenAPI document remains the immutable source of truth, and your
-customizations live in a workspace-owned [OpenAPI Overlay 1.2.0](https://spec.openapis.org/overlay/latest.html)
-document that survives API evolution.
+**A native OpenAPI client for macOS that keeps your API contract intact.**
 
-Not a Postman clone: collections reference operations instead of duplicating them, the
-effective API definition is always *derived* (source snapshot + Overlay), and sync
-never silently discards your customizations.
+Redline imports OpenAPI 3.0 and 3.1 documents and lets you explore, edit, and send
+requests without rewriting the provider's source document. Your changes are stored
+as a separate [OpenAPI Overlay 1.2.0](https://spec.openapis.org/overlay/latest.html),
+so you can sync an updated contract and review what changed.
 
-## Architecture
+Redline is early software. The first public release is **0.0.1**; expect rough edges
+and back up important workspace data before trying it on production workflows.
 
-```
-Remote URL / imported JSON·YAML
-        → immutable source snapshot (SHA-256 keyed, raw bytes retained)
-        → Overlay engine (JSONPath targeting, spec-exact merge/remove/copy)
-        → effective OpenAPI document (derived, regenerable)
-        → domain projection (UI / validation / execution only — never exported)
-```
+## Download
 
-- **ContractKit/** — Swift package with the whole engine + test suite:
-  lossless ordered JSON model (raw number lexemes, unknown fields, `x-*` extensions),
-  YAML via Yams, RFC 9535 JSONPath subset with explicit unsupported-syntax diagnostics,
-  Overlay 1.2.0 application with per-action reports (orphaned ≠ silent success),
-  identity-based reconciliation with rename *suggestions*, conditional-GET remote sync
-  with SSRF guards, request building/execution, two export modes.
-- **App/** — SwiftUI macOS app: sidebar (sources, operations, collections), request
-  editor (docs/params/body/headers/auth/responses), response viewer, diagnostics and
-  sync-report sheets, Settings (⌘,) with environments + Keychain-backed secrets.
+Get the latest macOS build from [GitHub Releases](https://github.com/nicobar97/redline-api-client/releases).
+Download `Redline-<version>.dmg`, open it, and drag Redline to Applications. Redline
+requires **macOS 15 or later**. The current release is ad-hoc signed, so macOS may
+require you to Control-click the app and choose **Open** the first time.
 
-## Build & run
+## What it does
+
+- Import an OpenAPI document from a JSON or YAML file, pasted text, or a remote URL.
+- Browse operations by collection, edit requests, and send them to your API.
+- Use environments and `{{variables}}`; store secret values in the macOS Keychain.
+- Keep request edits in an Overlay rather than changing the imported source.
+- Sync remote documents and review whether Overlay actions still apply after changes.
+- Export the original document, the Overlay, or the effective document as JSON or YAML.
+- Inspect diagnostics for unsupported or orphaned Overlay actions.
+
+The contract engine is the Swift package in [`ContractKit/`](ContractKit/). It keeps
+the imported source snapshot immutable and derives the effective document by
+applying the Overlay. See [OpenAPI Overlays](https://spec.openapis.org/overlay/latest.html)
+for the customization format.
+
+## Build from source
+
+Requirements: macOS 15 or later, Xcode 26 or later, and Swift 6 (included with Xcode).
 
 ```sh
-# Engine tests
-cd ContractKit && swift test
+git clone https://github.com/nicobar97/redline-api-client.git
+cd redline-api-client
 
-# App
-open Redline.xcodeproj   # then ⌘R in Xcode
-# or:
+# Build the app
 xcodebuild -project Redline.xcodeproj -scheme Redline \
   -configuration Debug -destination 'platform=macOS' build
+
+# Or open the project in Xcode and run the Redline scheme with ⌘R
+open Redline.xcodeproj
+
+# Run the ContractKit test suite
+cd ContractKit && swift test
 ```
 
-Requires Xcode 26+ / macOS 15+ deployment target.
+Swift Package Manager fetches the package dependency on the first build.
 
-## Guarantees (enforced by tests)
+## Your data
 
-- Original export is **byte-for-byte** the imported document (comments included).
-- Customized export = snapshot + Overlay; unknown properties, extensions and `$ref`s
-  survive; the source snapshot is never modified.
-- `update: {deprecated: null}` sets null; only `remove: true` deletes.
-- Overlay actions matching zero nodes are reported as **orphaned**, never silent.
-- Same source + same Overlay → identical effective document, every time.
-- Sync stores a new immutable snapshot and classifies every customization
-  (intact / changed / orphaned); renames are suggested, never auto-applied.
+Workspace files are stored locally under
+`~/Library/Application Support/Redline/Workspaces/Default`. This includes imported
+source snapshots, Overlays, collections, and non-secret settings. Secret environment
+and collection variables are stored in the macOS Keychain. Redline sends requests
+when you choose **Send** and fetches remote OpenAPI documents when you import or sync
+them. Review the target URL and request contents before sending credentials or data.
 
-See `WORKLOG.md` for the running record of decisions and progress, and `CLAUDE.md`
-for the architectural constraints.
+To back up or move a workspace, quit Redline and copy its workspace folder. Use
+**Settings → Workspace → Reveal in Finder** to open that location.
+
+## Report issues and contribute
+
+- [Report a bug or request a feature](https://github.com/nicobar97/redline-api-client/issues).
+- Before opening a duplicate issue, search existing issues and include your Redline
+  version, macOS version, steps to reproduce, and relevant diagnostics. Remove API
+  keys, tokens, private URLs, and customer data from logs and screenshots.
+- Pull requests are welcome. For substantial changes, open an issue first so the
+  design can be discussed. Keep changes focused, describe user-visible behavior,
+  and run `cd ContractKit && swift test` plus an Xcode app build when practical.
+
+Please do not report security vulnerabilities in public issues. Use GitHub's
+[private vulnerability reporting](https://github.com/nicobar97/redline-api-client/security/advisories/new)
+for this repository if available.
+
+## License
+
+Redline is licensed under the [Apache License 2.0](LICENSE). Third-party
+dependencies retain their own licenses; see their respective project and package
+metadata.

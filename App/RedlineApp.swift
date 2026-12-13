@@ -69,7 +69,7 @@ struct RedlineApp: App {
                     NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
                 }
                 Button("Redline on GitHub") {
-                    NSWorkspace.shared.open(URL(string: "https://github.com/nicobar97/native-open-api-client")!)
+                    NSWorkspace.shared.open(URL(string: "https://github.com/nicobar97/redline-api-client")!)
                 }
             }
             CommandMenu("Request") {
