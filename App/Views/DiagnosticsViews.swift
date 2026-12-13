@@ -24,16 +24,10 @@ struct DiagnosticsSheet: View {
                             Label("All Overlay actions matched their targets.", systemImage: "checkmark.seal.fill")
                                 .foregroundStyle(.green)
                         }
-                        section("Orphaned customizations (matched zero nodes)",
-                                color: .orange,
-                                items: report.orphanedActions.map {
-                                    "Action \($0.actionIndex): \($0.target)" + ($0.description.map { " — \($0)" } ?? "")
-                                })
-                        section("Failed / unsupported actions",
-                                color: .red,
-                                items: report.failedActions.map {
-                                    "Action \($0.actionIndex): \($0.target) — \($0.outcome)"
-                                })
+                        actionSection("Orphaned customizations (matched zero nodes)",
+                                      color: .orange, reports: report.orphanedActions)
+                        actionSection("Failed / unsupported actions",
+                                      color: .red, reports: report.failedActions)
                     }
                     if let projection = model.projection {
                         section("Projection notes", color: .secondary, items: projection.diagnostics)
@@ -49,6 +43,31 @@ struct DiagnosticsSheet: View {
             }
         }
         .frame(width: 640, height: 480)
+    }
+
+    @ViewBuilder
+    private func actionSection(_ title: String, color: Color, reports: [OverlayEngine.ActionReport]) -> some View {
+        if !reports.isEmpty {
+            VStack(alignment: .leading, spacing: DS.space2) {
+                Text(title).font(.headline).foregroundStyle(color)
+                ForEach(reports, id: \.actionIndex) { report in
+                    HStack(alignment: .top, spacing: DS.space2) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            MonoText("Action \(report.actionIndex): \(report.target)")
+                            if let description = report.description {
+                                Text(description).font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        Button("Fix…") { model.fixingActionIndex = report.actionIndex }
+                            .font(.caption)
+                    }
+                    .padding(DS.space2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: DS.cornerSmall))
+                }
+            }
+        }
     }
 
     @ViewBuilder

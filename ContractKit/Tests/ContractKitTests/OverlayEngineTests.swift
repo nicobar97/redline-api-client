@@ -235,3 +235,27 @@ final class OverlayEngineTests: XCTestCase {
         XCTAssertEqual(params[0]["example"]?.stringValue, "abc-123")
     }
 }
+final class OverlayCreationTests: XCTestCase {
+    func testCreatingOperationViaPathsMergeIsNotOrphaned() throws {
+        let source = try YAMLBridge.parse(Fixtures.complexYAML)
+        let overlay = OverlayDocument(info: .init(title: "T", version: "1"), actions: [
+            .init(target: "$.paths", description: "Created request GET /new-request", update: [
+                "/new-request": ["get": ["summary": "Created", "responses": ["200": ["description": "OK"]]]],
+            ]),
+        ])
+        let (doc, report) = OverlayEngine.apply(overlay, to: source)
+        XCTAssertTrue(report.isClean, "creation must match $.paths, not be orphaned: \(report)")
+        XCTAssertEqual(doc.value(atKeyPath: ["paths", "/new-request", "get", "summary"])?.stringValue, "Created")
+        let projection = try Projector.project(doc)
+        XCTAssertTrue(projection.operations.contains { $0.path == "/new-request" && $0.method == "GET" })
+    }
+
+    func testTargetingAbsentOperationIsOrphaned() throws {
+        let source = try YAMLBridge.parse(Fixtures.complexYAML)
+        let overlay = OverlayDocument(info: .init(title: "T", version: "1"), actions: [
+            .init(target: "$.paths['/new-request'].get", update: ["summary": "Created"]),
+        ])
+        let (_, report) = OverlayEngine.apply(overlay, to: source)
+        XCTAssertEqual(report.orphanedActions.count, 1)
+    }
+}

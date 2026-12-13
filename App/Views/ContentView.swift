@@ -131,6 +131,12 @@ struct ContentView: View {
         .sheet(item: $model.pendingCreation) { creation in
             RequestCreationSheet(creation: creation)
         }
+        .sheet(isPresented: Binding(get: { model.fixingActionIndex != nil },
+                                    set: { if !$0 { model.fixingActionIndex = nil } })) {
+            if let index = model.fixingActionIndex {
+                OverlayActionFixSheet(index: index)
+            }
+        }
         .sheet(isPresented: $model.showDiagnostics) { DiagnosticsSheet() }
         .sheet(isPresented: $model.showSyncReport) { SyncReportSheet() }
         .alert("New Collection", isPresented: $showNewCollection) {
