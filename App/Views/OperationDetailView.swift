@@ -77,7 +77,7 @@ struct OperationDetailView: View {
 
     private var requestLine: some View {
         HStack(spacing: DS.space3) {
-            Badge(operation.method, DS.methodColor(operation.method), prominent: true)
+            MethodPill(method: edits.method ?? operation.method)
             Text(operation.path)
                 .font(.system(.title3, design: .monospaced))
                 .textSelection(.enabled)
@@ -99,7 +99,10 @@ struct OperationDetailView: View {
                         .font(.caption)
                 }
                 .buttonStyle(.bordered)
-                .help("Save edits to the OpenAPI Overlay (⌘S)")
+                .disabled(urlConflictOp != nil)
+                .help(urlConflictOp != nil
+                      ? "URL conflicts with an existing request — open it instead"
+                      : "Save edits to the OpenAPI Overlay (⌘S)")
             }
             if model.isExecuting {
                 ProgressView().controlSize(.small)
@@ -156,12 +159,25 @@ struct OperationDetailView: View {
 
     private var urlLine: some View {
         HStack(spacing: DS.space2) {
-            Image(systemName: "globe")
-                .font(.caption)
+            Menu {
+                ForEach(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"], id: \.self) { method in
+                    Button(method) {
+                        mutateEdits { $0.method = method == operation.method ? nil : method }
+                    }
+                }
+            } label: {
+                MethodPill(method: edits.method ?? operation.method, selectable: true, compact: true)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("HTTP method — saving retargets the request via the Overlay")
+            TextField("https://…", text: urlBinding)
+                .textFieldStyle(.plain)
+                .font(.system(.caption, design: .monospaced))
                 .foregroundStyle(.secondary)
-            MonoText(model.previewURL(for: operation), size: 11, secondary: true)
                 .lineLimit(1)
-                .truncationMode(.middle)
+                .help("Editable URL — saving retargets the request via the Overlay")
             Button {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(model.previewURL(for: operation), forType: .string)
@@ -172,6 +188,17 @@ struct OperationDetailView: View {
             }
             .buttonStyle(.borderless)
             .help("Copy URL")
+            if let conflict = urlConflictOp {
+                Badge("conflict", .orange)
+                Button("Open request") {
+                    if let owner = model.clientData.collections.first(where: { $0.sourceId == model.selectedSourceId }),
+                       let ref = AppModel.findReference(method: conflict.method, path: conflict.path, in: owner.items) {
+                        model.openRequest(ref, collectionId: owner.id)
+                    }
+                }
+                .font(.caption)
+                .help("This URL belongs to \(conflict.id) — open it instead of saving")
+            }
             Spacer()
             Menu {
                 ForEach(Array(operation.servers.enumerated()), id: \.offset) { _, server in
@@ -416,6 +443,20 @@ struct OperationDetailView: View {
             edits.body ?? committedBody
         } set: { newValue in
             mutateEdits { $0.body = newValue == committedBody ? nil : newValue }
+        }
+    }
+
+    private var urlConflictOp: ApiOperation? {
+        guard let edited = edits.url else { return nil }
+        return model.urlConflict(for: operation, url: edited, method: edits.method)
+    }
+
+    private var urlBinding: Binding<String> {
+        Binding {
+            model.previewURL(for: operation)
+        } set: { newValue in
+            let base = model.previewURL(for: operation, includeURLEdit: false)
+            mutateEdits { $0.url = newValue == base ? nil : newValue }
         }
     }
 

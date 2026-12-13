@@ -83,15 +83,17 @@ enum AppAccent: String, CaseIterable, Identifiable {
     case blue, purple, pink, red, orange, green, graphite
     var id: String { rawValue }
     var label: String { rawValue.capitalized }
+    /// System accent colors (NSColor) carry calibrated light/dark and pressed
+    /// variants, so prominent buttons render natively in both appearances.
     var color: Color {
         switch self {
-        case .blue: return .blue
-        case .purple: return .purple
-        case .pink: return .pink
-        case .red: return .red
-        case .orange: return .orange
-        case .green: return .green
-        case .graphite: return .gray
+        case .blue: return Color(nsColor: .systemBlue)
+        case .purple: return Color(nsColor: .systemPurple)
+        case .pink: return Color(nsColor: .systemPink)
+        case .red: return Color(nsColor: .systemRed)
+        case .orange: return Color(nsColor: .systemOrange)
+        case .green: return Color(nsColor: .systemGreen)
+        case .graphite: return Color(nsColor: .systemGray)
         }
     }
 }
@@ -141,6 +143,30 @@ struct MonoText: View {
             .font(.system(size: size, design: .monospaced))
             .foregroundStyle(secondary ? .secondary : .primary)
             .textSelection(.enabled)
+    }
+}
+
+/// Solid method-colored pill with white text. `selectable` adds a dropdown chevron;
+/// `compact` is the smaller variant shown beside the editable URL.
+struct MethodPill: View {
+    let method: String
+    var selectable = false
+    var compact = false
+
+    var body: some View {
+        HStack(spacing: DS.space1) {
+            Text(method.uppercased())
+                .font(.system(size: compact ? 9 : 11, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white)
+            if selectable {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: compact ? 7 : 8, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+        }
+        .padding(.horizontal, compact ? DS.space1 : DS.space2)
+        .padding(.vertical, compact ? 2 : 3)
+        .background(DS.methodColor(method), in: RoundedRectangle(cornerRadius: DS.cornerSmall))
     }
 }
 

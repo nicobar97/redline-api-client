@@ -95,6 +95,11 @@ final class AppModel: ObservableObject {
         pollTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.pollDueCollections() }
         }
+        let pollOnLaunch = UserDefaults.standard.object(forKey: "redline.pollOnLaunch") == nil
+            || UserDefaults.standard.bool(forKey: "redline.pollOnLaunch")
+        if pollOnLaunch {
+            Task { await pollDueCollections() }
+        }
     }
 
     deinit {
@@ -369,6 +374,23 @@ final class AppModel: ObservableObject {
         let target = OverlayAuthor.operationTarget(method: op.method, path: op.path)
         commitOverlayEdit { author in
             author.document.actions.removeAll { $0.target.hasPrefix(target) }
+            // Workspace-created operations live in a $.paths merge action: prune just
+            // this path/method from it so Restore also removes created requests.
+            if let i = author.document.actions.firstIndex(where: { $0.target == "$.paths" }),
+               var paths = author.document.actions[i].update?.objectValue,
+               var pathItem = paths[op.path]?.objectValue {
+                pathItem.remove(op.method.lowercased())
+                if pathItem.isEmpty {
+                    paths.remove(op.path)
+                } else {
+                    paths.set(op.path, .object(pathItem))
+                }
+                if paths.isEmpty {
+                    author.document.actions.remove(at: i)
+                } else {
+                    author.document.actions[i].update = .object(paths)
+                }
+            }
         }
         if let requestKey { discardEdits(for: requestKey) }
         statusMessage = "Restored the provider's original operation"
@@ -430,6 +452,42 @@ final class AppModel: ObservableObject {
         var description: String?
         var summary: String?
         var body: String?
+        /// Full-URL edit. Saving retargets/creates the operation via the Overlay;
+        /// blocked when it collides with another existing operation.
+        var url: String?
+        /// HTTP method edit (same retarget/conflict rules as the URL).
+        var method: String?
+    }
+
+    /// Decompose an edited URL into contract path + query + server. The server's base
+    /// path (e.g. /api/v3) belongs to the server, NOT the contract path — stripping it
+    /// avoids doubled-prefix paths (404) when saving.
+    func urlTarget(for op: ApiOperation, url: String) -> (path: String, query: [String: String], server: String?)? {
+        guard let comps = URLComponents(string: url) else { return nil }
+        let basePath = URLComponents(string: effectiveServerURL ?? "")?.path ?? ""
+        var path = comps.path.isEmpty ? "/" : comps.path
+        var serverBase = ""
+        if !basePath.isEmpty, path.hasPrefix(basePath) {
+            serverBase = basePath
+            path = String(path.dropFirst(basePath.count))
+            if path.isEmpty { path = "/" }
+        }
+        var query: [String: String] = [:]
+        for item in comps.queryItems ?? [] { query[item.name] = item.value ?? "" }
+        var server: String? = nil
+        if let scheme = comps.scheme, let host = comps.host {
+            server = scheme + "://" + host + (comps.port.map { ":\($0)" } ?? "") + serverBase
+        }
+        return (path, query, server)
+    }
+
+    /// Another existing operation the edited URL/method would collide with.
+    func urlConflict(for op: ApiOperation, url: String, method: String? = nil) -> ApiOperation? {
+        guard let target = urlTarget(for: op, url: url) else { return nil }
+        let m = method ?? op.method
+        return projection?.operations.first {
+            $0.method == m && $0.path == target.path && $0.id != op.id
+        }
     }
 
     @Published var pendingEdits: [String: RequestEdits] = [:]
@@ -457,6 +515,13 @@ final class AppModel: ObservableObject {
         return isDirty(key)
     }
 
+    var activeURLConflict: Bool {
+        guard let op = selectedOperation else { return false }
+        let e = edits(for: currentRequestKey ?? op.id)
+        guard let url = e.url else { return false }
+        return urlConflict(for: op, url: url, method: e.method) != nil
+    }
+
     func discardEdits(for key: String) {
         pendingEdits.removeValue(forKey: key)
         dirtyDraftIds.remove(key)
@@ -468,10 +533,52 @@ final class AppModel: ObservableObject {
             saveDraft(String(key.dropFirst(6)))
             return
         }
-        guard let op = operation, let e = pendingEdits[key] else { return }
+        guard var op = operation, let e = pendingEdits[key] else { return }
         let sourceId = clientData.collections.lazy
             .compactMap { Self.findReferenceById(key, in: $0.items) }.first?.sourceId
             ?? selectedSourceId ?? ""
+        // URL/method edits: blocked on conflict; otherwise server/query become runtime
+        // values and a changed method/path creates the operation via the Overlay and
+        // retargets this request reference.
+        let targetMethod = e.method ?? op.method
+        if e.url != nil || e.method != nil {
+            let t = e.url.flatMap { urlTarget(for: op, url: $0) }
+            let targetPath = t?.path ?? op.path
+            if projection?.operations.contains(where: {
+                $0.method == targetMethod && $0.path == targetPath && $0.id != op.id
+            }) == true {
+                statusMessage = "Conflicts with an existing request — open it instead"
+                return
+            }
+            if let t {
+                if let server = t.server, server != effectiveServerURL {
+                    updateRuntime(for: op) { $0.serverURL = server }
+                }
+                if !t.query.isEmpty {
+                    updateRuntime(for: op) { $0.queryParameters.merge(t.query) { _, new in new } }
+                }
+            }
+            if targetMethod != op.method || targetPath != op.path {
+                let oldID = op.id
+                commitOverlayEdit(sourceId: sourceId) { author in
+                    var copy = op.raw.objectValue ?? JSONObject()
+                    copy.set("operationId", .string("redline-\(UUID().uuidString.prefix(8))"))
+                    author.setUpdate(target: "$.paths", value: .object(JSONObject([
+                        (targetPath, .object(JSONObject([(targetMethod.lowercased(), .object(copy))]))),
+                    ])), description: "Retargeted \(oldID) → \(targetMethod) \(targetPath)")
+                }
+                for ci in clientData.collections.indices {
+                    clientData.collections[ci].items = Self.retargeting(key, in: clientData.collections[ci].items,
+                                                                       toPath: targetPath, toMethod: targetMethod)
+                }
+                saveClientData()
+                refreshEffective()
+                if let updated = projection?.operations.first(where: { $0.method == targetMethod && $0.path == targetPath }) {
+                    op = updated
+                }
+                selectedOperationId = op.id
+            }
+        }
         let target = OverlayAuthor.operationTarget(method: op.method, path: op.path)
         commitOverlayEdit(sourceId: sourceId) { author in
             var update = JSONObject()
@@ -646,8 +753,28 @@ final class AppModel: ObservableObject {
         let authProfile = auth(for: op)
         Task {
             do {
-                let request = try RequestBuilder.build(operation: op, inputs: inputs, auth: authProfile)
-                let result = await RequestExecutor.execute(request)
+                let request: URLRequest
+                if let editedURL = self.edits(for: key).url,
+                   let comps = URLComponents(string: RequestBuilder.substitute(editedURL, variables: inputs.variables)),
+                   let url = comps.url {
+                    var r = URLRequest(url: url, timeoutInterval: 60)
+                    r.httpMethod = op.method
+                    for (name, value) in inputs.headers { r.setValue(value, forHTTPHeaderField: name) }
+                    if let body = inputs.body { r.httpBody = Data(body.utf8) }
+                    switch authProfile {
+                    case .none: break
+                    case .bearer(let token): r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                    case .basic(let u, let p):
+                        r.setValue("Basic \(Data("\(u):\(p)".utf8).base64EncodedString())", forHTTPHeaderField: "Authorization")
+                    case .apiKey(let header, let value): r.setValue(value, forHTTPHeaderField: header)
+                    }
+                    request = r
+                } else {
+                    request = try RequestBuilder.build(operation: op, inputs: inputs, auth: authProfile)
+                }
+                var finalRequest = request
+                finalRequest.httpMethod = self.edits(for: key).method ?? op.method
+                let result = await RequestExecutor.execute(finalRequest)
                 self.executionByRequest[key] = result
                 self.lastStatusByOperation[op.id] = result.statusCode
             } catch {
@@ -661,7 +788,10 @@ final class AppModel: ObservableObject {
 
     /// Lenient live preview of the URL that Send will produce (unresolved path
     /// tokens stay visible instead of throwing).
-    func previewURL(for op: ApiOperation) -> String {
+    func previewURL(for op: ApiOperation, includeURLEdit: Bool = true) -> String {
+        if includeURLEdit, let edited = edits(for: currentRequestKey ?? op.id).url {
+            return RequestBuilder.substitute(edited, variables: activeVariables)
+        }
         let inputs = effectiveInputs(for: op)
         let serverRaw = inputs.serverURL ?? op.servers.first?["url"]?.stringValue ?? ""
         var base = RequestBuilder.resolveServerURL(serverRaw, variables: inputs.variables,
@@ -1056,6 +1186,27 @@ final class AppModel: ObservableObject {
                              collectionId: owner))
     }
 
+    static func retargeting(_ refId: String, in items: [ClientData.Collection.Item],
+                            toPath path: String, toMethod method: String? = nil) -> [ClientData.Collection.Item] {
+        items.map { item in
+            switch item {
+            case .request(var r):
+                if r.id == refId {
+                    r.path = path
+                    if let method { r.method = method }
+                }
+                return .request(r)
+            case .folder(let c):
+                return .folder(ClientData.Collection(id: c.id, name: c.name,
+                                                     items: retargeting(refId, in: c.items, toPath: path, toMethod: method),
+                                                     variables: c.variables, secretVariableNames: c.secretVariableNames,
+                                                     sourceId: c.sourceId, pollIntervalMinutes: c.pollIntervalMinutes,
+                                                     lastPolledAt: c.lastPolledAt))
+            case .draft: return item
+            }
+        }
+    }
+
     static func findReferenceById(_ id: String, in items: [ClientData.Collection.Item]) -> ClientData.RequestReference? {
         for item in items {
             switch item {
@@ -1070,7 +1221,9 @@ final class AppModel: ObservableObject {
     // MARK: Open-request tabs
 
     func ensureTab(_ tab: RequestTab) {
-        if !openTabs.contains(where: { $0.id == tab.id }) {
+        if let i = openTabs.firstIndex(where: { $0.id == tab.id }) {
+            openTabs[i] = tab // refresh kind/title after retargets
+        } else {
             openTabs.append(tab)
         }
         activeTabId = tab.id
@@ -1251,6 +1404,63 @@ final class AppModel: ObservableObject {
 
     @Published var pendingCreation: RequestCreation?
 
+    // Sidebar UI state, held at model level so dialogs live OUTSIDE List rows
+    // (presenting them from recycled rows re-fires them repeatedly).
+    struct FolderRef: Equatable { let collectionId: String; let folderId: String; let name: String }
+    struct NewFolderTarget: Equatable { let collectionId: String; let folderId: String? }
+    enum RenameTarget: Equatable {
+        case collection(String)
+        case folder(collectionId: String, folderId: String)
+    }
+    // Overlay action repair (Diagnostics ▸ Fix)
+    @Published var fixingActionIndex: Int?
+
+    func overlayAction(at index: Int) -> OverlayDocument.Action? {
+        guard overlay.actions.indices.contains(index) else { return nil }
+        return overlay.actions[index]
+    }
+
+    /// How many nodes a target matches in the current source (live retarget preview).
+    func matchCount(forTarget target: String) -> Int {
+        guard let source = currentSource,
+              let value = try? store.sources.snapshotValue(sourceId: source.id, hash: source.currentSnapshot),
+              let query = try? JSONPathQuery.parse(target) else { return 0 }
+        return query.evaluate(on: value).count
+    }
+
+    func deleteOverlayAction(at index: Int) {
+        commitOverlayEdit { author in
+            guard author.document.actions.indices.contains(index) else { return }
+            author.document.actions.remove(at: index)
+        }
+        fixingActionIndex = nil
+        statusMessage = "Overlay action removed"
+    }
+
+    func retargetOverlayAction(at index: Int, to target: String) {
+        commitOverlayEdit { author in
+            guard author.document.actions.indices.contains(index) else { return }
+            author.document.actions[index].target = target
+        }
+        statusMessage = "Overlay action retargeted"
+    }
+
+    func setOverlayActionUpdate(at index: Int, jsonText: String) -> Bool {
+        guard let value = try? JSONValue.parse(jsonText) else { return false }
+        commitOverlayEdit { author in
+            guard author.document.actions.indices.contains(index) else { return }
+            author.document.actions[index].update = value
+        }
+        statusMessage = "Overlay action updated"
+        return true
+    }
+
+    @Published var uiDeleteCollectionId: String?
+    @Published var uiDeleteFolder: FolderRef?
+    @Published var uiNewFolder: NewFolderTarget?
+    @Published var uiVariablesCollectionId: String?
+    @Published var uiRename: RenameTarget?
+
     func beginNewRequest(collectionId: String?, folderId: String? = nil) {
         pendingCreation = RequestCreation(
             collectionId: collectionId ?? selectedCollectionId ?? clientData.collections.first?.id ?? "",
@@ -1287,8 +1497,13 @@ final class AppModel: ObservableObject {
             if creation.copyOf == nil {
                 opObject.set("responses", ["200": ["description": "OK"]])
             }
-            author.setUpdate(target: OverlayAuthor.operationTarget(method: method, path: path),
-                             value: .object(opObject),
+            // Overlay `update` only merges into MATCHED nodes: targeting the absent
+            // operation would be a silent no-op (orphan). Merge into $.paths instead,
+            // which exists — object merge adds the new path/operation.
+            author.setUpdate(target: "$.paths",
+                             value: .object(JSONObject([
+                                (path, .object(JSONObject([(method.lowercased(), .object(opObject))]))),
+                             ])),
                              description: "Created request \(method) \(path)")
         }
         let ref = ClientData.RequestReference(sourceId: sourceId, method: method, path: path,

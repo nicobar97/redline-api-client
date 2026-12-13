@@ -63,18 +63,7 @@ struct DraftEditorView: View {
 
     private var requestLine: some View {
         HStack(spacing: DS.space3) {
-            Menu {
-                ForEach(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"], id: \.self) { method in
-                    Button(method) {
-                        model.updateDraft(draft.id) { $0.method = method }
-                    }
-                }
-            } label: {
-                Badge(draft.method.uppercased(), DS.methodColor(draft.method), prominent: true)
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help("HTTP method")
+            MethodPill(method: draft.method)
 
             TextField("Request name", text: $nameDraft)
                 .textFieldStyle(.plain)
@@ -137,9 +126,19 @@ struct DraftEditorView: View {
 
     private var urlLine: some View {
         HStack(spacing: DS.space2) {
-            Image(systemName: "globe")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            Menu {
+                ForEach(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"], id: \.self) { method in
+                    Button(method) {
+                        model.updateDraft(draft.id) { $0.method = method }
+                    }
+                }
+            } label: {
+                MethodPill(method: draft.method, selectable: true, compact: true)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("HTTP method")
             TextField("https://api.example.com/path?query={{variable}}", text: $urlDraft)
                 .textFieldStyle(.plain)
                 .font(.system(.caption, design: .monospaced))
