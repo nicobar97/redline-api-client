@@ -1,0 +1,120 @@
+import SwiftUI
+
+/// Redline design system — macOS-native, Liquid Glass (macOS 26+).
+///
+/// Principles:
+/// - Glass is a *functional* material: toolbars, sidebars, floating bars and
+///   inspectors. Content sits on the standard window background.
+/// - One spacing scale everywhere; no ad-hoc paddings.
+/// - Semantic colors only; light/dark both correct by construction.
+enum DS {
+    /// 4-point base scale.
+    static let space1: CGFloat = 4
+    static let space2: CGFloat = 8
+    static let space3: CGFloat = 12
+    static let space4: CGFloat = 16
+    static let space5: CGFloat = 24
+    static let space6: CGFloat = 32
+
+    static let cornerSmall: CGFloat = 6
+    static let cornerMedium: CGFloat = 10
+    static let cornerLarge: CGFloat = 14
+
+    /// Horizontal gutter for detail content.
+    static let gutter: CGFloat = space4
+    /// Vertical rhythm between sections.
+    static let sectionSpacing: CGFloat = space4
+
+    static func methodColor(_ method: String) -> Color {
+        switch method.uppercased() {
+        case "GET": return .blue
+        case "POST": return .green
+        case "PUT", "PATCH": return .orange
+        case "DELETE": return .red
+        case "HEAD", "OPTIONS": return .purple
+        default: return .secondary
+        }
+    }
+
+    static func statusColor(_ code: Int) -> Color {
+        switch code {
+        case 200..<300: return .green
+        case 300..<400: return .blue
+        case 400..<500: return .orange
+        case 0: return .secondary
+        default: return .red
+        }
+    }
+}
+
+extension View {
+    /// Liquid Glass panel where available; regular material before macOS 26.
+    /// `interactive` adds the OS glass touch/hover feedback.
+    @ViewBuilder
+    func glassPanel(cornerRadius: CGFloat = DS.cornerLarge, interactive: Bool = true) -> some View {
+        if #available(macOS 26.0, *) {
+            self.glassEffect(interactive ? .regular.interactive() : .regular,
+                             in: .rect(cornerRadius: cornerRadius))
+        } else {
+            self.background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
+        }
+    }
+
+    /// Grouped content card: interactive Liquid Glass with consistent padding.
+    func contentCard() -> some View {
+        self
+            .padding(DS.space3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassPanel(cornerRadius: DS.cornerMedium)
+    }
+
+    /// Section header style used across detail surfaces.
+    func sectionHeader() -> some View {
+        self
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .textCase(nil)
+    }
+}
+
+/// Monospaced data text with selection enabled — the default for contract data.
+struct MonoText: View {
+    let text: String
+    var size: CGFloat = 11
+    var secondary = false
+
+    init(_ text: String, size: CGFloat = 11, secondary: Bool = false) {
+        self.text = text
+        self.size = size
+        self.secondary = secondary
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: size, design: .monospaced))
+            .foregroundStyle(secondary ? .secondary : .primary)
+            .textSelection(.enabled)
+    }
+}
+
+/// Small colored capsule badge (methods, statuses, states).
+struct Badge: View {
+    let text: String
+    let color: Color
+    var prominent = false
+
+    init(_ text: String, _ color: Color, prominent: Bool = false) {
+        self.text = text
+        self.color = color
+        self.prominent = prominent
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.caption2.weight(.bold))
+            .padding(.horizontal, DS.space2)
+            .padding(.vertical, 3)
+            .background(color.opacity(prominent ? 0.22 : 0.14), in: Capsule())
+            .foregroundStyle(color)
+    }
+}

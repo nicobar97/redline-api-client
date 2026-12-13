@@ -19,6 +19,7 @@ final class AppModel: ObservableObject {
     @Published var projection: ApiProjection?
     @Published var applicationReport: OverlayEngine.ApplicationReport?
     @Published var selectedOperationId: String?
+    @Published var selectedDraftId: String?
 
     // Client data
     @Published var clientData: ClientData
@@ -29,6 +30,8 @@ final class AppModel: ObservableObject {
     @Published var authByOperation: [String: AuthProfile] = [:]
     @Published var lastExecution: ExecutionResult?
     @Published var isExecuting = false
+    /// Last status per operation — shown as a dot in the sidebar.
+    @Published var lastStatusByOperation: [String: Int] = [:]
 
     // UI state
     @Published var statusMessage: String?
@@ -99,6 +102,7 @@ final class AppModel: ObservableObject {
     func selectCollection(_ id: String) {
         selectedCollectionId = id
         selectedOperationId = nil
+        selectedDraftId = nil
         lastExecution = nil
         let sourceId = currentCollection?.sourceId
         selectedSourceId = sourceId
@@ -355,11 +359,19 @@ final class AppModel: ObservableObject {
     }
 
     func auth(for op: ApiOperation) -> AuthProfile {
-        authByOperation[op.id] ?? .none
+        auth(forKey: op.id)
     }
 
     func setAuth(for op: ApiOperation, _ auth: AuthProfile) {
-        authByOperation[op.id] = auth
+        setAuth(forKey: op.id, auth)
+    }
+
+    func auth(forKey key: String) -> AuthProfile {
+        authByOperation[key] ?? .none
+    }
+
+    func setAuth(forKey key: String, _ auth: AuthProfile) {
+        authByOperation[key] = auth
     }
 
     var activeEnvironmentVariables: [String: String] {
@@ -414,6 +426,11 @@ final class AppModel: ObservableObject {
         saveClientData()
     }
 
+    func sendSelected() {
+        guard let op = selectedOperation else { return }
+        send(op)
+    }
+
     func send(_ op: ApiOperation) {
         isExecuting = true
         lastExecution = nil
@@ -426,12 +443,60 @@ final class AppModel: ObservableObject {
                 let request = try RequestBuilder.build(operation: op, inputs: inputs, auth: authProfile)
                 let result = await RequestExecutor.execute(request)
                 self.lastExecution = result
+                self.lastStatusByOperation[op.id] = result.statusCode
             } catch {
                 self.lastExecution = ExecutionResult(statusCode: 0, headers: [], body: Data(),
                                                      duration: 0, url: "", error: String(describing: error))
+                self.lastStatusByOperation[op.id] = 0
             }
             self.isExecuting = false
         }
+    }
+
+    /// Lenient live preview of the URL that Send will produce (unresolved path
+    /// tokens stay visible instead of throwing).
+    func previewURL(for op: ApiOperation) -> String {
+        var inputs = runtime(for: op)
+        inputs.variables = activeVariables.merging(inputs.variables) { _, runtime in runtime }
+        inputs.sourceRetrievalURL = currentSource?.remoteURL
+        let serverRaw = inputs.serverURL ?? op.servers.first?["url"]?.stringValue ?? ""
+        var base = RequestBuilder.resolveServerURL(serverRaw, variables: inputs.variables,
+                                                  relativeTo: inputs.sourceRetrievalURL) ?? serverRaw
+        while base.hasSuffix("/") { base.removeLast() }
+
+        func scalar(_ v: JSONValue?) -> String? {
+            switch v {
+            case .string(let s): return s
+            case .number(let n): return n
+            case .bool(let b): return b ? "true" : "false"
+            default: return nil
+            }
+        }
+
+        var path = op.path
+        for param in op.parameters where param.location == "path" {
+            if let value = inputs.pathParameters[param.name] ?? scalar(param.example)
+                ?? scalar(param.schema?["default"]) ?? inputs.variables[param.name] {
+                let substituted = RequestBuilder.substitute(value, variables: inputs.variables)
+                let encoded = substituted.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? substituted
+                path = path.replacingOccurrences(of: "{\(param.name)}", with: encoded)
+                path = PathSyntax.replacingColonParameter(param.name, with: encoded, in: path)
+            }
+        }
+        path = RequestBuilder.substitute(path, variables: inputs.variables)
+
+        var query: [String] = []
+        var handled = Set<String>()
+        for (name, raw) in inputs.queryParameters.sorted(by: { $0.key < $1.key }) where !raw.isEmpty {
+            query.append("\(name)=\(RequestBuilder.substitute(raw, variables: inputs.variables))")
+            handled.insert(name)
+        }
+        for param in op.parameters where param.location == "query" && !handled.contains(param.name) {
+            if let example = scalar(param.example) ?? scalar(param.schema?["default"]), !example.isEmpty {
+                query.append("\(param.name)=\(RequestBuilder.substitute(example, variables: inputs.variables))")
+            }
+        }
+        return base + path + (query.isEmpty ? "" : "?" + query.joined(separator: "&"))
     }
 
     // MARK: Sync & polling (source is a collection attribute)
@@ -582,7 +647,199 @@ final class AppModel: ObservableObject {
                   let owner = clientData.collections.first(where: { $0.sourceId == ref.sourceId }) {
             selectCollection(owner.id)
         }
+        selectedDraftId = nil
         selectedOperationId = "\(ref.method.uppercased()) \(ref.path)"
+    }
+
+    // MARK: Draft requests (workspace-owned, Postman-style add/duplicate)
+
+    var currentDraft: ClientData.DraftRequest? {
+        guard let id = selectedDraftId else { return nil }
+        return Self.findDraft(id, in: clientData.collections)
+    }
+
+    static func findDraft(_ id: String, in collections: [ClientData.Collection]) -> ClientData.DraftRequest? {
+        for collection in collections {
+            if let found = findDraft(id, in: collection.items) { return found }
+        }
+        return nil
+    }
+
+    static func findDraft(_ id: String, in items: [ClientData.Collection.Item]) -> ClientData.DraftRequest? {
+        for item in items {
+            switch item {
+            case .draft(let d): if d.id == id { return d }
+            case .folder(let c): if let found = findDraft(id, in: c.items) { return found }
+            case .request: break
+            }
+        }
+        return nil
+    }
+
+    func openDraft(_ id: String, collectionId: String) {
+        if collectionId != selectedCollectionId { selectCollection(collectionId) }
+        selectedOperationId = nil
+        selectedDraftId = id
+        lastExecution = nil
+    }
+
+    func addDraftRequest(collectionId: String?) {
+        var targetId = collectionId
+        if targetId == nil || !clientData.collections.contains(where: { $0.id == targetId }) {
+            let collection = ClientData.Collection(name: "My Requests")
+            clientData.collections.append(collection)
+            targetId = collection.id
+        }
+        let draft = ClientData.DraftRequest(name: "New Request", url: effectiveServerURL ?? "https://")
+        if let i = clientData.collections.firstIndex(where: { $0.id == targetId }) {
+            clientData.collections[i].items.append(.draft(draft))
+        }
+        saveClientData()
+        openDraft(draft.id, collectionId: targetId!)
+    }
+
+    func updateDraft(_ id: String, _ mutate: (inout ClientData.DraftRequest) -> Void) {
+        clientData.collections = Self.mappingDraft(id, in: clientData.collections, mutate: mutate)
+        saveClientData()
+    }
+
+    static func mappingDraft(_ id: String, in collections: [ClientData.Collection],
+                             mutate: (inout ClientData.DraftRequest) -> Void) -> [ClientData.Collection] {
+        collections.map { collection in
+            var c = collection
+            c.items = mappingDraft(id, in: c.items, mutate: mutate)
+            return c
+        }
+    }
+
+    static func mappingDraft(_ id: String, in items: [ClientData.Collection.Item],
+                             mutate: (inout ClientData.DraftRequest) -> Void) -> [ClientData.Collection.Item] {
+        items.map { item in
+            switch item {
+            case .draft(var d):
+                if d.id == id { mutate(&d) }
+                return .draft(d)
+            case .folder(let c):
+                return .folder(ClientData.Collection(id: c.id, name: c.name, items: mappingDraft(id, in: c.items, mutate: mutate),
+                                                     variables: c.variables, secretVariableNames: c.secretVariableNames,
+                                                     sourceId: c.sourceId, pollIntervalMinutes: c.pollIntervalMinutes,
+                                                     lastPolledAt: c.lastPolledAt))
+            case .request: return item
+            }
+        }
+    }
+
+    func duplicateAsDraft(from op: ApiOperation, collectionId: String) {
+        let inputs = runtime(for: op)
+        let exampleBody = op.requestBody?.content.first?.value["example"]?.serialized()
+        let draft = ClientData.DraftRequest(
+            name: "Copy of \(op.summary ?? op.id)",
+            method: op.method,
+            url: previewURL(for: op),
+            headers: inputs.headers,
+            body: inputs.body ?? exampleBody
+        )
+        if let i = clientData.collections.firstIndex(where: { $0.id == collectionId }) {
+            clientData.collections[i].items.append(.draft(draft))
+        }
+        saveClientData()
+        openDraft(draft.id, collectionId: collectionId)
+        statusMessage = "Duplicated as editable request"
+    }
+
+    func duplicateDraft(_ id: String, collectionId: String) {
+        guard let original = Self.findDraft(id, in: clientData.collections) else { return }
+        var copy = original
+        copy.id = UUID().uuidString
+        copy.name = "Copy of \(original.name)"
+        if let i = clientData.collections.firstIndex(where: { $0.id == collectionId }) {
+            clientData.collections[i].items.append(.draft(copy))
+        }
+        saveClientData()
+        openDraft(copy.id, collectionId: collectionId)
+    }
+
+    func removeDraft(_ id: String, collectionId: String) {
+        guard let i = clientData.collections.firstIndex(where: { $0.id == collectionId }) else { return }
+        clientData.collections[i].items = Self.removing(id, from: clientData.collections[i].items)
+        if selectedDraftId == id { selectedDraftId = nil }
+        saveClientData()
+    }
+
+    func removeOperationFromCollection(_ op: ApiOperation, collectionId: String) {
+        guard let i = clientData.collections.firstIndex(where: { $0.id == collectionId }) else { return }
+        let refId = Self.findReference(method: op.method, path: op.path, in: clientData.collections[i].items)?.id
+        if let refId {
+            clientData.collections[i].items = Self.removing(refId, from: clientData.collections[i].items)
+        }
+        if selectedOperationId == op.id { selectedOperationId = nil }
+        saveClientData()
+    }
+
+    static func findReference(method: String, path: String, in items: [ClientData.Collection.Item]) -> ClientData.RequestReference? {
+        for item in items {
+            switch item {
+            case .request(let r):
+                if r.method.uppercased() == method.uppercased() && r.path == path { return r }
+            case .folder(let c):
+                if let found = findReference(method: method, path: path, in: c.items) { return found }
+            case .draft: break
+            }
+        }
+        return nil
+    }
+
+    func sendDraft(_ draft: ClientData.DraftRequest) {
+        isExecuting = true
+        lastExecution = nil
+        let variables = activeVariables
+        let urlString = RequestBuilder.substitute(draft.url, variables: variables)
+        let authProfile = auth(forKey: "draft:\(draft.id)")
+        let key = "draft:\(draft.id)"
+        Task {
+            var result: ExecutionResult
+            if let url = URL(string: urlString), url.scheme != nil, url.host != nil {
+                var request = URLRequest(url: url, timeoutInterval: 60)
+                request.httpMethod = draft.method.uppercased()
+                for (name, value) in draft.headers.sorted(by: { $0.key < $1.key }) {
+                    request.setValue(RequestBuilder.substitute(value, variables: variables), forHTTPHeaderField: name)
+                }
+                if let body = draft.body, !body.isEmpty {
+                    request.httpBody = Data(RequestBuilder.substitute(body, variables: variables).utf8)
+                    if request.value(forHTTPHeaderField: "Content-Type") == nil {
+                        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    }
+                }
+                switch authProfile {
+                case .none: break
+                case .bearer(let token):
+                    request.setValue("Bearer \(RequestBuilder.substitute(token, variables: variables))", forHTTPHeaderField: "Authorization")
+                case .basic(let u, let p):
+                    let raw = "\(RequestBuilder.substitute(u, variables: variables)):\(RequestBuilder.substitute(p, variables: variables))"
+                    request.setValue("Basic \(Data(raw.utf8).base64EncodedString())", forHTTPHeaderField: "Authorization")
+                case .apiKey(let header, let value):
+                    request.setValue(RequestBuilder.substitute(value, variables: variables), forHTTPHeaderField: header)
+                }
+                result = await RequestExecutor.execute(request)
+            } else {
+                result = ExecutionResult(statusCode: 0, headers: [], body: Data(), duration: 0,
+                                         url: urlString, error: "Invalid URL: \(urlString)")
+            }
+            self.lastExecution = result
+            self.lastStatusByOperation[key] = result.statusCode
+            self.isExecuting = false
+        }
+    }
+
+    func cURL(method: String, url: String, headers: [String: String], body: String?) -> String {
+        var parts = ["curl -X \(method.uppercased()) '\(url)'"]
+        for (name, value) in headers.sorted(by: { $0.key < $1.key }) {
+            parts.append("-H '\(name): \(value)'")
+        }
+        if let body, !body.isEmpty {
+            parts.append("--data '\(body.replacingOccurrences(of: "'", with: "'\\''"))'")
+        }
+        return parts.joined(separator: " \\\n  ")
     }
 
     /// Removing a request removes the *reference* only — the contract is untouched.
@@ -597,6 +854,8 @@ final class AppModel: ObservableObject {
             switch item {
             case .request(let r):
                 return r.id == requestId ? nil : item
+            case .draft(let d):
+                return d.id == requestId ? nil : item
             case .folder(var c):
                 c.items = removing(requestId, from: c.items)
                 return .folder(c)

@@ -1,12 +1,20 @@
 import SwiftUI
 import ContractKit
 
+/// The request editor: request line + live URL preview, categorized tabs,
+/// response below. Contract edits compile to Overlay actions; runtime values
+/// stay client state.
 struct OperationDetailView: View {
     @EnvironmentObject var model: AppModel
     let operation: ApiOperation
     @State private var tab = EditorTab.documentation
     @State private var descriptionDraft = ""
     @State private var summaryDraft = ""
+    @State private var exampleDrafts: [String: String] = [:]
+    @State private var showServerPopover = false
+    @State private var serverDraft = ""
+    @State private var newQueryName = ""
+    @State private var newQueryValue = ""
 
     enum EditorTab: String, CaseIterable, Identifiable {
         case documentation = "Docs"
@@ -21,15 +29,19 @@ struct OperationDetailView: View {
     var body: some View {
         VSplitView {
             VStack(alignment: .leading, spacing: 0) {
-                header
-                serverRow
+                VStack(spacing: 0) {
+                    requestLine
+                    urlLine
+                }
+                .glassPanel(cornerRadius: 0, interactive: false)
                 Divider()
                 Picker("", selection: $tab) {
                     ForEach(EditorTab.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .padding(10)
+                .padding(.horizontal, DS.gutter)
+                .padding(.vertical, DS.space2)
 
                 ScrollView {
                     Group {
@@ -42,8 +54,8 @@ struct OperationDetailView: View {
                         case .responses: responsesTab
                         }
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 14)
+                    .padding(.horizontal, DS.gutter)
+                    .padding(.bottom, DS.space5)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -63,44 +75,115 @@ struct OperationDetailView: View {
         summaryDraft = operation.summary ?? ""
     }
 
-    private var header: some View {
-        HStack(spacing: 10) {
-            Text(operation.method)
-                .font(.system(.headline, design: .monospaced).weight(.bold))
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(methodColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
-                .foregroundStyle(methodColor)
+    private var isCustomized: Bool {
+        let target = OverlayAuthor.operationTarget(method: operation.method, path: operation.path)
+        return model.overlay.actions.contains { $0.target.hasPrefix(target) }
+    }
+
+    private var hasAuth: Bool {
+        if case .none = model.auth(for: operation) { return false }
+        return true
+    }
+
+    // MARK: Request line
+
+    private var requestLine: some View {
+        HStack(spacing: DS.space3) {
+            Badge(operation.method, DS.methodColor(operation.method), prominent: true)
             Text(operation.path)
                 .font(.system(.title3, design: .monospaced))
                 .textSelection(.enabled)
-            if operation.deprecated {
-                Text("DEPRECATED").font(.caption2.bold()).foregroundStyle(.orange)
-            }
+                .lineLimit(1)
+                .truncationMode(.middle)
             Spacer()
+            if isCustomized {
+                Button {
+                    model.resetCustomization(target: OverlayAuthor.operationTarget(method: operation.method, path: operation.path))
+                } label: {
+                    Label("Restore", systemImage: "arrow.uturn.backward")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderless)
+                .help("Deviates from the provider's source — restore the original operation")
+            }
+            if hasAuth {
+                Image(systemName: "lock.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .help("Authentication configured")
+            }
             if model.isExecuting {
                 ProgressView().controlSize(.small)
             }
+            editBar
             Button {
                 model.send(operation)
             } label: {
                 Label("Send", systemImage: "paperplane.fill")
             }
-            .keyboardShortcut(.return, modifiers: .command)
             .buttonStyle(.borderedProminent)
+            .help("Send request (⌘↩)")
         }
-        .padding(12)
+        .padding(.horizontal, DS.gutter)
+        .padding(.top, DS.space3)
+        .padding(.bottom, DS.space2)
     }
 
-    /// Per-request runtime server override (client state — never the contract).
-    /// Empty = use the effective contract server shown as the placeholder.
-    private var serverRow: some View {
-        HStack(spacing: 8) {
-            Text("Server")
-                .font(.caption).foregroundStyle(.secondary)
-                .frame(width: 46, alignment: .leading)
-            TextField(model.effectiveServerURL ?? "https://api.example.com", text: serverBinding)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(.caption, design: .monospaced))
+    /// Request action bar: duplicate, copy, remove.
+    private var editBar: some View {
+        Menu {
+            Button("Duplicate as Editable Request") {
+                if let collectionId = model.selectedCollectionId {
+                    model.duplicateAsDraft(from: operation, collectionId: collectionId)
+                }
+            }
+            Button("Copy URL") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(model.previewURL(for: operation), forType: .string)
+                model.statusMessage = "URL copied"
+            }
+            Button("Copy as cURL") {
+                let inputs = model.runtime(for: operation)
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(
+                    model.cURL(method: operation.method, url: model.previewURL(for: operation),
+                               headers: inputs.headers, body: inputs.body),
+                    forType: .string)
+                model.statusMessage = "cURL copied"
+            }
+            Divider()
+            Button("Remove from Collection", role: .destructive) {
+                if let collectionId = model.selectedCollectionId {
+                    model.removeOperationFromCollection(operation, collectionId: collectionId)
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Request actions")
+    }
+
+    private var urlLine: some View {
+        HStack(spacing: DS.space2) {
+            Image(systemName: "globe")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            MonoText(model.previewURL(for: operation), size: 11, secondary: true)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(model.previewURL(for: operation), forType: .string)
+                model.statusMessage = "URL copied"
+            } label: {
+                Image(systemName: "doc.on.doc")
+                    .font(.caption)
+            }
+            .buttonStyle(.borderless)
+            .help("Copy URL")
+            Spacer()
             Menu {
                 ForEach(Array(operation.servers.enumerated()), id: \.offset) { _, server in
                     if let url = server["url"]?.stringValue {
@@ -110,184 +193,251 @@ struct OperationDetailView: View {
                     }
                 }
                 Divider()
+                Button("Custom Server…") {
+                    serverDraft = model.runtime(for: operation).serverURL ?? ""
+                    showServerPopover = true
+                }
                 Button("Use Contract Default") {
                     model.updateRuntime(for: operation) { $0.serverURL = nil }
                 }
             } label: {
-                Image(systemName: "chevron.down.circle")
+                Image(systemName: "server.rack")
+                    .font(.caption)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-            .help("Choose a declared server or clear the override")
-        }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 8)
-    }
-
-    private var serverBinding: Binding<String> {
-        Binding {
-            model.runtime(for: operation).serverURL ?? ""
-        } set: { newValue in
-            model.updateRuntime(for: operation) {
-                $0.serverURL = newValue.trimmingCharacters(in: .whitespaces).isEmpty ? nil : newValue
+            .help("Server for this request")
+            .popover(isPresented: $showServerPopover, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: DS.space2) {
+                    Text("Server override").font(.caption.weight(.semibold))
+                    TextField("https://api.example.com", text: $serverDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(.caption, design: .monospaced))
+                        .frame(width: 300)
+                        .onSubmit(applyServer)
+                    HStack {
+                        Spacer()
+                        Button("Apply", action: applyServer)
+                            .keyboardShortcut(.defaultAction)
+                    }
+                }
+                .padding(DS.space3)
             }
         }
+        .padding(.horizontal, DS.gutter)
+        .padding(.bottom, DS.space2)
     }
 
-    var methodColor: Color {
-        switch operation.method {
-        case "GET": return .blue
-        case "POST": return .green
-        case "PUT", "PATCH": return .orange
-        case "DELETE": return .red
-        default: return .secondary
-        }
+    private func applyServer() {
+        let trimmed = serverDraft.trimmingCharacters(in: .whitespaces)
+        model.updateRuntime(for: operation) { $0.serverURL = trimmed.isEmpty ? nil : trimmed }
+        showServerPopover = false
     }
 
-    // MARK: Docs — edits here write Overlay actions (contract customizations)
+    // MARK: Docs
 
     private var documentationTab: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            customizationBanner
-            GroupBox("Summary") {
+        VStack(alignment: .leading, spacing: DS.sectionSpacing) {
+            VStack(alignment: .leading, spacing: DS.space2) {
+                Text("Summary").sectionHeader()
                 TextField("Operation summary", text: $summaryDraft)
                     .textFieldStyle(.plain)
+                    .contentCard()
                     .onSubmit { model.setOperationSummary(operation, summaryDraft) }
-                Text("Enter saves an Overlay update. The source snapshot is never modified.")
-                    .font(.caption2).foregroundStyle(.secondary)
             }
-            GroupBox("Description") {
-                TextEditor(text: $descriptionDraft)
-                    .font(.body)
-                    .frame(minHeight: 100)
-                HStack {
-                    Text("Markdown supported by the provider's contract.")
-                        .font(.caption2).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Save to Overlay") { model.setOperationDescription(operation, descriptionDraft) }
-                        .disabled(descriptionDraft == (operation.description ?? ""))
+            VStack(alignment: .leading, spacing: DS.space2) {
+                Text("Description").sectionHeader()
+                VStack(alignment: .leading, spacing: DS.space2) {
+                    TextEditor(text: $descriptionDraft)
+                        .font(.body)
+                        .scrollContentBackground(.hidden)
+                        .frame(minHeight: 96)
+                    HStack {
+                        if isCustomized {
+                            Button("Restore") {
+                                model.resetCustomization(target: OverlayAuthor.operationTarget(method: operation.method, path: operation.path))
+                            }
+                            .font(.caption)
+                            .help("Restore the provider's original description")
+                        }
+                        Spacer()
+                        Button("Save") { model.setOperationDescription(operation, descriptionDraft) }
+                            .disabled(descriptionDraft == (operation.description ?? ""))
+                    }
+                }
+                .contentCard()
+            }
+            HStack(spacing: DS.space4) {
+                if let opId = operation.operationId {
+                    HStack(spacing: DS.space1) {
+                        Text("operationId").font(.caption).foregroundStyle(.secondary)
+                        MonoText(opId, secondary: true)
+                    }
+                }
+                if !operation.tags.isEmpty {
+                    HStack(spacing: DS.space1) {
+                        Text("tags").font(.caption).foregroundStyle(.secondary)
+                        MonoText(operation.tags.joined(separator: ", "), secondary: true)
+                    }
                 }
             }
-            if let opId = operation.operationId {
-                LabeledContent("operationId", value: opId).font(.system(.caption, design: .monospaced))
-            }
-            if !operation.tags.isEmpty {
-                LabeledContent("Tags", value: operation.tags.joined(separator: ", "))
-            }
-            GroupBox("Effective operation (derived, read-only)") {
+            DisclosureGroup("Raw effective operation") {
                 ScrollView {
-                    Text(operation.raw.serialized())
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
+                    MonoText(operation.raw.serialized())
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxHeight: 220)
+                .frame(maxHeight: 260)
             }
+            .font(.caption)
         }
     }
 
-    private var customizationBanner: some View {
-        let target = OverlayAuthor.operationTarget(method: operation.method, path: operation.path)
-        let customized = model.overlay.actions.contains { $0.target.hasPrefix(target) }
-        return HStack(spacing: 6) {
-            Image(systemName: customized ? "pencil.circle.fill" : "doc.circle")
-            Text(customized ? "This operation has workspace customizations (Overlay)."
-                          : "Showing the provider's original contract.")
-            Spacer()
-            if customized {
-                Button("Reset") { model.resetCustomization(target: target) }
-                    .font(.caption)
-            }
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-    }
+    // MARK: Params
 
-    // MARK: Params — runtime values vs contract examples, kept distinct
-
-    /// Path variables present in the path ({name} or :name) but not declared in the
-    /// spec's parameters list — still editable at runtime.
     private var undeclaredPathNames: [String] {
         let declared = Set(operation.parameters.filter { $0.location == "path" }.map(\.name))
         return PathSyntax.parameterNames(in: operation.path).filter { !declared.contains($0) }
     }
 
     private var parametersTab: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Runtime values accept {{variable}} from the collection and environment. Path parameters work as {name} (OpenAPI) or :name (Postman style).")
-                .font(.caption).foregroundStyle(.secondary)
-            if operation.parameters.isEmpty && undeclaredPathNames.isEmpty {
-                Text("No parameters defined.").foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: DS.sectionSpacing) {
+            let pathParams = operation.parameters.filter { $0.location == "path" }
+            let queryParams = operation.parameters.filter { $0.location == "query" }
+            let headerParams = operation.parameters.filter { $0.location == "header" }
+
+            if !pathParams.isEmpty || !undeclaredPathNames.isEmpty {
+                Text("Path").sectionHeader()
+                ForEach(pathParams) { parameterCard($0) }
+                ForEach(undeclaredPathNames, id: \.self) { name in
+                    undeclaredPathCard(name)
+                }
             }
-            ForEach(undeclaredPathNames, id: \.self) { name in
-                GroupBox {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(name).font(.system(.body, design: .monospaced).bold())
-                            Text("path").font(.caption2).padding(.horizontal, 5).padding(.vertical, 1)
-                                .background(.quaternary, in: Capsule())
-                            Text("not declared in spec").font(.caption2).foregroundStyle(.secondary)
+            let addedQuery = model.runtime(for: operation).queryParameters
+                .filter { !Set(queryParams.map(\.name)).contains($0.key) }
+                .sorted { $0.key < $1.key }
+            if !queryParams.isEmpty || !addedQuery.isEmpty {
+                Text("Query").sectionHeader()
+                ForEach(queryParams) { parameterCard($0) }
+                ForEach(addedQuery, id: \.key) { name, value in
+                    VStack(alignment: .leading, spacing: DS.space2) {
+                        HStack(spacing: DS.space2) {
+                            MonoText(name, size: 12).fontWeight(.semibold)
+                            Badge("query", .secondary)
+                            Badge("added", .accentColor)
                             Spacer()
+                            Button {
+                                model.updateRuntime(for: operation) { $0.queryParameters.removeValue(forKey: name) }
+                            } label: {
+                                Image(systemName: "minus.circle")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Remove parameter")
                         }
-                        HStack {
-                            Text("Runtime value:").font(.caption).frame(width: 96, alignment: .leading)
+                        HStack(spacing: DS.space2) {
+                            Text("Value").font(.caption).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
                             TextField("value or {{variable}}", text: Binding {
-                                model.runtime(for: operation).pathParameters[name] ?? ""
+                                model.runtime(for: operation).queryParameters[name] ?? ""
                             } set: { newValue in
-                                model.updateRuntime(for: operation) { $0.pathParameters[name] = newValue }
+                                model.updateRuntime(for: operation) { $0.queryParameters[name] = newValue }
                             })
                             .textFieldStyle(.roundedBorder)
                             .font(.system(.caption, design: .monospaced))
                         }
                     }
-                } label: { EmptyView() }
+                    .contentCard()
+                }
             }
-            ForEach(operation.parameters) { param in
-                GroupBox {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(param.name).font(.system(.body, design: .monospaced).bold())
-                            Text(param.location).font(.caption2).padding(.horizontal, 5).padding(.vertical, 1)
-                                .background(.quaternary, in: Capsule())
-                            if param.required { Text("required").font(.caption2).foregroundStyle(.red) }
-                            Spacer()
-                        }
-                        if let desc = param.description {
-                            Text(desc).font(.caption).foregroundStyle(.secondary)
-                        }
-                        HStack {
-                            Text("Runtime value:").font(.caption).frame(width: 96, alignment: .leading)
-                            TextField(runtimePlaceholder(param), text: runtimeBinding(param))
-                                .textFieldStyle(.roundedBorder)
-                                .font(.system(.caption, design: .monospaced))
-                        }
-                        HStack {
-                            Text("Contract example:").font(.caption).frame(width: 96, alignment: .leading)
-                            TextField("example (saved to Overlay)", text: exampleBinding(param))
-                                .textFieldStyle(.roundedBorder)
-                                .font(.system(.caption, design: .monospaced))
-                            Button("Save") {
-                                let text = exampleBinding(param).wrappedValue
-                                if !text.isEmpty {
-                                    model.setParameterExample(operation, parameter: param, example: text)
-                                }
-                            }
-                            .font(.caption)
-                        }
-                        if let schema = param.schema {
-                            Text(schema.serialized(pretty: false))
-                                .font(.system(.caption2, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                        }
-                    }
-                } label: { EmptyView() }
+            if !headerParams.isEmpty {
+                Text("Headers").sectionHeader()
+                ForEach(headerParams) { parameterCard($0) }
             }
+            if operation.parameters.isEmpty && undeclaredPathNames.isEmpty {
+                Text("No parameters defined.").font(.callout).foregroundStyle(.secondary)
+            }
+
+            Text("Add query parameter").sectionHeader()
+            HStack(spacing: DS.space2) {
+                TextField("name", text: $newQueryName)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(.caption, design: .monospaced))
+                    .frame(width: 160)
+                TextField("value or {{variable}}", text: $newQueryValue)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(.caption, design: .monospaced))
+                Button("Add") {
+                    let name = newQueryName.trimmingCharacters(in: .whitespaces)
+                    guard !name.isEmpty else { return }
+                    model.updateRuntime(for: operation) { $0.queryParameters[name] = newQueryValue }
+                    newQueryName = ""
+                    newQueryValue = ""
+                }
+                .disabled(newQueryName.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            .contentCard()
         }
     }
 
+    private func parameterCard(_ param: ApiParameter) -> some View {
+        VStack(alignment: .leading, spacing: DS.space2) {
+            HStack(spacing: DS.space2) {
+                MonoText(param.name, size: 12).fontWeight(.semibold)
+                Badge(param.location, .secondary)
+                if param.required { Badge("required", .red) }
+                Spacer()
+            }
+            if let desc = param.description {
+                Text(desc).font(.caption).foregroundStyle(.secondary)
+            }
+            HStack(spacing: DS.space2) {
+                Text("Value").font(.caption).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
+                TextField(runtimePlaceholder(param), text: runtimeBinding(param))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(.caption, design: .monospaced))
+            }
+            HStack(spacing: DS.space2) {
+                Text("Example").font(.caption).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
+                TextField("example", text: exampleBinding(param))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(.caption, design: .monospaced))
+                Button("Save") {
+                    let text = exampleBinding(param).wrappedValue
+                    if !text.isEmpty {
+                        model.setParameterExample(operation, parameter: param, example: text)
+                    }
+                }
+                .font(.caption)
+            }
+            if let schema = param.schema {
+                MonoText(schema.serialized(pretty: false), size: 10, secondary: true)
+            }
+        }
+        .contentCard()
+    }
+
+    private func undeclaredPathCard(_ name: String) -> some View {
+        VStack(alignment: .leading, spacing: DS.space2) {
+            HStack(spacing: DS.space2) {
+                MonoText(name, size: 12).fontWeight(.semibold)
+                Badge("path", .secondary)
+                Badge("not in spec", .orange)
+                Spacer()
+            }
+            HStack(spacing: DS.space2) {
+                Text("Value").font(.caption).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
+                TextField("value or {{variable}}", text: Binding {
+                    model.runtime(for: operation).pathParameters[name] ?? ""
+                } set: { newValue in
+                    model.updateRuntime(for: operation) { $0.pathParameters[name] = newValue }
+                })
+                .textFieldStyle(.roundedBorder)
+                .font(.system(.caption, design: .monospaced))
+            }
+        }
+        .contentCard()
+    }
+
     private func runtimePlaceholder(_ param: ApiParameter) -> String {
-        if let example = param.example { return "e.g. \(example.serialized(pretty: false))" }
+        if let example = param.example { return example.serialized(pretty: false) }
         if let def = param.schema?["default"] { return "default: \(def.serialized(pretty: false))" }
         return param.location == "path" ? "required" : "optional"
     }
@@ -313,8 +463,6 @@ struct OperationDetailView: View {
         }
     }
 
-    @State private var exampleDrafts: [String: String] = [:]
-
     private func exampleBinding(_ param: ApiParameter) -> Binding<String> {
         Binding {
             exampleDrafts[param.id] ?? param.example?.stringValue ?? ""
@@ -324,35 +472,41 @@ struct OperationDetailView: View {
     // MARK: Body
 
     private var bodyTab: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: DS.sectionSpacing) {
             if let body = operation.requestBody {
-                if let desc = body.description { Text(desc).font(.caption).foregroundStyle(.secondary) }
+                if let desc = body.description {
+                    Text(desc).font(.caption).foregroundStyle(.secondary)
+                }
                 if let media = body.content.first {
-                    LabeledContent("Content type", value: media.mediaType).font(.caption)
+                    HStack(spacing: DS.space2) {
+                        Text("Content type").font(.caption).foregroundStyle(.secondary)
+                        MonoText(media.mediaType, secondary: true)
+                        if body.required { Badge("required", .red) }
+                    }
                     if let schema = media.value["schema"] {
-                        GroupBox("Schema (effective)") {
+                        DisclosureGroup("Schema") {
                             ScrollView {
-                                Text(schema.serialized())
-                                    .font(.system(.caption, design: .monospaced))
-                                    .textSelection(.enabled)
+                                MonoText(schema.serialized())
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            .frame(maxHeight: 160)
+                            .frame(maxHeight: 180)
                         }
+                        .font(.caption)
                     }
-                    GroupBox("Request body (runtime — never saved to the contract)") {
+                    VStack(alignment: .leading, spacing: DS.space2) {
                         TextEditor(text: bodyBinding)
                             .font(.system(.body, design: .monospaced))
+                            .scrollContentBackground(.hidden)
                             .frame(minHeight: 140)
                         HStack {
-                            if let example = media.value["example"] {
-                                Button("Use contract example") {
-                                    model.updateRuntime(for: operation) { $0.body = example.serialized() }
+                            if media.value["example"] != nil {
+                                Button("Use example") {
+                                    model.updateRuntime(for: operation) { $0.body = media.value["example"]?.serialized() }
                                 }
                                 .font(.caption)
                             }
                             Spacer()
-                            Button("Save as contract example (Overlay)") {
+                            Button("Save as example") {
                                 model.setRequestBodyExample(operation, mediaType: media.mediaType,
                                                             exampleText: model.runtime(for: operation).body ?? "")
                             }
@@ -360,9 +514,10 @@ struct OperationDetailView: View {
                             .disabled((model.runtime(for: operation).body ?? "").isEmpty)
                         }
                     }
+                    .contentCard()
                 }
             } else {
-                Text("This operation has no request body.").foregroundStyle(.secondary)
+                Text("This operation has no request body.").font(.callout).foregroundStyle(.secondary)
             }
         }
     }
@@ -378,9 +533,7 @@ struct OperationDetailView: View {
     // MARK: Headers
 
     private var headersTab: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Runtime headers sent with the request. Contract header parameters appear under Params.")
-                .font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: DS.sectionSpacing) {
             HeaderListEditor(headers: extraHeadersBinding)
         }
     }
@@ -398,30 +551,32 @@ struct OperationDetailView: View {
     // MARK: Auth
 
     private var authTab: some View {
-        AuthEditor(operation: operation)
+        AuthEditor(authKey: operation.id)
     }
 
-    // MARK: Responses (contract view; execution results live in ResponseView)
+    // MARK: Responses (contract)
 
     private var responsesTab: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: DS.sectionSpacing) {
             ForEach(operation.responses) { response in
-                GroupBox("\(response.statusCode) — \(response.description ?? "")") {
+                VStack(alignment: .leading, spacing: DS.space2) {
+                    HStack(spacing: DS.space2) {
+                        Badge(response.statusCode, DS.statusColor(Int(response.statusCode) ?? 0), prominent: true)
+                        Text(response.description ?? "").font(.callout)
+                        Spacer()
+                    }
                     if let media = response.content.first {
-                        Text(media.mediaType).font(.caption2).foregroundStyle(.secondary)
+                        MonoText(media.mediaType, size: 10, secondary: true)
                         if let schema = media.value["schema"] {
                             ScrollView {
-                                Text(schema.serialized())
-                                    .font(.system(.caption, design: .monospaced))
-                                    .textSelection(.enabled)
+                                MonoText(schema.serialized())
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .frame(maxHeight: 180)
                         }
-                    } else {
-                        Text("No content defined.").font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                .contentCard()
             }
         }
     }
@@ -433,39 +588,42 @@ struct HeaderListEditor: View {
     @State private var newValue = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: DS.space2) {
             ForEach(Array(headers.enumerated()), id: \.offset) { index, pair in
-                HStack {
-                    Text(pair.0).font(.system(.caption, design: .monospaced)).frame(width: 180, alignment: .leading)
+                HStack(spacing: DS.space2) {
+                    MonoText(pair.0, size: 11).frame(width: 180, alignment: .leading)
                     TextField("value", text: Binding {
                         headers[index].1
                     } set: { headers[index].1 = $0 })
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.caption, design: .monospaced))
                     Button { headers.remove(at: index) } label: { Image(systemName: "minus.circle") }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.borderless)
                 }
             }
-            HStack {
+            HStack(spacing: DS.space2) {
                 TextField("Header name", text: $newName)
-                    .textFieldStyle(.roundedBorder).frame(width: 180)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(.caption, design: .monospaced))
+                    .frame(width: 180)
                 TextField("Value", text: $newValue)
                     .textFieldStyle(.roundedBorder)
+                    .font(.system(.caption, design: .monospaced))
                 Button {
                     guard !newName.isEmpty else { return }
                     headers.append((newName, newValue))
                     newName = ""; newValue = ""
                 } label: { Image(systemName: "plus.circle") }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
             }
-            .font(.caption)
         }
+        .contentCard()
     }
 }
 
 struct AuthEditor: View {
     @EnvironmentObject var model: AppModel
-    let operation: ApiOperation
+    let authKey: String
     @State private var kind = "none"
     @State private var token = ""
     @State private var username = ""
@@ -475,9 +633,7 @@ struct AuthEditor: View {
     @State private var persistToken = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Authentication is client state — it is never written into the OpenAPI contract or Overlay. Secrets can be stored in the Keychain.")
-                .font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: DS.space3) {
             Picker("Type", selection: $kind) {
                 Text("None").tag("none")
                 Text("Bearer token").tag("bearer")
@@ -492,7 +648,7 @@ struct AuthEditor: View {
                 SecureField("Token", text: $token)
                     .textFieldStyle(.roundedBorder)
                     .onChange(of: token) { _, _ in apply() }
-                Toggle("Remember token in Keychain", isOn: $persistToken)
+                Toggle("Remember in Keychain", isOn: $persistToken)
                     .onChange(of: persistToken) { _, on in
                         if on { KeychainStore.save(token, account: keychainAccount) }
                         else { KeychainStore.delete(account: keychainAccount) }
@@ -509,7 +665,10 @@ struct AuthEditor: View {
                     .onChange(of: apiKeyValue) { _, _ in apply() }
             default: EmptyView()
             }
+            Text("Secrets are stored in the Keychain.")
+                .font(.caption).foregroundStyle(.secondary)
         }
+        .contentCard()
         .onAppear {
             if let saved = KeychainStore.read(account: keychainAccount), !saved.isEmpty {
                 token = saved
@@ -520,16 +679,16 @@ struct AuthEditor: View {
         }
     }
 
-    private var keychainAccount: String { "auth.\(operation.id)" }
+    private var keychainAccount: String { "auth.\(authKey)" }
 
     private func apply() {
         switch kind {
         case "bearer":
-            model.setAuth(for: operation, .bearer(token: token))
+            model.setAuth(forKey: authKey, .bearer(token: token))
             if persistToken { KeychainStore.save(token, account: keychainAccount) }
-        case "basic": model.setAuth(for: operation, .basic(username: username, password: password))
-        case "apiKey": model.setAuth(for: operation, .apiKey(header: apiKeyHeader, value: apiKeyValue))
-        default: model.setAuth(for: operation, .none)
+        case "basic": model.setAuth(forKey: authKey, .basic(username: username, password: password))
+        case "apiKey": model.setAuth(forKey: authKey, .apiKey(header: apiKeyHeader, value: apiKeyValue))
+        default: model.setAuth(forKey: authKey, .none)
         }
     }
 }

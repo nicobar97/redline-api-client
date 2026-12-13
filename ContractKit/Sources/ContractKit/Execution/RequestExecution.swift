@@ -149,7 +149,8 @@ public enum RequestBuilder {
             handled.insert(name)
         }
         for param in operation.parameters where param.location == "query" && !handled.contains(param.name) {
-            if let example = param.example.flatMap(stringify) ?? param.schema?["default"].flatMap(stringify) {
+            if let example = param.example.flatMap(stringify) ?? param.schema?["default"].flatMap(stringify),
+               !example.isEmpty {
                 queryItems.append(URLQueryItem(name: param.name, value: substitute(example, variables: inputs.variables)))
             }
         }

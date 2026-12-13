@@ -239,4 +239,31 @@ reconciliation (deletion/rename/conflict), request building.
 - Hands-on UI audit deferred by user ("wait the hands on ui later"); `UX_TODO.md`
   backlog seeded.
 
+### Session 1 (continued) — Hands-on audit + Liquid Glass redesign
+
+- Built `.audit/` automation kit (CGWindowList window id, `screencapture -l`,
+  System Events clicks/keystrokes). Drove the real app; screenshots numbered in
+  `.audit/`. Narrative record: **UX_AUDIT.md**; backlog: **UX_TODO.md**.
+- **Bugs found by using the app and fixed**: ⌘↩ not sending (moved to menu command);
+  added query params invisible in Params (now rendered as removable "added" cards);
+  empty query params sent (`?g=&s=`); collection bubbles not expanding (manual
+  chevron expansion); TextEditor opaque backgrounds over glass; Base-URL Save
+  writing no-op Overlay actions; sidebar rows lacking accessibility labels.
+- **Features added**: draft requests (⌘⇧N, editable method/name/URL/body/headers/auth,
+  duplicate, delete), request action bar (duplicate / copy URL / copy as cURL /
+  remove), Restore button when an operation deviates from source (replaces
+  deprecated/customized badges), environment quick-switcher + diagnostics count in
+  toolbar, response copy + pretty/raw, sidebar last-status dots, overview reorganized
+  into cards with Variables + Danger zone.
+- **Design system** (`App/Design/DesignSystem.swift`): 4-pt scale, radii, method/status
+  colors, MonoText/Badge, interactive Liquid Glass `glassPanel`; collection glass
+  bubbles; glass request/response bars; floating glass toast; all explanatory
+  "slop" copy removed.
+- Engine: 94/94 tests still green (empty-query fix covered). App rebuilt, relaunched,
+  verified end-to-end with screenshots (200 from Petstore via ⌘↩, draft created,
+  glass bubbles expanded).
+- Note: a perl-based bulk edit interpolated Swift `$` sigils and corrupted three
+  TextEditor call sites; caught by the compiler and repaired with explicit edits.
+  Lesson: use Edit tool for code, not perl replacements.
+
 <!-- append new entries below as work completes -->

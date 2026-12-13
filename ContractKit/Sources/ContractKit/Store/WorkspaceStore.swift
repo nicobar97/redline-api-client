@@ -65,13 +65,33 @@ public struct ClientData: Codable, Equatable, Sendable {
         public enum Item: Codable, Equatable, Sendable {
             case folder(Collection)
             case request(RequestReference)
+            /// Free-form request owned by the workspace (Postman-style add/duplicate).
+            /// Client data — never part of the contract or Overlay.
+            case draft(DraftRequest)
 
             public var id: String {
                 switch self {
                 case .folder(let c): return c.id
                 case .request(let r): return r.id
+                case .draft(let d): return d.id
                 }
             }
+        }
+    }
+
+    /// An editable, workspace-owned request not tied to an OpenAPI operation.
+    public struct DraftRequest: Codable, Equatable, Identifiable, Sendable {
+        public var id: String
+        public var name: String
+        public var method: String
+        public var url: String
+        public var headers: [String: String]
+        public var body: String?
+
+        public init(id: String = UUID().uuidString, name: String, method: String = "GET",
+                    url: String = "", headers: [String: String] = [:], body: String? = nil) {
+            self.id = id; self.name = name; self.method = method
+            self.url = url; self.headers = headers; self.body = body
         }
     }
 

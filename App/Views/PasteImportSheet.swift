@@ -14,10 +14,9 @@ struct PasteImportSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Paste OpenAPI Document").font(.headline)
-            Text("JSON or YAML — detected automatically. The text is stored byte-for-byte as an immutable source snapshot; your customizations go into the Overlay, never the source.")
+            Text("JSON or YAML — detected automatically.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
 
             HStack {
                 TextField("Name (optional — defaults to info.title)", text: $name)
@@ -33,6 +32,7 @@ struct PasteImportSheet: View {
 
             TextEditor(text: $text)
                 .font(.system(.body, design: .monospaced))
+                .scrollContentBackground(.hidden)
                 .frame(minHeight: 280)
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
                 .overlay(alignment: .topTrailing) {

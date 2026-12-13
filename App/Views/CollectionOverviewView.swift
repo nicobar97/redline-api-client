@@ -2,10 +2,12 @@ import SwiftUI
 import ContractKit
 
 /// Collection overview: the source is an attribute of the collection, so its
-/// contract info, remote sync state and polling configuration live here.
+/// contract info, base URL, remote sync and polling configuration live here.
 struct CollectionOverviewView: View {
     @EnvironmentObject var model: AppModel
     let collection: ClientData.Collection
+    @State private var showVariables = false
+    @State private var confirmDelete = false
 
     private var source: SourceStore.SourceRecord? {
         collection.sourceId.flatMap { id in model.sources.first { $0.id == id } }
@@ -18,12 +20,12 @@ struct CollectionOverviewView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: DS.sectionSpacing) {
+                HStack(spacing: DS.space3) {
                     Image(systemName: "shippingbox.fill")
                         .font(.largeTitle)
                         .foregroundStyle(Color.accentColor)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: DS.space1) {
                         Text(collection.name).font(.title.bold())
                         if let projection = model.projection {
                             Text("\(projection.title) · OpenAPI \(projection.openapiVersion) · \(projection.operations.count) operations")
@@ -35,30 +37,24 @@ struct CollectionOverviewView: View {
                     }
                     Spacer()
                 }
+                .padding(.bottom, DS.space2)
 
                 if let source {
-                    GroupBox("Source") {
-                        VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: DS.space2) {
+                        Text("Source").sectionHeader()
+                        VStack(alignment: .leading, spacing: DS.space2) {
                             if let remote = source.remoteURL {
-                                LabeledContent("Remote URL") {
-                                    Text(remote)
-                                        .font(.system(.caption, design: .monospaced))
-                                        .textSelection(.enabled)
-                                }
+                                row("Remote URL", MonoText(remote, secondary: true))
                             } else {
-                                LabeledContent("Origin", value: "Imported file / pasted document")
+                                row("Origin", Text("Imported file / pasted document").font(.caption))
                             }
                             if let info = snapshotInfo {
-                                LabeledContent("Snapshot") {
-                                    Text(String(info.hash.prefix(16)) + "…")
-                                        .font(.system(.caption, design: .monospaced))
-                                        .textSelection(.enabled)
-                                }
-                                LabeledContent("Format", value: info.format.rawValue.uppercased())
-                                LabeledContent("Snapshots stored", value: "\(source.snapshots.count)")
-                                LabeledContent("Last fetched", value: info.fetchedAt.formatted(date: .abbreviated, time: .shortened))
+                                row("Snapshot", MonoText(String(info.hash.prefix(16)) + "…", secondary: true))
+                                row("Format", Text(info.format.rawValue.uppercased()).font(.caption))
+                                row("History", Text("\(source.snapshots.count) snapshot(s)").font(.caption))
+                                row("Last fetched", Text(info.fetchedAt.formatted(date: .abbreviated, time: .shortened)).font(.caption))
                             }
-                            HStack {
+                            HStack(spacing: DS.space2) {
                                 if source.remoteURL != nil {
                                     Button {
                                         Task { await model.syncCollection(collection.id, interactive: true) }
@@ -78,17 +74,19 @@ struct CollectionOverviewView: View {
                                 .fixedSize()
                             }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(4)
+                        .contentCard()
                     }
 
-                    GroupBox("Base URL (servers)") {
+                    VStack(alignment: .leading, spacing: DS.space2) {
+                        Text("Base URL").sectionHeader()
                         BaseURLEditor()
+                            .contentCard()
                     }
 
                     if source.remoteURL != nil {
-                        GroupBox("Automatic polling") {
-                            VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: DS.space2) {
+                            Text("Automatic polling").sectionHeader()
+                            VStack(alignment: .leading, spacing: DS.space2) {
                                 Picker("Check for provider updates", selection: Binding(
                                     get: { collection.pollIntervalMinutes ?? 0 },
                                     set: { model.setPollInterval(collection.id, minutes: $0 == 0 ? nil : $0) }
@@ -103,36 +101,68 @@ struct CollectionOverviewView: View {
                                     Text("Last checked: \(last.formatted(date: .abbreviated, time: .shortened))")
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
-                                Text("Updates are stored as new immutable snapshots. Your customizations are reconciled and any conflicts or orphaned actions are reported — nothing is silently discarded.")
-                                    .font(.caption).foregroundStyle(.secondary)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(4)
+                            .contentCard()
                         }
                     }
                 }
 
-                GroupBox("Requests") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("\(requestCount(in: collection.items)) request(s) in \(folderCount(in: collection.items)) folder(s). OpenAPI tags became folders at import; requests reference operations and never duplicate the contract.")
+                VStack(alignment: .leading, spacing: DS.space2) {
+                    Text("Variables").sectionHeader()
+                    VStack(alignment: .leading, spacing: DS.space2) {
+                        Text("\(collection.variables.count + collection.secretVariableNames.count) variable(s) — substitute with {{name}} at send time.")
                             .font(.caption).foregroundStyle(.secondary)
-                        Text("Select a request in the sidebar to open the editor.")
-                            .font(.caption).foregroundStyle(.secondary)
+                        Button("Edit Variables…") { showVariables = true }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(4)
+                    .contentCard()
+                }
+
+                VStack(alignment: .leading, spacing: DS.space2) {
+                    Text("Requests").sectionHeader()
+                    Text("\(requestCount(in: collection.items)) requests · \(folderCount(in: collection.items)) folders")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .contentCard()
+                }
+
+                VStack(alignment: .leading, spacing: DS.space2) {
+                    Text("Danger zone").sectionHeader()
+                    VStack(alignment: .leading, spacing: DS.space2) {
+                        Text("Deleting this collection also deletes its source: snapshots, Overlay customizations and remote configuration.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Button("Delete Collection…", role: .destructive) { confirmDelete = true }
+                    }
+                    .contentCard()
                 }
             }
-            .padding(24)
+            .padding(DS.space5)
             .frame(maxWidth: 720, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .sheet(isPresented: $showVariables) {
+            CollectionVariablesSheet(collectionId: collection.id, isPresented: $showVariables)
+        }
+        .confirmationDialog("Delete “\(collection.name)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete Collection and Source", role: .destructive) {
+                model.deleteCollection(collection.id)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This cannot be undone.")
+        }
+    }
+
+    private func row(_ label: String, _ value: some View) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: DS.space2) {
+            Text(label).font(.caption).foregroundStyle(.secondary).frame(width: 90, alignment: .leading)
+            value
+            Spacer()
+        }
     }
 
     private func requestCount(in items: [ClientData.Collection.Item]) -> Int {
         items.reduce(0) { count, item in
             switch item {
-            case .request: return count + 1
+            case .request, .draft: return count + 1
             case .folder(let c): return count + requestCount(in: c.items)
             }
         }
@@ -141,7 +171,7 @@ struct CollectionOverviewView: View {
     private func folderCount(in items: [ClientData.Collection.Item]) -> Int {
         items.reduce(0) { count, item in
             switch item {
-            case .request: return count
+            case .request, .draft: return count
             case .folder(let c): return count + 1 + folderCount(in: c.items)
             }
         }
@@ -162,13 +192,13 @@ struct BaseURLEditor: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
+        VStack(alignment: .leading, spacing: DS.space2) {
+            HStack(spacing: DS.space2) {
                 TextField("https://api.example.com/v1", text: $draft)
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(.body, design: .monospaced))
+                    .font(.system(.caption, design: .monospaced))
                     .onSubmit(save)
-                Button("Save to Overlay", action: save)
+                Button("Save", action: save)
                     .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || draft == model.effectiveServerURL)
                 if isCustomized {
                     Button("Reset") {
@@ -178,23 +208,23 @@ struct BaseURLEditor: View {
                     .help("Restore the provider's original servers")
                 }
             }
-            HStack(spacing: 4) {
+            HStack(spacing: DS.space1) {
                 Image(systemName: isCustomized ? "pencil.circle.fill" : "info.circle")
                 Text(isCustomized
-                     ? "Base URL is customized via the Overlay — the provider's source is untouched."
-                     : "Relative server URLs (e.g. /api/v3) resolve against the source's remote URL. Saving an override writes an Overlay action on servers.")
+                     ? "Customized via Overlay — source untouched."
+                     : "Relative URLs resolve against the source's remote URL.")
             }
             .font(.caption)
             .foregroundStyle(.secondary)
         }
-        .padding(4)
         .onAppear { draft = model.effectiveServerURL ?? "" }
         .onChange(of: model.effectiveServerURL) { _, new in draft = new ?? "" }
     }
 
     private func save() {
-        model.setBaseURL(draft)
+        let trimmed = draft.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, trimmed != model.effectiveServerURL else { return }
+        model.setBaseURL(trimmed)
         draft = model.effectiveServerURL ?? draft
     }
 }
-

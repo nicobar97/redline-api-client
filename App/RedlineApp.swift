@@ -26,6 +26,21 @@ struct RedlineApp: App {
                 .environmentObject(model)
         }
         .commands {
+            CommandMenu("Request") {
+                Button("Send") {
+                    if let draft = model.currentDraft {
+                        model.sendDraft(draft)
+                    } else {
+                        model.sendSelected()
+                    }
+                }
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(model.selectedOperation == nil && model.currentDraft == nil)
+                Button("New Request") {
+                    model.addDraftRequest(collectionId: model.selectedCollectionId)
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+            }
             CommandGroup(after: .newItem) {
                 Button("Import OpenAPI File…") { NotificationCenter.default.post(name: .importFile, object: nil) }
                     .keyboardShortcut("i", modifiers: [.command, .shift])

@@ -16,3 +16,5 @@ Package.pins
 
 # App runtime data (lives in Application Support, never in the repo)
 *.log
+# compiled audit helper binary
+.audit/windowinfo

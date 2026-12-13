@@ -15,7 +15,9 @@ struct ContentView: View {
         NavigationSplitView {
             SidebarView(showNewCollection: $showNewCollection, newCollectionName: $newCollectionName)
         } detail: {
-            if let op = model.selectedOperation {
+            if let draft = model.currentDraft {
+                DraftEditorView(draft: draft)
+            } else if let op = model.selectedOperation {
                 OperationDetailView(operation: op)
             } else if let collection = model.currentCollection {
                 CollectionOverviewView(collection: collection)
@@ -24,8 +26,6 @@ struct ContentView: View {
                     Image(systemName: "doc.text.magnifyingglass")
                         .font(.system(size: 44)).foregroundStyle(.secondary)
                     Text("Import an OpenAPI document to begin").font(.title3)
-                    Text("The source stays immutable. Your customizations live in an Overlay.")
-                        .foregroundStyle(.secondary)
                     HStack {
                         Button("Import File…") { showFileImporter = true }
                         Button("Paste OpenAPI…") { showPasteImporter = true }
@@ -38,22 +38,62 @@ struct ContentView: View {
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 Button { showFileImporter = true } label: { Label("Import File", systemImage: "square.and.arrow.down") }
+                    .help("Import OpenAPI file (⌘⇧I)")
                 Button { showPasteImporter = true } label: { Label("Paste OpenAPI", systemImage: "doc.on.clipboard") }
+                    .help("Paste OpenAPI JSON/YAML (⌘⇧V)")
                 Button { showURLImporter = true } label: { Label("Import URL", systemImage: "link") }
+                    .help("Import from remote URL (⌘⇧U)")
             }
             ToolbarItemGroup {
+                Menu {
+                    Button("No Environment") {
+                        model.clientData.activeEnvironmentId = nil
+                        model.saveClientData()
+                    }
+                    if !model.clientData.environments.isEmpty { Divider() }
+                    ForEach(model.clientData.environments) { env in
+                        Button {
+                            model.clientData.activeEnvironmentId = env.id
+                            model.saveClientData()
+                        } label: {
+                            if model.clientData.activeEnvironmentId == env.id {
+                                Label(env.name, systemImage: "checkmark")
+                            } else {
+                                Text(env.name)
+                            }
+                        }
+                    }
+                    Divider()
+                    SettingsLink { Text("Manage Environments…") }
+                } label: {
+                    Label("Environment", systemImage: "slider.horizontal.3")
+                }
+                .help("Active environment for {{variables}}")
+
                 if model.isSyncing { ProgressView().controlSize(.small) }
                 Button {
                     Task { await model.syncCurrentSource() }
                 } label: { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
                 .disabled(model.currentSource?.remoteURL == nil || model.isSyncing)
+                .help("Sync remote source (⌘⇧R)")
 
                 Button {
                     model.showDiagnostics = true
                 } label: {
                     Label("Diagnostics", systemImage: model.diagnosticCount > 0 ? "exclamationmark.triangle.fill" : "checkmark.seal")
+                        .overlay(alignment: .topTrailing) {
+                            if model.diagnosticCount > 0 {
+                                Text("\(model.diagnosticCount)")
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(.white)
+                                    .padding(4)
+                                    .background(.red, in: Circle())
+                                    .offset(x: 8, y: -8)
+                            }
+                        }
                 }
                 .tint(model.diagnosticCount > 0 ? .orange : nil)
+                .help("Overlay and projection diagnostics")
 
                 Menu {
                     Button("Original Source (byte-for-byte)…") { model.exportOriginal() }
@@ -115,16 +155,21 @@ struct ContentView: View {
         }
     }
 
+    /// Floating Liquid Glass toast, bottom center.
     @ViewBuilder private var statusBar: some View {
         if let message = model.statusMessage {
-            HStack {
+            HStack(spacing: DS.space2) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.secondary)
                 Text(message).font(.callout)
-                Spacer()
                 Button { model.statusMessage = nil } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 14).padding(.vertical, 8)
-            .background(.regularMaterial)
+            .padding(.horizontal, DS.space4)
+            .padding(.vertical, DS.space2)
+            .glassPanel()
+            .padding(.bottom, DS.space4)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
             .task(id: message) {
                 try? await Task.sleep(nanoseconds: 6_000_000_000)
                 if model.statusMessage == message { model.statusMessage = nil }

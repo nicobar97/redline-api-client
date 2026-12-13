@@ -2,71 +2,103 @@ import SwiftUI
 import ContractKit
 
 /// Execution results — independent of the contract editor (brief §7).
+/// The header is a functional glass bar; the body is content on the window background.
 struct ResponseView: View {
     @EnvironmentObject var model: AppModel
     @State private var showHeaders = false
+    @State private var pretty = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Divider()
-            HStack(spacing: 10) {
-                Text("Response").font(.headline)
-                if let result = model.lastExecution {
-                    statusBadge(result.statusCode)
-                    Text(String(format: "%.0f ms", result.duration * 1000))
-                        .font(.caption).foregroundStyle(.secondary)
-                    Text("\(result.body.count) bytes").font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Button(showHeaders ? "Hide Headers" : "Headers") { showHeaders.toggle() }
-                        .font(.caption)
-                } else {
-                    Spacer()
-                    Text("Send a request to see results here").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, 12).padding(.vertical, 8)
-
+            header
             if let result = model.lastExecution {
                 if let error = result.error {
-                    Text(error).foregroundStyle(.red).padding(.horizontal, 12)
+                    Text(error)
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, DS.gutter)
+                        .padding(.top, DS.space2)
                 }
                 if showHeaders {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: DS.space1) {
                             ForEach(Array(result.headers.enumerated()), id: \.offset) { _, header in
-                                HStack(alignment: .top, spacing: 6) {
-                                    Text(header.name).font(.system(.caption, design: .monospaced).bold())
-                                    Text(header.value).font(.system(.caption, design: .monospaced))
-                                        .textSelection(.enabled)
+                                HStack(alignment: .top, spacing: DS.space2) {
+                                    MonoText(header.name, size: 10).fontWeight(.semibold)
+                                    MonoText(header.value, size: 10, secondary: true)
                                 }
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, DS.gutter)
+                        .padding(.vertical, DS.space2)
                     }
                     .frame(maxHeight: 120)
                 }
                 ScrollView {
-                    Text(prettyBody(result))
-                        .font(.system(.caption, design: .monospaced))
+                    Text(pretty ? prettyBody(result) : result.bodyText)
+                        .font(.system(size: 11, design: .monospaced))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
+                        .padding(DS.gutter)
                 }
             } else {
+                Spacer()
+                HStack {
+                    Spacer()
+                    VStack(spacing: DS.space2) {
+                        Image(systemName: "arrow.down.doc")
+                            .font(.title2)
+                            .foregroundStyle(.tertiary)
+                        Text("Send a request to see the response")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
                 Spacer()
             }
         }
         .background(.background)
     }
 
-    private func statusBadge(_ code: Int) -> some View {
-        let color: Color = (200..<300).contains(code) ? .green : (code == 0 ? .gray : .red)
-        return Text(code == 0 ? "ERROR" : "\(code)")
-            .font(.caption.bold())
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(color.opacity(0.18), in: Capsule())
-            .foregroundStyle(color)
+    private var header: some View {
+        HStack(spacing: DS.space3) {
+            Text("Response").font(.headline)
+            if let result = model.lastExecution {
+                Badge(result.statusCode == 0 ? "ERROR" : "\(result.statusCode)",
+                      DS.statusColor(result.statusCode), prominent: true)
+                Text(String(format: "%.0f ms", result.duration * 1000))
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("\(result.body.count) bytes")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    pretty.toggle()
+                } label: {
+                    Image(systemName: pretty ? "curlybraces" : "text.alignleft")
+                }
+                .buttonStyle(.borderless)
+                .help(pretty ? "Show raw body" : "Pretty-print JSON")
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(result.bodyText, forType: .string)
+                    model.statusMessage = "Response body copied"
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                }
+                .buttonStyle(.borderless)
+                .help("Copy body")
+                Button(showHeaders ? "Hide Headers" : "Headers") { showHeaders.toggle() }
+                    .font(.caption)
+                    .buttonStyle(.borderless)
+            } else {
+                Spacer()
+            }
+        }
+        .padding(.horizontal, DS.gutter)
+        .padding(.vertical, DS.space2)
+        .glassPanel(cornerRadius: 0)
     }
 
     private func prettyBody(_ result: ExecutionResult) -> String {

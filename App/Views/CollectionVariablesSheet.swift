@@ -24,10 +24,9 @@ struct CollectionVariablesSheet: View {
                 Button("Done") { isPresented = false }
                     .keyboardShortcut(.defaultAction)
             }
-            Text("Use {{name}} in server URLs, path/query values, headers and bodies. Path parameters also accept :name (Postman style). Precedence: runtime value > environment > collection. Secret values are stored in the macOS Keychain.")
+            Text("Use {{name}} in URLs, headers and bodies. Secrets are stored in the Keychain.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
 
             List {
                 if let collection {
