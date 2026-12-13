@@ -2,6 +2,16 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>SUFeedURL</key>
+	<string>https://github.com/nicobar97/redline-api-client/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>QESergtNuPY0zc8MtqkXFT97Fx0UjPYB3xV5kDQe1HM=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<false/>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 	<!-- ATS stays enabled (TLS enforced for remote hosts). Local development
 	     servers (localhost / .local) are reachable over http, which is the
 	     scoped exception a developer tool needs. Broader http access would

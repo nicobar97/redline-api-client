@@ -7,15 +7,17 @@ requests without rewriting the provider's source document. Your changes are stor
 as a separate [OpenAPI Overlay 1.2.0](https://spec.openapis.org/overlay/latest.html),
 so you can sync an updated contract and review what changed.
 
-Redline is early software. The first public release is **0.0.1**; expect rough edges
-and back up important workspace data before trying it on production workflows.
+Redline is early software. The current release is **0.0.2**, the first release with
+in-app updates; expect rough edges and back up important workspace data before
+trying it on production workflows.
 
 ## Download
 
 Get the latest macOS build from [GitHub Releases](https://github.com/nicobar97/redline-api-client/releases).
 Download `Redline-<version>.dmg`, open it, and drag Redline to Applications. Redline
-requires **macOS 15 or later**. The current release is ad-hoc signed, so macOS may
-require you to Control-click the app and choose **Open** the first time.
+requires **macOS 15 or later**. The current release is signed with an Apple
+Development certificate but is not notarized, so macOS may require you to
+Control-click the app and choose **Open** the first time.
 
 ## What it does
 
@@ -26,6 +28,8 @@ require you to Control-click the app and choose **Open** the first time.
 - Sync remote documents and review whether Overlay actions still apply after changes.
 - Export the original document, the Overlay, or the effective document as JSON or YAML.
 - Inspect diagnostics for unsupported or orphaned Overlay actions.
+- Check for signed app updates in **Settings → Updates**; choose older releases from
+  the version list when you need to reinstall or roll back manually.
 
 The contract engine is the Swift package in [`ContractKit/`](ContractKit/). It keeps
 the imported source snapshot immutable and derives the effective document by

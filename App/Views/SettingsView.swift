@@ -7,7 +7,7 @@ struct SettingsView: View {
     @AppStorage("redline.settingsTab") private var tab = SettingsTab.appearance.rawValue
 
     enum SettingsTab: String, CaseIterable {
-        case appearance, environments, importExport, workspace, shortcuts, about
+        case appearance, environments, importExport, workspace, shortcuts, updates, about
     }
 
     var body: some View {
@@ -27,11 +27,77 @@ struct SettingsView: View {
             ShortcutsSettings()
                 .tabItem { Label("Shortcuts", systemImage: "keyboard") }
                 .tag(SettingsTab.shortcuts.rawValue)
+            UpdateSettings()
+                .tabItem { Label("Updates", systemImage: "arrow.down.circle") }
+                .tag(SettingsTab.updates.rawValue)
             AboutSettings()
                 .tabItem { Label("About", systemImage: "info.circle") }
                 .tag(SettingsTab.about.rawValue)
         }
         .noInitialFocus()
+    }
+}
+
+// MARK: - Updates
+
+struct UpdateSettings: View {
+    @StateObject private var releases = GitHubReleaseCatalog()
+
+    private var version: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "Unknown"
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Installed version", value: version)
+                Button("Check for Updates…") {
+                    RedlineUpdater.shared.checkForUpdates()
+                }
+            } footer: {
+                Text("Checks the signed release feed. Sparkle downloads and installs a newer version, then relaunches Redline.")
+            }
+            Section {
+                Picker("Release version", selection: $releases.selectedTag) {
+                    ForEach(releases.availableReleases) { release in
+                        Text(release.versionLabel).tag(Optional(release.tagName))
+                    }
+                }
+                .disabled(releases.availableReleases.isEmpty || releases.isBusy)
+                Button("Refresh Release List") {
+                    Task { await releases.refresh() }
+                }
+                .disabled(releases.isBusy)
+                Button("Install Selected Version…") {
+                    Task { await releases.downloadAndOpenSelectedRelease() }
+                }
+                .disabled(releases.selectedRelease == nil || releases.isBusy)
+
+                if releases.isBusy {
+                    ProgressView(releases.statusMessage ?? "Loading releases…")
+                        .controlSize(.small)
+                } else if let status = releases.statusMessage {
+                    Text(status)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+                if let error = releases.errorMessage {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .textSelection(.enabled)
+                }
+            } header: {
+                Text("Choose a release")
+            } footer: {
+                Text("Downloads and opens the selected release DMG, including the version already installed. In the mounted disk image, drag Redline to Applications and choose Replace. Use Check for Updates for automatic installation and restart.")
+                    .font(.callout)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 520)
+        .task { await releases.refresh() }
     }
 }
 
