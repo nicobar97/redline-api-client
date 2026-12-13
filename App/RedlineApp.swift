@@ -65,23 +65,8 @@ struct RedlineApp: App {
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 Divider()
-                Button("Export Original Source…") { model.exportOriginal() }
-                Button("Export Effective (JSON)…") { model.exportCustomized(format: .json) }
-                Button("Export Effective (YAML)…") { model.exportCustomized(format: .yaml) }
-                Button("Export Overlay (YAML)…") { exportOverlay() }
+                ExportMenu(sourceId: model.currentSource?.id)
             }
-        }
-    }
-
-    private func exportOverlay() {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "overlay.yaml"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try Data(model.overlay.serializedYAML().utf8).write(to: url)
-            model.statusMessage = "Overlay exported"
-        } catch {
-            model.errorMessage = "Overlay export failed: \(error)"
         }
     }
 }

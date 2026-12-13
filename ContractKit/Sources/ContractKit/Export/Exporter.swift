@@ -18,9 +18,35 @@ public enum Exporter {
         }
     }
 
-    public static func exportOriginal(store: WorkspaceStore, sourceId: String, snapshotHash: String? = nil) throws -> Data {
+    /// Original source. When `format` is nil or matches the stored format, returns the
+    /// raw stored bytes byte-for-byte. Converting to the other format is a semantic
+    /// conversion (structure/values preserved, lexical formatting not).
+    public static func exportOriginal(store: WorkspaceStore, sourceId: String, snapshotHash: String? = nil,
+                                      format: SourceStore.Format? = nil) throws -> Data {
         let record = try store.sources.record(sourceId)
-        return try store.sources.rawSnapshot(sourceId: sourceId, hash: snapshotHash ?? record.currentSnapshot)
+        let hash = snapshotHash ?? record.currentSnapshot
+        guard let info = record.snapshots.first(where: { $0.hash == hash }) else {
+            throw SourceStore.StoreError.unknownSnapshot(hash)
+        }
+        let wanted = format ?? info.format
+        if wanted == info.format {
+            return try store.sources.rawSnapshot(sourceId: sourceId, hash: hash)
+        }
+        let value = try store.sources.snapshotValue(sourceId: sourceId, hash: hash)
+        switch wanted {
+        case .json: return value.serializedData()
+        case .yaml: return Data(try YAMLBridge.serialize(value).utf8)
+        }
+    }
+
+    /// The Overlay document alone (the workspace's customization layer).
+    public static func exportOverlay(store: WorkspaceStore, sourceId: String,
+                                     format: SourceStore.Format = .yaml) throws -> Data {
+        let overlay = try store.loadOverlay(sourceId: sourceId)
+        switch format {
+        case .json: return overlay.serializedJSON().data(using: .utf8)!
+        case .yaml: return Data(try overlay.serializedYAML().utf8)
+        }
     }
 
     public static func exportCustomized(store: WorkspaceStore, sourceId: String,

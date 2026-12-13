@@ -94,12 +94,7 @@ struct ContentView: View {
                 .tint(model.diagnosticCount > 0 ? .orange : nil)
                 .help("Overlay and projection diagnostics")
 
-                Menu {
-                    Button("Original Source (byte-for-byte)…") { model.exportOriginal() }
-                    Button("Effective Document (JSON)…") { model.exportCustomized(format: .json) }
-                    Button("Effective Document (YAML)…") { model.exportCustomized(format: .yaml) }
-                } label: { Label("Export", systemImage: "square.and.arrow.up") }
-                .disabled(model.selectedSourceId == nil)
+                ExportMenu(sourceId: model.selectedSourceId)
             }
         }
         .navigationTitle(model.currentCollection?.name ?? "Redline")

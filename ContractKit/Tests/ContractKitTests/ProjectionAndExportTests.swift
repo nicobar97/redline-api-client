@@ -213,3 +213,40 @@ final class ExportAndStoreTests: XCTestCase {
         XCTAssertEqual(try store.loadClientData(), data)
     }
 }
+final class ExportMatrixTests: XCTestCase {
+    func testThreeArtifactsInBothFormats() throws {
+        let store = try WorkspaceStore(directory: makeTempDirectory())
+        let raw = Fixtures.data("complex-api", ext: "yaml")
+        let record = try store.sources.addSource(displayName: "Payments", data: raw)
+        var author = OverlayAuthor(document: try store.loadOverlay(sourceId: record.id))
+        author.setUpdate(target: "$.info", value: ["x-mine": "yes"])
+        try store.saveOverlay(author.document, sourceId: record.id)
+
+        // Original: YAML == raw bytes; JSON == semantic conversion.
+        let origYAML = try Exporter.exportOriginal(store: store, sourceId: record.id, format: .yaml)
+        XCTAssertEqual(origYAML, raw)
+        let origJSON = try Exporter.exportOriginal(store: store, sourceId: record.id, format: .json)
+        let origJSONValue = try JSONValue.parse(origJSON)
+        XCTAssertNil(origJSONValue["info"]?["x-mine"]) // original has NO overlay
+        XCTAssertEqual(origJSONValue["info"]?["title"]?.stringValue, "Payments API")
+
+        // Overlay only: contains the customization, not the contract.
+        for format in [SourceStore.Format.json, .yaml] {
+            let overlayData = try Exporter.exportOverlay(store: store, sourceId: record.id, format: format)
+            let overlayValue: JSONValue = format == .json
+                ? try JSONValue.parse(overlayData)
+                : try YAMLBridge.parse(String(decoding: overlayData, as: UTF8.self))
+            let overlay = try OverlayDocument.parse(overlayValue)
+            XCTAssertEqual(overlay.actions.count, 1)
+            XCTAssertEqual(overlay.overlay, OverlayDocument.supportedVersion)
+        }
+
+        // Effective: overlay applied, in both formats, semantically equal.
+        let effJSON = try Exporter.exportCustomized(store: store, sourceId: record.id, format: .json)
+        let effYAML = try Exporter.exportCustomized(store: store, sourceId: record.id, format: .yaml)
+        let effJSONValue = try JSONValue.parse(effJSON)
+        let effYAMLValue = try YAMLBridge.parse(String(decoding: effYAML, as: UTF8.self))
+        XCTAssertEqual(effJSONValue["info"]?["x-mine"]?.stringValue, "yes")
+        XCTAssertTrue(effJSONValue.semanticallyEquals(effYAMLValue))
+    }
+}
