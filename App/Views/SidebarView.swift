@@ -14,47 +14,39 @@ struct SidebarDragPayload: Codable, Transferable {
     }
 }
 
-/// Native sidebar: `List` + `DisclosureGroup` (native chevrons, sizing, selection and
-/// keyboard navigation). Collections own sources; tags become folders; requests and
-/// drafts are draggable rows with rich context menus.
+/// Native sidebar: a flat `List` of tagged rows (native selection, keyboard nav,
+/// resize). Collections/folders expand via chevron buttons; every row is its own
+/// List row so selection never tints a subtree. All dialogs live here, outside
+/// the recycled rows.
 struct SidebarView: View {
     @EnvironmentObject var model: AppModel
     @Binding var showNewCollection: Bool
     @Binding var newCollectionName: String
     @State private var searchText = ""
     @State private var expanded: [String: Bool] = [:]
-    @State private var renameTarget: RenameTarget?
     @State private var renameText = ""
-    @State private var folderToDelete: FolderRef?
-
-    enum RenameTarget: Equatable {
-        case collection(String)
-        case folder(collectionId: String, folderId: String)
-    }
-
-    struct FolderRef: Equatable {
-        let collectionId: String
-        let folderId: String
-        let name: String
-    }
+    @State private var newFolderName = ""
 
     private var selection: Binding<String?> {
         Binding {
             if let draft = model.selectedDraftId { return "draft:\(draft)" }
-            return model.selectedOperationId
+            if let ref = model.selectedRequestId { return ref }
+            return model.selectedCollectionId.map { "collection:\($0)" }
         } set: { newValue in
             guard let newValue else { return }
-            if newValue.hasPrefix("draft:") {
+            if newValue.hasPrefix("collection:") {
+                model.selectCollection(String(newValue.dropFirst(11)))
+            } else if newValue.hasPrefix("draft:") {
                 let id = String(newValue.dropFirst(6))
-                if let owner = model.clientData.collections.first(where: {
-                    Self.containsDraft(id, in: $0.items)
-                }) {
+                if let owner = model.clientData.collections.first(where: { Self.containsDraft(id, in: $0.items) }) {
                     model.openDraft(id, collectionId: owner.id)
                 }
-            } else if let op = model.projection?.operations.first(where: { $0.id == newValue }),
-                      let owner = model.clientData.collections.first(where: { $0.sourceId == model.selectedSourceId }) {
-                if let ref = AppModel.findReference(method: op.method, path: op.path, in: owner.items) {
-                    model.openRequest(ref, collectionId: owner.id)
+            } else {
+                for collection in model.clientData.collections {
+                    if let ref = AppModel.findReferenceById(newValue, in: collection.items) {
+                        model.openRequest(ref, collectionId: collection.id)
+                        break
+                    }
                 }
             }
         }
@@ -70,22 +62,30 @@ struct SidebarView: View {
         }
     }
 
-    private func expansion(_ id: String) -> Binding<Bool> {
-        Binding {
-            expanded[id] ?? true
-        } set: { newValue in
-            expanded[id] = newValue
-        }
+    private func folderName(collectionId: String, folderId: String) -> String? {
+        guard let collection = model.clientData.collections.first(where: { $0.id == collectionId }) else { return nil }
+        return Self.findFolder(folderId, in: collection.items)?.name
     }
 
-    /// Apply expansion to a whole subtree (collection or folder).
+    static func findFolder(_ id: String, in items: [ClientData.Collection.Item]) -> ClientData.Collection? {
+        for item in items {
+            if case .folder(let c) = item {
+                if c.id == id { return c }
+                if let found = findFolder(id, in: c.items) { return found }
+            }
+        }
+        return nil
+    }
+
+    private func expansion(_ id: String) -> Binding<Bool> {
+        Binding { expanded[id] ?? true } set: { expanded[id] = $0 }
+    }
+
     static func setSubtree(_ map: inout [String: Bool], _ id: String,
                            items: [ClientData.Collection.Item], _ value: Bool) {
         map[id] = value
         for item in items {
-            if case .folder(let f) = item {
-                setSubtree(&map, f.id, items: f.items, value)
-            }
+            if case .folder(let f) = item { setSubtree(&map, f.id, items: f.items, value) }
         }
     }
 
@@ -99,10 +99,8 @@ struct SidebarView: View {
         List(selection: selection) {
             Section {
                 ForEach(model.clientData.collections) { collection in
-                    CollectionSection(collection: collection, searchText: searchText,
-                                      expandedMap: $expanded,
-                                      renameTarget: $renameTarget, renameText: $renameText,
-                                      folderToDelete: $folderToDelete)
+                    CollectionRows(collection: collection, searchText: searchText,
+                                   expanded: expansion(collection.id), expandedMap: $expanded)
                 }
                 if model.clientData.collections.isEmpty {
                     VStack(alignment: .leading, spacing: DS.space1) {
@@ -117,9 +115,7 @@ struct SidebarView: View {
                     Text("Collections")
                     Spacer()
                     Menu {
-                        Button("New Request") {
-                            model.beginNewRequest(collectionId: model.selectedCollectionId)
-                        }
+                        Button("New Request") { model.beginNewRequest(collectionId: model.selectedCollectionId) }
                         Button("New Collection…") { showNewCollection = true }
                         Divider()
                         Button("Expand All") { setAll(true) }
@@ -140,261 +136,248 @@ struct SidebarView: View {
         .listStyle(.sidebar)
         .searchable(text: $searchText, placement: .sidebar, prompt: "Filter requests")
         .navigationSplitViewColumnWidth(min: 240, ideal: 300, max: 480)
-        .alert("Rename", isPresented: Binding(get: { renameTarget != nil },
-                                             set: { if !$0 { renameTarget = nil } })) {
+        .onReceive(NotificationCenter.default.publisher(for: .expandAll)) { _ in setAll(true) }
+        .onReceive(NotificationCenter.default.publisher(for: .collapseAll)) { _ in setAll(false) }
+        .onChange(of: model.uiRename) { _, target in
+            switch target {
+            case .collection(let id):
+                renameText = model.clientData.collections.first(where: { $0.id == id })?.name ?? ""
+            case .folder(let collectionId, let folderId):
+                renameText = folderName(collectionId: collectionId, folderId: folderId) ?? ""
+            case nil:
+                break
+            }
+        }
+        // Dialogs live outside the List rows so they never re-fire on row recycling.
+        .alert("Rename", isPresented: Binding(get: { model.uiRename != nil },
+                                             set: { if !$0 { model.uiRename = nil } })) {
             TextField("Name", text: $renameText)
             Button("Rename") {
-                if let target = renameTarget {
+                if let target = model.uiRename {
                     switch target {
-                    case .collection(let id):
-                        model.renameCollection(id, to: renameText)
+                    case .collection(let id): model.renameCollection(id, to: renameText)
                     case .folder(let collectionId, let folderId):
                         model.renameFolder(collectionId: collectionId, folderId: folderId, to: renameText)
                     }
                 }
-                renameTarget = nil
+                model.uiRename = nil
             }
-            Button("Cancel", role: .cancel) { renameTarget = nil }
+            Button("Cancel", role: .cancel) { model.uiRename = nil }
+        }
+        .alert("New Folder", isPresented: Binding(get: { model.uiNewFolder != nil },
+                                                 set: { if !$0 { model.uiNewFolder = nil } })) {
+            TextField("Name", text: $newFolderName)
+            Button("Create") {
+                if let target = model.uiNewFolder, !newFolderName.isEmpty {
+                    model.addFolder(named: newFolderName, toCollection: target.collectionId, parentFolderId: target.folderId)
+                }
+                newFolderName = ""
+                model.uiNewFolder = nil
+            }
+            Button("Cancel", role: .cancel) { newFolderName = ""; model.uiNewFolder = nil }
         }
         .confirmationDialog(
-            "Delete folder “\(folderToDelete?.name ?? "")”?",
-            isPresented: Binding(get: { folderToDelete != nil },
-                                 set: { if !$0 { folderToDelete = nil } }),
+            "Delete “\(model.clientData.collections.first(where: { $0.id == model.uiDeleteCollectionId })?.name ?? "")”?",
+            isPresented: Binding(get: { model.uiDeleteCollectionId != nil },
+                                 set: { if !$0 { model.uiDeleteCollectionId = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete Collection and Source", role: .destructive) {
+                if let id = model.uiDeleteCollectionId { model.deleteCollection(id) }
+                model.uiDeleteCollectionId = nil
+            }
+            Button("Cancel", role: .cancel) { model.uiDeleteCollectionId = nil }
+        } message: {
+            Text("This also deletes the collection's OpenAPI source: snapshots, Overlay customizations and remote configuration. Cannot be undone.")
+        }
+        .confirmationDialog(
+            "Delete folder “\(model.uiDeleteFolder?.name ?? "")”?",
+            isPresented: Binding(get: { model.uiDeleteFolder != nil },
+                                 set: { if !$0 { model.uiDeleteFolder = nil } }),
             titleVisibility: .visible
         ) {
             Button("Delete Folder", role: .destructive) {
-                if let ref = folderToDelete {
+                if let ref = model.uiDeleteFolder {
                     model.deleteFolder(collectionId: ref.collectionId, folderId: ref.folderId)
                 }
-                folderToDelete = nil
+                model.uiDeleteFolder = nil
             }
-            Button("Cancel", role: .cancel) { folderToDelete = nil }
+            Button("Cancel", role: .cancel) { model.uiDeleteFolder = nil }
         } message: {
             Text("Requests inside are references only — the OpenAPI contract is not affected.")
+        }
+        .sheet(isPresented: Binding(get: { model.uiVariablesCollectionId != nil },
+                                    set: { if !$0 { model.uiVariablesCollectionId = nil } })) {
+            if let id = model.uiVariablesCollectionId {
+                CollectionVariablesSheet(collectionId: id, isPresented: Binding(
+                    get: { model.uiVariablesCollectionId != nil },
+                    set: { if !$0 { model.uiVariablesCollectionId = nil } }))
+            }
         }
     }
 }
 
-/// One collection: native DisclosureGroup with a drop target on its header.
-private struct CollectionSection: View {
+/// A collection header row plus its expanded child rows — each a separate List row.
+private struct CollectionRows: View {
     @EnvironmentObject var model: AppModel
     let collection: ClientData.Collection
     let searchText: String
+    @Binding var expanded: Bool
     @Binding var expandedMap: [String: Bool]
-    @Binding var renameTarget: SidebarView.RenameTarget?
-    @Binding var renameText: String
-    @Binding var folderToDelete: SidebarView.FolderRef?
     @State private var dropTargeted = false
-    @State private var showNewFolder = false
-    @State private var newFolderName = ""
-    @State private var showVariables = false
-    @State private var confirmDelete = false
 
     private var isSearching: Bool { !searchText.isEmpty }
     private var source: SourceStore.SourceRecord? {
         collection.sourceId.flatMap { id in model.sources.first { $0.id == id } }
     }
 
-    /// Header highlight is manual so selecting a collection never highlights its
-    /// child rows (native DisclosureGroup selection would tint the whole subtree).
-    private var isHeaderSelected: Bool {
-        model.selectedCollectionId == collection.id
-        && model.selectedOperationId == nil
-        && model.selectedDraftId == nil
-    }
-
-    private var expansionBinding: Binding<Bool> {
-        Binding {
-            expandedMap[collection.id] ?? true
-        } set: { newValue in
-            expandedMap[collection.id] = newValue
-        }
-    }
-
     private var visibleItems: [ClientData.Collection.Item] {
         guard isSearching else { return collection.items }
-        let q = searchText.lowercased()
-        func matches(_ ref: ClientData.RequestReference) -> Bool {
-            ref.path.lowercased().contains(q) || ref.method.lowercased().contains(q)
-            || (ref.displayName?.lowercased().contains(q) ?? false)
-            || (ref.operationId?.lowercased().contains(q) ?? false)
-        }
-        func filter(_ items: [ClientData.Collection.Item]) -> [ClientData.Collection.Item] {
-            items.compactMap { item in
-                switch item {
-                case .request(let r): return matches(r) ? item : nil
-                case .draft(let d):
-                    return (d.name.lowercased().contains(q) || d.url.lowercased().contains(q)
-                            || d.method.lowercased().contains(q)) ? item : nil
-                case .folder(let c):
-                    let children = filter(c.items)
-                    return children.isEmpty ? nil : .folder(ClientData.Collection(id: c.id, name: c.name, items: children))
-                }
-            }
-        }
-        return filter(collection.items)
+        return SidebarView.filterItems(collection.items, query: searchText.lowercased())
     }
 
     var body: some View {
-        if !isSearching || !visibleItems.isEmpty {
-            DisclosureGroup(isExpanded: isSearching ? .constant(true) : expansionBinding) {
-                ForEach(visibleItems, id: \.id) { item in
-                    switch item {
-                    case .folder(let folder):
-                        FolderSection(folder: folder, collectionId: collection.id, parentFolderId: nil,
-                                      searchText: searchText, expandedMap: $expandedMap,
-                                      renameTarget: $renameTarget,
-                                      renameText: $renameText, folderToDelete: $folderToDelete)
-                    case .request(let ref):
-                        RequestRow(reference: ref, collectionId: collection.id, parentFolderId: nil)
-                    case .draft(let draft):
-                        DraftRow(draft: draft, collectionId: collection.id, parentFolderId: nil)
-                    }
+        Group {
+            HStack(spacing: DS.space2) {
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) { expanded.toggle() }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees((expanded || isSearching) ? 90 : 0))
+                        .frame(width: 12, height: 12)
                 }
-            } label: {
-                HStack(spacing: DS.space2) {
-                    Image(systemName: "shippingbox")
-                        .foregroundStyle(model.selectedCollectionId == collection.id ? Color.accentColor : Color.secondary)
-                    Text(collection.name).lineLimit(1)
-                    if source?.remoteURL != nil {
-                        Image(systemName: "antenna.radiowaves.left.and.right")
-                            .font(.caption2).foregroundStyle(.secondary)
-                            .help("Remote source — syncable")
-                    }
-                    if collection.pollIntervalMinutes != nil {
-                        Image(systemName: "clock.arrow.2.circlepath")
-                            .font(.caption2).foregroundStyle(.secondary)
-                            .help("Polling every \(collection.pollIntervalMinutes ?? 0) min")
-                    }
-                    Spacer()
+                .buttonStyle(.plain)
+                .accessibilityLabel("Expand \(collection.name)")
+                Image(systemName: "shippingbox")
+                    .foregroundStyle(.secondary)
+                Text(collection.name).lineLimit(1)
+                if source?.remoteURL != nil {
+                    Image(systemName: "antenna.radiowaves.left.and.right")
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .help("Remote source — syncable")
                 }
-                .padding(.vertical, DS.space1)
-                .padding(.horizontal, DS.space1)
-                .background(isHeaderSelected ? Color.accentColor.opacity(0.18) : Color.clear,
-                            in: RoundedRectangle(cornerRadius: DS.cornerSmall))
-                .contentShape(Rectangle())
-                .accessibilityLabel("Collection \(collection.name)")
-                .onTapGesture { model.selectCollection(collection.id) }
-                .dropDestination(for: SidebarDragPayload.self) { items, _ in
-                    for payload in items {
-                        model.move(payload, toCollection: collection.id, folderId: nil, beforeItemId: nil)
-                    }
-                    return true
-                } isTargeted: { dropTargeted = $0 }
-                .overlay(alignment: .bottom) {
-                    if dropTargeted {
-                        Capsule().fill(Color.accentColor).frame(height: 2)
-                    }
+                if collection.pollIntervalMinutes != nil {
+                    Image(systemName: "clock.arrow.2.circlepath")
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .help("Polling every \(collection.pollIntervalMinutes ?? 0) min")
                 }
-                .contextMenu {
-                    Button("Show Overview") { model.selectCollection(collection.id) }
-                    Button("Expand All") {
-                        SidebarView.setSubtree(&expandedMap, collection.id, items: collection.items, true)
-                    }
-                    Button("Collapse All") {
-                        SidebarView.setSubtree(&expandedMap, collection.id, items: collection.items, false)
-                    }
+                Spacer()
+            }
+            .padding(.vertical, DS.space1)
+            .contentShape(Rectangle())
+            .tag("collection:\(collection.id)")
+            .accessibilityLabel("Collection \(collection.name)")
+            .dropDestination(for: SidebarDragPayload.self) { items, _ in
+                for payload in items {
+                    model.move(payload, toCollection: collection.id, folderId: nil, beforeItemId: nil)
+                }
+                return true
+            } isTargeted: { dropTargeted = $0 }
+            .overlay(alignment: .bottom) {
+                if dropTargeted { Capsule().fill(Color.accentColor).frame(height: 2) }
+            }
+            .contextMenu {
+                Button("Show Overview") { model.selectCollection(collection.id) }
+                Button("Expand All") { SidebarView.setSubtree(&expandedMap, collection.id, items: collection.items, true) }
+                Button("Collapse All") { SidebarView.setSubtree(&expandedMap, collection.id, items: collection.items, false) }
+                Divider()
+                Button("New Request") { model.beginNewRequest(collectionId: collection.id) }
+                Button("New Folder…") { model.uiNewFolder = .init(collectionId: collection.id, folderId: nil) }
+                Button("Rename…") {
+                    model.uiRename = .collection(collection.id)
+                }
+                if source?.remoteURL != nil {
                     Divider()
-                    Button("New Request") { model.beginNewRequest(collectionId: collection.id) }
-                    Button("New Folder…") { showNewFolder = true }
-                    Button("Rename…") {
-                        renameText = collection.name
-                        renameTarget = .collection(collection.id)
-                    }
-                    if source?.remoteURL != nil {
+                    Button("Sync Now") { Task { await model.syncCollection(collection.id, interactive: true) } }
+                    Menu("Polling") {
+                        Button("Off") { model.setPollInterval(collection.id, minutes: nil) }
                         Divider()
-                        Button("Sync Now") {
-                            Task { await model.syncCollection(collection.id, interactive: true) }
-                        }
-                        Menu("Polling") {
-                            Button("Off") { model.setPollInterval(collection.id, minutes: nil) }
-                            Divider()
-                            Button("Every 5 minutes") { model.setPollInterval(collection.id, minutes: 5) }
-                            Button("Every 15 minutes") { model.setPollInterval(collection.id, minutes: 15) }
-                            Button("Every hour") { model.setPollInterval(collection.id, minutes: 60) }
-                        }
+                        Button("Every 5 minutes") { model.setPollInterval(collection.id, minutes: 5) }
+                        Button("Every 15 minutes") { model.setPollInterval(collection.id, minutes: 15) }
+                        Button("Every hour") { model.setPollInterval(collection.id, minutes: 60) }
                     }
-                    Divider()
-                    Button("Edit Variables…") { showVariables = true }
-                    Divider()
-                    Button("Delete Collection…", role: .destructive) { confirmDelete = true }
                 }
+                Divider()
+                Button("Edit Variables…") { model.uiVariablesCollectionId = collection.id }
+                Divider()
+                Button("Delete Collection…", role: .destructive) { model.uiDeleteCollectionId = collection.id }
             }
-            .sheet(isPresented: $showVariables) {
-                CollectionVariablesSheet(collectionId: collection.id, isPresented: $showVariables)
-            }
-            .alert("New Folder", isPresented: $showNewFolder) {
-                TextField("Name", text: $newFolderName)
-                Button("Create") {
-                    if !newFolderName.isEmpty {
-                        model.addFolder(named: newFolderName, toCollection: collection.id)
-                    }
-                    newFolderName = ""
+
+            if expanded || isSearching {
+                ForEach(visibleItems, id: \.id) { item in
+                    ItemRow(item: item, collectionId: collection.id, parentFolderId: nil,
+                            depth: 1, searchText: searchText, expandedMap: $expandedMap)
                 }
-                Button("Cancel", role: .cancel) { newFolderName = "" }
-            }
-            .confirmationDialog("Delete “\(collection.name)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("Delete Collection and Source", role: .destructive) {
-                    model.deleteCollection(collection.id)
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(source != nil
-                     ? "This also deletes the collection's OpenAPI source: all snapshots, its Overlay customizations, and remote sync configuration. This cannot be undone."
-                     : "This collection is empty and has no source.")
             }
         }
     }
 }
 
-/// Nested folder: native DisclosureGroup, draggable, drop target, full context menu.
-private struct FolderSection: View {
+/// One item (folder subtree, request, or draft) as flat List rows.
+private struct ItemRow: View {
     @EnvironmentObject var model: AppModel
-    let folder: ClientData.Collection
+    let item: ClientData.Collection.Item
     let collectionId: String
     let parentFolderId: String?
+    let depth: Int
     let searchText: String
     @Binding var expandedMap: [String: Bool]
-    @Binding var renameTarget: SidebarView.RenameTarget?
-    @Binding var renameText: String
-    @Binding var folderToDelete: SidebarView.FolderRef?
-    @State private var dropTargeted = false
-    @State private var showNewFolder = false
-    @State private var newFolderName = ""
 
     private var isSearching: Bool { !searchText.isEmpty }
 
-    private var expansionBinding: Binding<Bool> {
-        Binding {
-            expandedMap[folder.id] ?? true
-        } set: { newValue in
-            expandedMap[folder.id] = newValue
+    var body: some View {
+        switch item {
+        case .folder(let folder):
+            FolderRows(folder: folder, collectionId: collectionId, depth: depth,
+                       searchText: searchText, expandedMap: $expandedMap)
+        case .request(let ref):
+            RequestRow(reference: ref, collectionId: collectionId, parentFolderId: parentFolderId)
+                .padding(.leading, CGFloat(depth) * DS.space3)
+        case .draft(let draft):
+            DraftRow(draft: draft, collectionId: collectionId, parentFolderId: parentFolderId)
+                .padding(.leading, CGFloat(depth) * DS.space3)
         }
+    }
+}
+
+private struct FolderRows: View {
+    @EnvironmentObject var model: AppModel
+    let folder: ClientData.Collection
+    let collectionId: String
+    let depth: Int
+    let searchText: String
+    @Binding var expandedMap: [String: Bool]
+    @State private var dropTargeted = false
+
+    private var isSearching: Bool { !searchText.isEmpty }
+    private var expanded: Bool { expandedMap[folder.id] ?? true }
+    private var visibleItems: [ClientData.Collection.Item] {
+        guard isSearching else { return folder.items }
+        return SidebarView.filterItems(folder.items, query: searchText.lowercased())
     }
 
     var body: some View {
-        DisclosureGroup(isExpanded: isSearching ? .constant(true) : expansionBinding) {
-            ForEach(folder.items, id: \.id) { item in
-                switch item {
-                case .folder(let sub):
-                    FolderSection(folder: sub, collectionId: collectionId, parentFolderId: folder.id,
-                                  searchText: searchText, expandedMap: $expandedMap,
-                                  renameTarget: $renameTarget,
-                                  renameText: $renameText, folderToDelete: $folderToDelete)
-                case .request(let ref):
-                    RequestRow(reference: ref, collectionId: collectionId, parentFolderId: folder.id)
-                case .draft(let draft):
-                    DraftRow(draft: draft, collectionId: collectionId, parentFolderId: folder.id)
-                }
-            }
-        } label: {
+        Group {
             HStack(spacing: DS.space2) {
-                Image(systemName: "folder").foregroundStyle(.secondary)
-                Text(folder.name).lineLimit(1)
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) { expandedMap[folder.id] = !expanded }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees((expanded || isSearching) ? 90 : 0))
+                        .frame(width: 10, height: 10)
+                }
+                .buttonStyle(.plain)
+                Image(systemName: "folder").foregroundStyle(.secondary).font(.caption)
+                Text(folder.name).font(.callout).lineLimit(1)
                 Spacer()
                 Text("\(folder.items.count)").font(.caption2).foregroundStyle(.tertiary)
             }
             .padding(.vertical, 1)
+            .padding(.leading, CGFloat(depth) * DS.space3)
             .contentShape(Rectangle())
             .accessibilityLabel("Folder \(folder.name)")
             .draggable(SidebarDragPayload(kind: .folder, collectionId: collectionId, itemId: folder.id))
@@ -405,46 +388,53 @@ private struct FolderSection: View {
                 return true
             } isTargeted: { dropTargeted = $0 }
             .overlay(alignment: .bottom) {
-                if dropTargeted {
-                    Capsule().fill(Color.accentColor).frame(height: 2)
-                }
+                if dropTargeted { Capsule().fill(Color.accentColor).frame(height: 2) }
             }
             .contextMenu {
-                Button("Expand All") {
-                    SidebarView.setSubtree(&expandedMap, folder.id, items: folder.items, true)
-                }
-                Button("Collapse All") {
-                    SidebarView.setSubtree(&expandedMap, folder.id, items: folder.items, false)
-                }
+                Button("Expand All") { SidebarView.setSubtree(&expandedMap, folder.id, items: folder.items, true) }
+                Button("Collapse All") { SidebarView.setSubtree(&expandedMap, folder.id, items: folder.items, false) }
                 Divider()
-                Button("New Request Here") {
-                    model.beginNewRequest(collectionId: collectionId, folderId: folder.id)
-                }
-                Button("New Subfolder…") { showNewFolder = true }
-                Button("Rename…") {
-                    renameText = folder.name
-                    renameTarget = .folder(collectionId: collectionId, folderId: folder.id)
-                }
+                Button("New Request Here") { model.beginNewRequest(collectionId: collectionId, folderId: folder.id) }
+                Button("New Subfolder…") { model.uiNewFolder = .init(collectionId: collectionId, folderId: folder.id) }
+                Button("Rename…") { model.uiRename = .folder(collectionId: collectionId, folderId: folder.id) }
                 Divider()
                 Button("Delete Folder…", role: .destructive) {
-                    folderToDelete = SidebarView.FolderRef(collectionId: collectionId, folderId: folder.id, name: folder.name)
+                    model.uiDeleteFolder = .init(collectionId: collectionId, folderId: folder.id, name: folder.name)
                 }
             }
-        }
-        .alert("New Subfolder", isPresented: $showNewFolder) {
-            TextField("Name", text: $newFolderName)
-            Button("Create") {
-                if !newFolderName.isEmpty {
-                    model.addFolder(named: newFolderName, toCollection: collectionId, parentFolderId: folder.id)
+
+            if expanded || isSearching {
+                ForEach(visibleItems, id: \.id) { child in
+                    ItemRow(item: child, collectionId: collectionId, parentFolderId: folder.id,
+                            depth: depth + 1, searchText: searchText, expandedMap: $expandedMap)
                 }
-                newFolderName = ""
             }
-            Button("Cancel", role: .cancel) { newFolderName = "" }
         }
     }
 }
 
-/// Workspace-owned draft request row: draggable, selectable, context menu.
+extension SidebarView {
+    static func filterItems(_ items: [ClientData.Collection.Item], query: String) -> [ClientData.Collection.Item] {
+        func matches(_ ref: ClientData.RequestReference) -> Bool {
+            ref.path.lowercased().contains(query) || ref.method.lowercased().contains(query)
+            || (ref.displayName?.lowercased().contains(query) ?? false)
+            || (ref.operationId?.lowercased().contains(query) ?? false)
+        }
+        return items.compactMap { item in
+            switch item {
+            case .request(let r): return matches(r) ? item : nil
+            case .draft(let d):
+                return (d.name.lowercased().contains(query) || d.url.lowercased().contains(query)
+                        || d.method.lowercased().contains(query)) ? item : nil
+            case .folder(let c):
+                let children = filterItems(c.items, query: query)
+                return children.isEmpty ? nil : .folder(ClientData.Collection(id: c.id, name: c.name, items: children))
+            }
+        }
+    }
+}
+
+/// Workspace-owned draft request row (legacy drafts).
 private struct DraftRow: View {
     @EnvironmentObject var model: AppModel
     let draft: ClientData.DraftRequest
@@ -463,8 +453,7 @@ private struct DraftRow: View {
                     Image(systemName: "square.and.pencil").font(.caption2).foregroundStyle(.secondary)
                     Text(draft.name).font(.caption).lineLimit(1)
                     if model.dirtyDraftIds.contains("draft:\(draft.id)") {
-                        Circle().fill(Color.accentColor).frame(width: 5, height: 5)
-                            .help("Unsaved changes")
+                        Circle().fill(Color.accentColor).frame(width: 5, height: 5).help("Unsaved changes")
                     }
                 }
                 Text(draft.url).font(.system(.caption2, design: .monospaced))
@@ -487,9 +476,7 @@ private struct DraftRow: View {
             return true
         } isTargeted: { dropTargeted = $0 }
         .overlay(alignment: .top) {
-            if dropTargeted {
-                Capsule().fill(Color.accentColor).frame(height: 2)
-            }
+            if dropTargeted { Capsule().fill(Color.accentColor).frame(height: 2) }
         }
         .contextMenu {
             Button("Duplicate") { model.duplicateDraft(draft.id, collectionId: collectionId) }
@@ -502,7 +489,7 @@ private struct DraftRow: View {
     }
 }
 
-/// Contract request row: draggable, selectable, context menu.
+/// Contract request row: native selection, drag & drop, context menu, status dot.
 private struct RequestRow: View {
     @EnvironmentObject var model: AppModel
     let reference: ClientData.RequestReference
@@ -532,6 +519,9 @@ private struct RequestRow: View {
                 }
             }
             Spacer()
+            if model.isDirty(reference.id) {
+                Circle().fill(Color.accentColor).frame(width: 5, height: 5).help("Unsaved changes")
+            }
             if reference.sourceId == model.selectedSourceId,
                let status = model.lastStatusByOperation["\(reference.method.uppercased()) \(reference.path)"] {
                 Circle()
@@ -542,7 +532,7 @@ private struct RequestRow: View {
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
-        .tag("\(reference.method.uppercased()) \(reference.path)")
+        .tag(reference.id)
         .accessibilityLabel("\(reference.method.uppercased()) \(reference.path)")
         .accessibilityHint(operation?.summary ?? reference.displayName ?? "")
         .draggable(SidebarDragPayload(kind: .request, collectionId: collectionId, itemId: reference.id))
@@ -553,15 +543,11 @@ private struct RequestRow: View {
             return true
         } isTargeted: { dropTargeted = $0 }
         .overlay(alignment: .top) {
-            if dropTargeted {
-                Capsule().fill(Color.accentColor).frame(height: 2)
-            }
+            if dropTargeted { Capsule().fill(Color.accentColor).frame(height: 2) }
         }
         .contextMenu {
             Button("Duplicate") {
-                if let op = operation {
-                    model.beginDuplicate(op: op, collectionId: collectionId)
-                }
+                if let op = operation { model.beginDuplicate(op: op, collectionId: collectionId) }
             }
             Button("Copy URL") {
                 if let op = operation {
