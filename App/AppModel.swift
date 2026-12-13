@@ -298,6 +298,50 @@ final class AppModel: ObservableObject {
         commitOverlayEdit { author in author.clearCustomizations(target: target) }
     }
 
+    // MARK: Base URL (servers) — customized the OpenAPI way, via Overlay
+
+    /// The effective first server URL, resolved for display (relative servers
+    /// resolve against the source's remote URL).
+    var effectiveServerURL: String? {
+        guard let raw = projection?.servers.first?["url"]?.stringValue else { return nil }
+        return RequestBuilder.resolveServerURL(raw, variables: activeVariables,
+                                               relativeTo: currentSource?.remoteURL) ?? raw
+    }
+
+    /// Persist a base-URL override as an Overlay customization of `servers` —
+    /// it survives sync, appears in customized exports, and never touches the source.
+    func setBaseURL(_ url: String) {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        commitOverlayEdit { author in
+            if projection?.servers.isEmpty == false {
+                author.setUpdate(target: "$.servers[0].url", value: .string(trimmed),
+                                 description: "Base URL override")
+            } else {
+                author.setUpdate(target: "$", value: ["servers": .array([["url": .string(trimmed)]])],
+                                 description: "Base URL override (added servers)")
+            }
+        }
+    }
+
+    /// Remove base-URL customizations, restoring the provider's servers.
+    func resetBaseURL() {
+        commitOverlayEdit { author in
+            author.clearCustomizations(target: "$.servers[0].url")
+            author.clearCustomizations(target: "$.servers")
+            // If servers were added via a root update, drop just that key.
+            if let i = author.document.actions.firstIndex(where: { $0.target == "$" }),
+               var update = author.document.actions[i].update?.objectValue {
+                update.remove("servers")
+                if update.isEmpty {
+                    author.document.actions.remove(at: i)
+                } else {
+                    author.document.actions[i].update = .object(update)
+                }
+            }
+        }
+    }
+
     // MARK: Runtime & execution
 
     func runtime(for op: ApiOperation) -> RuntimeInputs {
@@ -375,6 +419,7 @@ final class AppModel: ObservableObject {
         lastExecution = nil
         var inputs = runtime(for: op)
         inputs.variables = activeVariables.merging(inputs.variables) { _, runtime in runtime }
+        inputs.sourceRetrievalURL = currentSource?.remoteURL
         let authProfile = auth(for: op)
         Task {
             do {

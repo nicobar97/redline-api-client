@@ -212,4 +212,31 @@ reconciliation (deletion/rename/conflict), request building.
   usability wins instantly, log major gaps in `UX_TODO.md`. Design bar: native macOS,
   macOS 27 Liquid Glass direction.
 
+### Session 1 (continued) — GitHub repo; petstore "unsupported URL" fix; base-URL overrides
+
+- **Repo**: private GitHub repo `nicobar97/native-open-api-client` created; initial
+  commit (46 files, engine + app + docs) pushed to main.
+- **Bug (user-reported)**: sending any Petstore request failed with "unsupported URL".
+  Root cause: petstore3's spec declares a **relative server** `"servers":[{"url":"/api/v3"}]`;
+  RequestBuilder used it verbatim → scheme-less URL → NSURLErrorUnsupportedURL.
+  (Import itself worked; diagnosed via workspace state + temporary engine tests,
+  removed after.)
+- **Fix**: `RequestBuilder.resolveServerURL` — absolute URLs pass through; relative and
+  protocol-relative servers resolve against the source's retrieval URL (RFC 3986),
+  passed as `RuntimeInputs.sourceRetrievalURL` from `AppModel.send`. Unresolvable
+  relative servers now throw a clear, actionable error instead of "unsupported URL".
+- **Base URL editing the OpenAPI way (user request)**:
+  - Collection overview → "Base URL (servers)" editor: saving writes an **Overlay
+    action** (`$.servers[0].url` primitive replace; root `servers` add when absent) —
+    survives sync, appears in customized exports, source untouched. Reset restores
+    provider servers (including removing just the `servers` key from a root update).
+  - Request editor → **Server row**: per-request runtime override (client state) with
+    a menu of declared servers + "Use Contract Default"; placeholder shows the
+    effective resolved server.
+- Tests: 7 new (relative/protocol-relative resolution, missing-retrieval error,
+  runtime override, {{host}} substitution, overlay base-URL round-trip).
+  **Suite: 94/94 pass.** App rebuilt + relaunched.
+- Hands-on UI audit deferred by user ("wait the hands on ui later"); `UX_TODO.md`
+  backlog seeded.
+
 <!-- append new entries below as work completes -->

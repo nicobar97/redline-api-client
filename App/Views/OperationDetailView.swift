@@ -22,6 +22,7 @@ struct OperationDetailView: View {
         VSplitView {
             VStack(alignment: .leading, spacing: 0) {
                 header
+                serverRow
                 Divider()
                 Picker("", selection: $tab) {
                     ForEach(EditorTab.allCases) { Text($0.rawValue).tag($0) }
@@ -88,6 +89,49 @@ struct OperationDetailView: View {
             .buttonStyle(.borderedProminent)
         }
         .padding(12)
+    }
+
+    /// Per-request runtime server override (client state — never the contract).
+    /// Empty = use the effective contract server shown as the placeholder.
+    private var serverRow: some View {
+        HStack(spacing: 8) {
+            Text("Server")
+                .font(.caption).foregroundStyle(.secondary)
+                .frame(width: 46, alignment: .leading)
+            TextField(model.effectiveServerURL ?? "https://api.example.com", text: serverBinding)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(.caption, design: .monospaced))
+            Menu {
+                ForEach(Array(operation.servers.enumerated()), id: \.offset) { _, server in
+                    if let url = server["url"]?.stringValue {
+                        Button(url) {
+                            model.updateRuntime(for: operation) { $0.serverURL = url }
+                        }
+                    }
+                }
+                Divider()
+                Button("Use Contract Default") {
+                    model.updateRuntime(for: operation) { $0.serverURL = nil }
+                }
+            } label: {
+                Image(systemName: "chevron.down.circle")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Choose a declared server or clear the override")
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+    }
+
+    private var serverBinding: Binding<String> {
+        Binding {
+            model.runtime(for: operation).serverURL ?? ""
+        } set: { newValue in
+            model.updateRuntime(for: operation) {
+                $0.serverURL = newValue.trimmingCharacters(in: .whitespaces).isEmpty ? nil : newValue
+            }
+        }
     }
 
     var methodColor: Color {

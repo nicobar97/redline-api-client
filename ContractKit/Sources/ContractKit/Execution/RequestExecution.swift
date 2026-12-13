@@ -11,10 +11,14 @@ public struct RuntimeInputs: Sendable {
     public var contentType: String?
     /// Environment variables substituted for {{name}} at execution time.
     public var variables: [String: String]
+    /// The URL the source document was retrieved from. Relative `servers` entries
+    /// (e.g. "/api/v3") resolve against it per RFC 3986 / OpenAPI semantics.
+    public var sourceRetrievalURL: String?
 
     public init(serverURL: String? = nil, pathParameters: [String: String] = [:],
                 queryParameters: [String: String] = [:], headers: [String: String] = [:],
-                body: String? = nil, contentType: String? = nil, variables: [String: String] = [:]) {
+                body: String? = nil, contentType: String? = nil, variables: [String: String] = [:],
+                sourceRetrievalURL: String? = nil) {
         self.serverURL = serverURL
         self.pathParameters = pathParameters
         self.queryParameters = queryParameters
@@ -22,6 +26,7 @@ public struct RuntimeInputs: Sendable {
         self.body = body
         self.contentType = contentType
         self.variables = variables
+        self.sourceRetrievalURL = sourceRetrievalURL
     }
 }
 
@@ -58,16 +63,35 @@ public struct ExecutionResult: Sendable {
 public enum RequestBuilder {
     public enum BuildError: Error, CustomStringConvertible {
         case noServer
+        case unresolvedServer(String)
         case missingPathVariable(String)
         case invalidURL(String)
 
         public var description: String {
             switch self {
             case .noServer: return "No server URL available (document has no servers and none was provided)"
+            case .unresolvedServer(let s):
+                return "Server URL '\(s)' is relative and the source has no remote URL to resolve against. Set a base URL in the collection overview or the request's Server field."
             case .missingPathVariable(let n): return "Missing value for path parameter '\(n)'"
             case .invalidURL(let u): return "Constructed URL is invalid: \(u)"
             }
         }
+    }
+
+    /// Resolve a server URL: absolute URLs pass through (after {{var}} substitution);
+    /// relative URLs resolve against the document's retrieval URL (RFC 3986).
+    public static func resolveServerURL(_ server: String, variables: [String: String],
+                                       relativeTo retrievalURL: String?) -> String? {
+        let text = substitute(server, variables: variables)
+        if let url = URL(string: text), url.scheme != nil, url.host != nil {
+            return text
+        }
+        // Protocol-relative (//host/path) or path-relative: resolve against retrieval URL.
+        if let retrievalURL, let baseURL = URL(string: retrievalURL),
+           let resolved = URL(string: text, relativeTo: baseURL)?.absoluteURL {
+            return resolved.absoluteString
+        }
+        return nil
     }
 
     /// Build a URLRequest from the effective contract + runtime inputs.
@@ -75,8 +99,11 @@ public enum RequestBuilder {
     public static func build(operation: ApiOperation, inputs: RuntimeInputs, auth: AuthProfile = .none) throws -> URLRequest {
         let server = inputs.serverURL
             ?? operation.servers.first?["url"]?.stringValue
-        guard var base = server, !base.isEmpty else { throw BuildError.noServer }
-        base = substitute(base, variables: inputs.variables)
+        guard let server, !server.isEmpty else { throw BuildError.noServer }
+        guard var base = resolveServerURL(server, variables: inputs.variables,
+                                          relativeTo: inputs.sourceRetrievalURL) else {
+            throw BuildError.unresolvedServer(server)
+        }
         while base.hasSuffix("/") { base.removeLast() }
 
         // Path parameters: runtime > example > default > {{variable}}.

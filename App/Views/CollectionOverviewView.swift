@@ -82,6 +82,10 @@ struct CollectionOverviewView: View {
                         .padding(4)
                     }
 
+                    GroupBox("Base URL (servers)") {
+                        BaseURLEditor()
+                    }
+
                     if source.remoteURL != nil {
                         GroupBox("Automatic polling") {
                             VStack(alignment: .leading, spacing: 8) {
@@ -143,3 +147,54 @@ struct CollectionOverviewView: View {
         }
     }
 }
+
+/// Base-URL editing the OpenAPI way: the override is an Overlay customization of the
+/// contract's `servers`, so it survives sync and appears in customized exports.
+struct BaseURLEditor: View {
+    @EnvironmentObject var model: AppModel
+    @State private var draft = ""
+
+    private var isCustomized: Bool {
+        model.overlay.actions.contains { action in
+            action.target == "$.servers[0].url" || action.target == "$.servers"
+            || (action.target == "$" && action.update?["servers"] != nil)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                TextField("https://api.example.com/v1", text: $draft)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(.body, design: .monospaced))
+                    .onSubmit(save)
+                Button("Save to Overlay", action: save)
+                    .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || draft == model.effectiveServerURL)
+                if isCustomized {
+                    Button("Reset") {
+                        model.resetBaseURL()
+                        draft = model.effectiveServerURL ?? ""
+                    }
+                    .help("Restore the provider's original servers")
+                }
+            }
+            HStack(spacing: 4) {
+                Image(systemName: isCustomized ? "pencil.circle.fill" : "info.circle")
+                Text(isCustomized
+                     ? "Base URL is customized via the Overlay — the provider's source is untouched."
+                     : "Relative server URLs (e.g. /api/v3) resolve against the source's remote URL. Saving an override writes an Overlay action on servers.")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .padding(4)
+        .onAppear { draft = model.effectiveServerURL ?? "" }
+        .onChange(of: model.effectiveServerURL) { _, new in draft = new ?? "" }
+    }
+
+    private func save() {
+        model.setBaseURL(draft)
+        draft = model.effectiveServerURL ?? draft
+    }
+}
+
