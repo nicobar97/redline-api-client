@@ -4,6 +4,8 @@ import ContractKit
 @main
 struct RedlineApp: App {
     @StateObject private var model: AppModel
+    @AppStorage("redline.appearance") private var appearance = AppAppearance.system.rawValue
+    @AppStorage("redline.accent") private var accent = AppAccent.blue.rawValue
 
     init() {
         let model: AppModel
@@ -15,17 +17,61 @@ struct RedlineApp: App {
         _model = StateObject(wrappedValue: model)
     }
 
+    private var colorScheme: ColorScheme? { AppAppearance(rawValue: appearance)?.colorScheme }
+    private var tint: Color { AppAccent(rawValue: accent)?.color ?? .blue }
+
     var body: some Scene {
         WindowGroup("Redline") {
             ContentView()
                 .environmentObject(model)
                 .frame(minWidth: 1000, minHeight: 650)
+                .preferredColorScheme(colorScheme)
+                .tint(tint)
         }
         Settings {
             SettingsView()
                 .environmentObject(model)
+                .preferredColorScheme(colorScheme)
+                .tint(tint)
         }
+        .windowResizability(.contentSize)
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About Redline") { showAboutPanel() }
+            }
+            CommandMenu("View") {
+                Menu("Appearance") {
+                    ForEach(AppAppearance.allCases) { mode in
+                        Button {
+                            appearance = mode.rawValue
+                        } label: {
+                            if appearance == mode.rawValue {
+                                Label(mode.label, systemImage: "checkmark")
+                            } else {
+                                Text(mode.label)
+                            }
+                        }
+                    }
+                }
+                Divider()
+                Button("Expand All Collections") {
+                    NotificationCenter.default.post(name: .expandAll, object: nil)
+                }
+                Button("Collapse All Collections") {
+                    NotificationCenter.default.post(name: .collapseAll, object: nil)
+                }
+            }
+            SidebarCommands()
+            ToolbarCommands()
+            CommandGroup(replacing: .help) {
+                Button("Keyboard Shortcuts") {
+                    UserDefaults.standard.set(SettingsView.SettingsTab.shortcuts.rawValue, forKey: "redline.settingsTab")
+                    NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+                }
+                Button("Redline on GitHub") {
+                    NSWorkspace.shared.open(URL(string: "https://github.com/nicobar97/native-open-api-client")!)
+                }
+            }
             CommandMenu("Request") {
                 Button("Send") {
                     if let draft = model.currentDraft {
@@ -42,7 +88,7 @@ struct RedlineApp: App {
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 Button("Save") { model.saveActiveRequest() }
                     .keyboardShortcut("s", modifiers: .command)
-                    .disabled(!model.activeIsDirty)
+                    .disabled(!model.activeIsDirty || model.activeURLConflict)
                 Divider()
                 Button("Close Tab") {
                     if let id = model.activeTabId { _ = model.requestCloseTab(id) }
@@ -69,10 +115,23 @@ struct RedlineApp: App {
             }
         }
     }
+
+    private func showAboutPanel() {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .applicationName: "Redline",
+            .applicationVersion: version,
+            .version: build,
+            .credits: NSAttributedString(string: "An OpenAPI-first API client for macOS.\nThe provider's contract stays immutable; your redlines live in an OpenAPI Overlay."),
+        ])
+    }
 }
 
 extension Notification.Name {
     static let importFile = Notification.Name("Redline.importFile")
     static let importURL = Notification.Name("Redline.importURL")
     static let importPaste = Notification.Name("Redline.importPaste")
+    static let expandAll = Notification.Name("Redline.expandAll")
+    static let collapseAll = Notification.Name("Redline.collapseAll")
 }

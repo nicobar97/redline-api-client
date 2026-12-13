@@ -1,22 +1,281 @@
 import SwiftUI
+import AppKit
 import ContractKit
 
-/// Native Settings window (⌘,). Environments are client data; secret values go to
-/// the Keychain, never into workspace files.
+/// Native Settings window: toolbar tabs, one grouped Form per tab, instant apply.
 struct SettingsView: View {
-    @EnvironmentObject var model: AppModel
+    @AppStorage("redline.settingsTab") private var tab = SettingsTab.appearance.rawValue
+
+    enum SettingsTab: String, CaseIterable {
+        case appearance, environments, importExport, workspace, shortcuts, about
+    }
 
     var body: some View {
-        TabView {
+        TabView(selection: $tab) {
+            AppearanceSettings()
+                .tabItem { Label("Appearance", systemImage: "paintpalette") }
+                .tag(SettingsTab.appearance.rawValue)
             EnvironmentsSettings()
                 .tabItem { Label("Environments", systemImage: "slider.horizontal.3") }
+                .tag(SettingsTab.environments.rawValue)
+            ImportExportSettings()
+                .tabItem { Label("Import & Export", systemImage: "arrow.up.arrow.down.square") }
+                .tag(SettingsTab.importExport.rawValue)
             WorkspaceSettings()
                 .tabItem { Label("Workspace", systemImage: "folder") }
+                .tag(SettingsTab.workspace.rawValue)
+            ShortcutsSettings()
+                .tabItem { Label("Shortcuts", systemImage: "keyboard") }
+                .tag(SettingsTab.shortcuts.rawValue)
+            AboutSettings()
+                .tabItem { Label("About", systemImage: "info.circle") }
+                .tag(SettingsTab.about.rawValue)
         }
-        .frame(width: 560, height: 400)
-        .environmentObject(model)
+        .noInitialFocus()
     }
 }
+
+// MARK: - Appearance
+
+struct AppearanceSettings: View {
+    @AppStorage("redline.appearance") private var appearance = AppAppearance.system.rawValue
+    @AppStorage("redline.accent") private var accent = AppAccent.blue.rawValue
+    @AppStorage("redline.prettyResponses") private var pretty = true
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Theme", selection: $appearance) {
+                    ForEach(AppAppearance.allCases) { mode in
+                        Text(mode.label).tag(mode.rawValue)
+                    }
+                }
+                .pickerStyle(.radioGroup)
+            } footer: {
+                Text("System follows your Mac's appearance.")
+            }
+            Section {
+                LabeledContent("Accent color") {
+                    HStack(spacing: DS.space2) {
+                        ForEach(AppAccent.allCases) { option in
+                            Button {
+                                accent = option.rawValue
+                            } label: {
+                                Circle()
+                                    .fill(option.color)
+                                    .frame(width: 16, height: 16)
+                                    .overlay(
+                                        Circle().stroke(Color.primary.opacity(accent == option.rawValue ? 0.85 : 0), lineWidth: 2)
+                                            .padding(-3)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .help(option.label)
+                        }
+                    }
+                }
+            } footer: {
+                Text("Applies to controls, selection and highlights across the app.")
+            }
+            Section {
+                Toggle("Pretty-print JSON responses", isOn: $pretty)
+                    .controlSize(.mini)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 520)
+    }
+}
+
+// MARK: - Import & Export
+
+struct ImportExportSettings: View {
+    @EnvironmentObject var model: AppModel
+    @State private var collectionId = ""
+
+    private var sourceId: String? {
+        model.clientData.collections.first(where: { $0.id == collectionId })?.sourceId
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Collection", selection: $collectionId) {
+                    ForEach(model.clientData.collections) { collection in
+                        Text(collection.name).tag(collection.id)
+                    }
+                }
+            } footer: {
+                Text("Downloads apply to the selected collection's source.")
+            }
+            Section {
+                Text("Download").font(.headline)
+                ForEach(AppModel.ExportArtifact.allCases) { artifact in
+                    LabeledContent(artifact.rawValue) {
+                        HStack(spacing: DS.space2) {
+                            Button("JSON") {
+                                if let sourceId { model.exportArtifact(artifact, format: .json, sourceId: sourceId) }
+                            }
+                            Button("YAML") {
+                                if let sourceId { model.exportArtifact(artifact, format: .yaml, sourceId: sourceId) }
+                            }
+                        }
+                        .disabled(sourceId == nil)
+                    }
+                }
+            } footer: {
+                Text("Original in the source's own format is byte-for-byte; the other format is a semantic conversion. Overlay only exports your customization layer.")
+            }
+            Section {
+                Text("Import").font(.headline)
+                Button("Import OpenAPI File…") { NotificationCenter.default.post(name: .importFile, object: nil) }
+                Button("Paste OpenAPI…") { NotificationCenter.default.post(name: .importPaste, object: nil) }
+                Button("Import from URL…") { NotificationCenter.default.post(name: .importURL, object: nil) }
+            } footer: {
+                Text("Import dialogs open in the main window.")
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 520)
+        .onAppear {
+            if collectionId.isEmpty || !model.clientData.collections.contains(where: { $0.id == collectionId }) {
+                collectionId = model.selectedCollectionId ?? model.clientData.collections.first?.id ?? ""
+            }
+        }
+    }
+}
+
+// MARK: - Workspace
+
+struct WorkspaceSettings: View {
+    @EnvironmentObject var model: AppModel
+    @AppStorage("redline.pollOnLaunch") private var pollOnLaunch = true
+    @State private var confirmReset = false
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Workspace folder") {
+                    Text(model.store.directory.path)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .lineLimit(2)
+                }
+                Button("Reveal in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([model.store.directory])
+                }
+            } footer: {
+                Text("Sources, immutable snapshots and per-collection Overlays live here.")
+            }
+            Section {
+                LabeledContent("Collections", value: "\(model.clientData.collections.count)")
+                LabeledContent("Sources", value: "\(model.sources.count)")
+                LabeledContent("Open tabs", value: "\(model.openTabs.count)")
+            }
+            Section {
+                Toggle("Check for provider updates on launch", isOn: $pollOnLaunch)
+                    .controlSize(.mini)
+            } footer: {
+                Text("Respects each collection's polling interval.")
+            }
+            Section {
+                Button("Reset Workspace…", role: .destructive) { confirmReset = true }
+            } footer: {
+                Text("Deletes every collection and its source, including customizations. Cannot be undone.")
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 520)
+        .confirmationDialog("Reset the workspace?", isPresented: $confirmReset, titleVisibility: .visible) {
+            Button("Delete Everything", role: .destructive) { model.resetWorkspace() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("All collections, sources, snapshots and Overlay customizations will be deleted.")
+        }
+    }
+}
+
+// MARK: - Shortcuts
+
+struct ShortcutsSettings: View {
+    var body: some View {
+        Form {
+            Section("Requests") {
+                shortcut("Send request", "⌘↩")
+                shortcut("Save edits to Overlay", "⌘S")
+                shortcut("New request", "⌘⇧N")
+                shortcut("Close tab", "⌘W")
+            }
+            Section("Import & sync") {
+                shortcut("Import file", "⌘⇧I")
+                shortcut("Paste OpenAPI", "⌘⇧V")
+                shortcut("Import from URL", "⌘⇧U")
+                shortcut("Sync remote source", "⌘⇧R")
+            }
+            Section("Window") {
+                shortcut("Settings", "⌘,")
+                shortcut("Filter sidebar", "Click search, then type")
+                shortcut("Move through requests", "↑ / ↓")
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 520)
+    }
+
+    private func shortcut(_ name: String, _ keys: String) -> some View {
+        LabeledContent(name) {
+            Text(keys)
+                .font(.system(.body, design: .monospaced))
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+// MARK: - About
+
+struct AboutSettings: View {
+    @EnvironmentObject var model: AppModel
+
+    private var version: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+    }
+    private var build: String {
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Version", value: version)
+                LabeledContent("Build", value: build)
+                LabeledContent("Engine", value: "ContractKit")
+                LabeledContent("OpenAPI", value: "3.0 / 3.1")
+                LabeledContent("Overlay specification", value: OverlayDocument.supportedVersion)
+            }
+            Section {
+                Text("Redline is an OpenAPI-first API client. The provider's specification stays immutable; your customizations live in a per-collection OpenAPI Overlay that survives API evolution.")
+                    .font(.callout)
+                Button("Copy Version") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString("Redline \(version) (\(build))", forType: .string)
+                    model.statusMessage = "Version copied"
+                }
+                Button("Redline on GitHub") {
+                    NSWorkspace.shared.open(URL(string: "https://github.com/nicobar97/native-open-api-client")!)
+                }
+                Button("OpenAPI Overlay Specification") {
+                    NSWorkspace.shared.open(URL(string: "https://spec.openapis.org/overlay/latest.html")!)
+                }
+            } footer: {
+                Text("Built native for macOS with SwiftUI and Liquid Glass.")
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 520)
+    }
+}
+
+// MARK: - Environments (unchanged behavior, restyled container)
 
 struct EnvironmentsSettings: View {
     @EnvironmentObject var model: AppModel
@@ -46,14 +305,14 @@ struct EnvironmentsSettings: View {
                     Button(action: addEnvironment) { Image(systemName: "plus") }
                         .disabled(newEnvName.isEmpty)
                 }
-                .padding(8)
+                .padding(DS.space2)
             }
             .frame(width: 180)
 
             Divider()
 
             if let env = selectedEnv, let index = model.clientData.environments.firstIndex(where: { $0.id == env.id }) {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: DS.space3) {
                     HStack {
                         Text(env.name).font(.headline)
                         Spacer()
@@ -68,7 +327,9 @@ struct EnvironmentsSettings: View {
                             variableRow(name: name, value: value, secret: false, envIndex: index)
                         }
                         ForEach(env.secretVariableNames, id: \.self) { name in
-                            variableRow(name: name, value: KeychainStore.read(account: "\(env.id).\(name)") ?? "", secret: true, envIndex: index)
+                            variableRow(name: name,
+                                        value: KeychainStore.read(account: "\(env.id).\(name)") ?? "",
+                                        secret: true, envIndex: index)
                         }
                     }
                     HStack {
@@ -82,7 +343,7 @@ struct EnvironmentsSettings: View {
                     Text("Secret values are stored in the macOS Keychain. Use {{name}} in URLs, headers, bodies and auth fields.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                .padding(12)
+                .padding(DS.space3)
             } else {
                 VStack {
                     Text("Select or create an environment").foregroundStyle(.secondary)
@@ -90,6 +351,7 @@ struct EnvironmentsSettings: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .frame(width: 560, height: 380)
     }
 
     @ViewBuilder
@@ -98,7 +360,7 @@ struct EnvironmentsSettings: View {
             Image(systemName: secret ? "lock.fill" : "textformat")
                 .foregroundStyle(.secondary).font(.caption)
             Text(name).font(.system(.caption, design: .monospaced)).frame(width: 120, alignment: .leading)
-            Text(secret ? String(repeating: "•", count: min(value.count, 12)) : value)
+            Text(secret ? String(repeating: "•", count: min(max(value.count, 6), 14)) : value)
                 .font(.system(.caption, design: .monospaced))
                 .foregroundStyle(.secondary)
             Spacer()
@@ -137,35 +399,5 @@ struct EnvironmentsSettings: View {
         }
         model.saveClientData()
         newVarName = ""; newVarValue = ""; newVarSecret = false
-    }
-}
-
-struct WorkspaceSettings: View {
-    @EnvironmentObject var model: AppModel
-
-    var body: some View {
-        Form {
-            Section("Storage") {
-                LabeledContent("Workspace directory") {
-                    Text(model.store.directory.path)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                }
-                Button("Reveal in Finder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([model.store.directory])
-                }
-            }
-            Section("Overlay") {
-                LabeledContent("Specification version", value: model.overlay.overlay)
-                LabeledContent("Actions", value: "\(model.overlay.actions.count)")
-                LabeledContent("Orphaned actions", value: "\(model.applicationReport?.orphanedActions.count ?? 0)")
-            }
-            Section("About") {
-                Text("Redline — an OpenAPI-first API client. The provider's specification stays immutable; your customizations live in a per-collection OpenAPI Overlay 1.2.0 document that survives API evolution.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
-        .padding(8)
     }
 }
