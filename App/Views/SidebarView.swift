@@ -41,9 +41,14 @@ struct SidebarView: View {
     private var selection: Binding<String?> {
         Binding {
             if let draft = model.selectedDraftId { return "draft:\(draft)" }
-            return model.selectedOperationId
+            if let op = model.selectedOperationId { return op }
+            return model.selectedCollectionId.map { "collection:\($0)" }
         } set: { newValue in
             guard let newValue else { return }
+            if newValue.hasPrefix("collection:") {
+                model.selectCollection(String(newValue.dropFirst(11)))
+                return
+            }
             if newValue.hasPrefix("draft:") {
                 let id = String(newValue.dropFirst(6))
                 if let owner = model.clientData.collections.first(where: {
@@ -309,6 +314,7 @@ private struct CollectionSection: View {
                     Button("Delete Collection…", role: .destructive) { confirmDelete = true }
                 }
             }
+            .tag("collection:\(collection.id)")
             .sheet(isPresented: $showVariables) {
                 CollectionVariablesSheet(collectionId: collection.id, isPresented: $showVariables)
             }
