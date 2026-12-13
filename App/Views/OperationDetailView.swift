@@ -100,7 +100,10 @@ struct OperationDetailView: View {
                         .font(.caption)
                 }
                 .buttonStyle(.bordered)
-                .help("Save edits to the OpenAPI Overlay (⌘S)")
+                .disabled(urlConflictOp != nil)
+                .help(urlConflictOp != nil
+                      ? "Target belongs to another workspace-created request — open it instead"
+                      : "Save edits to the OpenAPI Overlay (⌘S)")
             }
             if model.isExecuting {
                 ProgressView().controlSize(.small)
@@ -186,12 +189,12 @@ struct OperationDetailView: View {
             .buttonStyle(.borderless)
             .help("Copy URL")
             if let existing = urlConflictOp {
-                Badge("existing", .secondary)
-                Button("Open request") {
+                Badge("workspace→workspace", .orange)
+                Button("Open \(existing.id)") {
                     model.openOperation(existing, collectionId: model.selectedCollectionId ?? "")
                 }
                 .font(.caption)
-                .help("This URL matches \(existing.id) — open it, or save to re-attach this request to it")
+                .help("This path belongs to another workspace-created operation — open it instead")
             }
             Spacer()
             Menu {
@@ -455,8 +458,9 @@ struct OperationDetailView: View {
     }
 
     private var urlConflictOp: ApiOperation? {
-        guard let edited = edits.url else { return nil }
-        return model.urlConflict(for: operation, url: edited, method: edits.method)
+        guard edits.url != nil || edits.method != nil else { return nil }
+        return model.workspaceConflict(atMethod: edits.method ?? operation.method,
+                                       atPath: displayPath, excluding: operation.id)
     }
 
     private var urlBinding: Binding<String> {

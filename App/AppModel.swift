@@ -385,9 +385,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// True when the operation exists only via the Overlay (not in the provider source).
+    /// True when the operation exists only via the Overlay (the provider source has no
+    /// such method+path). This is the "not belonging to the main OpenAPI" case.
     func isCreatedOperation(_ op: ApiOperation, sourceId: String) -> Bool {
-        guard op.raw["x-redline-created"]?.boolValue == true else { return false }
         let hash = sources.first(where: { $0.id == sourceId })?.currentSnapshot ?? ""
         guard let source = try? store.sources.snapshotValue(sourceId: sourceId, hash: hash) else { return true }
         return source.value(atKeyPath: ["paths", op.path, op.method.lowercased()]) == nil
@@ -506,13 +506,20 @@ final class AppModel: ObservableObject {
         return (path, query, server)
     }
 
-    /// Another existing operation the edited URL/method would collide with.
-    func urlConflict(for op: ApiOperation, url: String, method: String? = nil) -> ApiOperation? {
-        guard let target = urlTarget(for: op, url: url) else { return nil }
-        let m = method ?? op.method
-        return projection?.operations.first {
-            $0.method == m && $0.path == target.path && $0.id != op.id
-        }
+    /// Conflict ONLY when the target is another workspace-created operation (not in the
+    /// provider source). Editing against a provider operation is always allowed.
+    func urlWorkspaceConflict(for op: ApiOperation, url: String, method: String? = nil) -> ApiOperation? {
+        let path = url.isEmpty ? op.path : (urlTarget(for: op, url: url)?.path ?? op.path)
+        return workspaceConflict(atMethod: method ?? op.method, atPath: path, excluding: op.id)
+    }
+
+    func workspaceConflict(atMethod method: String, atPath path: String, excluding id: String) -> ApiOperation? {
+        guard let existing = projection?.operations.first(where: {
+            $0.method == method && $0.path == path && $0.id != id
+        }) else { return nil }
+        let sourceId = selectedSourceId ?? ""
+        guard isCreatedOperation(existing, sourceId: sourceId) else { return nil }
+        return existing
     }
 
     @Published var pendingEdits: [String: RequestEdits] = [:]
@@ -544,7 +551,7 @@ final class AppModel: ObservableObject {
         guard let op = selectedOperation else { return false }
         let e = edits(for: currentRequestKey ?? op.id)
         guard let url = e.url else { return false }
-        return urlConflict(for: op, url: url, method: e.method) != nil
+        return urlWorkspaceConflict(for: op, url: url, method: e.method) != nil
     }
 
     func discardEdits(for key: String) {
@@ -552,7 +559,10 @@ final class AppModel: ObservableObject {
         dirtyDraftIds.remove(key)
     }
 
-    /// Commit one request's in-app edits into the Overlay.
+    /// Save one request's edits into the Overlay. URL/method changes can create, re-target,
+    /// or rename an operation. Conflict is detected ONLY when both source and target are
+    /// workspace-created; editing against a provider operation is always allowed (you're
+    /// editing your own overlay copy). On conflict: warn and offer "Open request".
     func saveRequest(key: String, operation: ApiOperation?) {
         if key.hasPrefix("draft:") {
             saveDraft(String(key.dropFirst(6)))
@@ -562,60 +572,72 @@ final class AppModel: ObservableObject {
         let sourceId = clientData.collections.lazy
             .compactMap { Self.findReferenceById(key, in: $0.items) }.first?.sourceId
             ?? selectedSourceId ?? ""
-        // URL/method edits: blocked on conflict; otherwise server/query become runtime
-        // values and a changed method/path creates the operation via the Overlay and
-        // retargets this request reference.
+
+        // ---- Phase 1: decompose the URL edit (server/query → runtime; path/method → retarget) ----
+        let urlParts = e.url.flatMap { urlTarget(for: op, url: $0) }
         let targetMethod = e.method ?? op.method
-        if e.url != nil || e.method != nil {
-            let t = e.url.flatMap { urlTarget(for: op, url: $0) }
-            let targetPath = t?.path ?? op.path
-            if let t, !t.query.isEmpty {
-                updateRuntime(for: op) { $0.queryParameters.merge(t.query) { _, new in new } }
-            }
-            if targetMethod != op.method || targetPath != op.path {
-                let oldID = op.id
-                let oldMethod = op.method
-                let oldPath = op.path
-                let oldWasCreated = isCreatedOperation(op, sourceId: sourceId)
-                if let existing = projection?.operations.first(where: {
-                    $0.method == targetMethod && $0.path == targetPath && $0.id != op.id
-                }) {
-                    // Target already exists (e.g. a provider operation): re-attach this
-                    // request to it. No Overlay write, no conflict — it's a real operation.
-                    for ci in clientData.collections.indices {
-                        clientData.collections[ci].items = Self.retargeting(key, in: clientData.collections[ci].items,
-                                                                           toPath: existing.path, toMethod: existing.method)
-                    }
-                    saveClientData()
-                    refreshEffective()
-                    op = existing
-                    selectedOperationId = op.id
-                } else {
-                    commitOverlayEdit(sourceId: sourceId) { author in
-                        var copy = op.raw.objectValue ?? JSONObject()
-                        copy.set("operationId", .string("redline-\(UUID().uuidString.prefix(8))"))
-                        author.setUpdate(target: "$.paths", value: .object(JSONObject([
-                            (targetPath, .object(JSONObject([(targetMethod.lowercased(), .object(copy))]))),
-                        ])), description: "Retargeted \(oldID) → \(targetMethod) \(targetPath)")
-                    }
-                    for ci in clientData.collections.indices {
-                        clientData.collections[ci].items = Self.retargeting(key, in: clientData.collections[ci].items,
-                                                                           toPath: targetPath, toMethod: targetMethod)
-                    }
-                    saveClientData()
-                    refreshEffective()
-                    if let updated = projection?.operations.first(where: { $0.method == targetMethod && $0.path == targetPath }) {
-                        op = updated
-                    }
-                    selectedOperationId = op.id
-                }
-                // Moving away from a workspace-created operation removes its old
-                // Overlay entry (source operations are never pruned).
-                if oldWasCreated {
-                    pruneCreatedOperation(sourceId: sourceId, method: oldMethod, path: oldPath)
-                }
-            }
+        let targetPath = urlParts?.path ?? op.path
+        if let query = urlParts?.query, !query.isEmpty {
+            updateRuntime(for: op) { $0.queryParameters.merge(query) { _, new in new } }
         }
+        if let server = urlParts?.server, server != effectiveServerURL {
+            updateRuntime(for: op) { $0.serverURL = server }
+        }
+
+        // ---- Phase 2: method/path change → move the request ----
+        // Rules: editing a workspace-created op is free; editing against a provider op is
+        // free (you edit your own overlay copy). Conflict ONLY when the target is another
+        // workspace-created op. Moving prunes the old overlay footprint and writes the new.
+        if targetMethod != op.method || targetPath != op.path {
+            let oldMethod = op.method
+            let oldPath = op.path
+            let oldWasCreated = isCreatedOperation(op, sourceId: sourceId)
+            let srcHash = sources.first(where: { $0.id == sourceId })?.currentSnapshot ?? ""
+            let sourceValue = try? store.sources.snapshotValue(sourceId: sourceId, hash: srcHash)
+            let targetInSource = sourceValue?.value(atKeyPath: ["paths", targetPath, targetMethod.lowercased()]) != nil
+
+            if let conflict = workspaceConflict(atMethod: targetMethod, atPath: targetPath, excluding: op.id) {
+                statusMessage = "Conflicts with \(conflict.id) — open it instead"
+                return
+            }
+
+            // Target not in the provider source → create it in the Overlay (carry current op).
+            if !targetInSource {
+                commitOverlayEdit(sourceId: sourceId) { author in
+                    var copy = op.raw.objectValue ?? JSONObject()
+                    copy.set("operationId", .string("redline-\(UUID().uuidString.prefix(8))"))
+                    copy.set("x-redline-created", .bool(true))
+                    author.setUpdate(target: "$.paths", value: .object(JSONObject([
+                        (targetPath, .object(JSONObject([(targetMethod.lowercased(), .object(copy))]))),
+                    ])), description: "Moved \(op.id) → \(targetMethod) \(targetPath)")
+                }
+            }
+
+            // Re-attach the request reference to the target.
+            for ci in clientData.collections.indices {
+                clientData.collections[ci].items = Self.retargeting(key, in: clientData.collections[ci].items,
+                                                                   toPath: targetPath, toMethod: targetMethod)
+            }
+            saveClientData()
+
+            // Prune the OLD overlay footprint (edits carry forward via Phase 3).
+            if oldWasCreated {
+                pruneCreatedOperation(sourceId: sourceId, method: oldMethod, path: oldPath)
+            } else {
+                commitOverlayEdit(sourceId: sourceId) { author in
+                    let oldTarget = OverlayAuthor.operationTarget(method: oldMethod, path: oldPath)
+                    author.document.actions.removeAll { $0.target.hasPrefix(oldTarget) }
+                }
+            }
+
+            refreshEffective()
+            if let updated = projection?.operations.first(where: { $0.method == targetMethod && $0.path == targetPath }) {
+                op = updated
+            }
+            selectedOperationId = op.id
+        }
+
+        // ---- Phase 3: params, desc, summary, body ----
         let target = OverlayAuthor.operationTarget(method: op.method, path: op.path)
         commitOverlayEdit(sourceId: sourceId) { author in
             var update = JSONObject()
