@@ -1,0 +1,215 @@
+# ContractWorkspace — Work Log
+
+Chronological record of work done on this project. Newest entries at the bottom of each day.
+
+## 2026-12-13
+
+### Session 1 — Project bootstrap & core engine
+
+- **Verified toolchain**: Xcode 27.2 (27B52), Swift 6.4.2, macOS 27.2 SDK. Note: bare
+  `xcrun --show-sdk-version` fails on this machine (stale CommandLineTools SDK path);
+  `xcodebuild` and `swift` work fine.
+- **Verified Overlay spec** against https://spec.openapis.org/overlay/latest.html:
+  - Current version is **1.2.0** (the brief's claim was correct).
+  - Action object: `target` required; `update` and `copy` mutually exclusive;
+    `remove: true` overrides both (they are ignored, not errors).
+  - `update` merge semantics: object+object → recursive merge; array+array →
+    concatenation; primitive+primitive → replace; **any other combination is an error**.
+  - `copy` (new vs. the brief): a JSONPath selecting nodes from the target document;
+    copied values merge into targets with the same rules.
+  - Zero-match targets **succeed silently** per spec → the app must add its own
+    orphaned-action diagnostics (brief §5 caveat confirmed normatively).
+  - Spec requires full RFC 9535 JSONPath. MVP implements a large subset; unsupported
+    syntax must be reported as a diagnostic, never silently misapplied.
+- **Architecture decision**: native macOS app (user asked for an Xcode project), so the
+  brief's TypeScript candidate stack is replaced by Swift equivalents:
+  - Lossless JSON: custom ordered `JSONValue` (raw number lexemes, key order, unknown
+    fields preserved) instead of `JSONSerialization` (which loses order/precision).
+  - YAML: **Yams** (SPM) via `Node` API to preserve mapping order.
+  - Persistence: file-based workspace store (JSON documents + immutable raw snapshot
+    files keyed by SHA-256) instead of SQLite for MVP; SQLite can come later.
+  - Hashing: CryptoKit SHA-256. HTTP: URLSession.
+- **Repo layout** created at `~/Developer/ContractWorkspace`:
+  - `ContractKit/` — local Swift package: the whole engine + XCTest suite.
+  - `App/` — SwiftUI application sources.
+  - `ContractWorkspace.xcodeproj` — app project referencing ContractKit locally.
+- Created `ContractKit/Package.swift` (macOS 15+, Yams dependency, Swift 5 language mode
+  to keep MVP concurrency simple).
+
+### Session 1 (continued) — ContractKit engine implemented
+
+Core engine written (`ContractKit/Sources/ContractKit/`):
+
+- `JSON/JSONValue.swift` — lossless ordered JSON tree; numbers stored as raw lexemes
+  (no float round-trips), `semanticallyEquals` for round-trip assertions.
+- `JSON/JSONCoding.swift` — hand-written order/lexeme-preserving JSON parser +
+  serializer (surrogate pairs, escapes, depth limit 512). `JSONSerialization` is
+  deliberately not used for contract documents.
+- `JSON/YAMLBridge.swift` — Yams `compose`/`serialize` (Node API keeps mapping order);
+  YAML 1.2 core-schema scalar resolution; hex/octal legacy ints normalized; `.inf`/`.nan`
+  kept as strings rather than emitting invalid JSON.
+- `JSONPath/JSONPath.swift` — RFC 9535 subset: name/wildcard/index/slice/union/filter
+  selectors, child + descendant segments, three-valued filter logic, `length/count/value`
+  functions, `$` root refs inside filters. `match()/search()` throw an explicit
+  `unsupported` error → surfaced as diagnostics, never silent. Queries return concrete
+  node addresses for precise mutation.
+- `Overlay/Overlay.swift` — Overlay 1.2.0 document model, lossless parse/serialize
+  (unknown fields kept at every level), validation (update/copy exclusivity etc.).
+- `Overlay/OverlayEngine.swift` — spec-exact application: recursive object merge, array
+  concat, primitive replace, incompatible combos = errors; `remove: true` overrides;
+  `copy` from target document; per-action report with `.orphaned` for zero matches.
+  Removal ordering handles array index shifts and ancestor/descendant overlap.
+  `OverlayAuthor` compiles structured edits into upserted actions; parameter targets use
+  name+in filters so array order never matters.
+- `Model/Projection.swift` — derived domain model (operations/params/body/responses/
+  schemas), local `$ref` resolution with cycle guard, OAS 3.1 `$ref` sibling overrides,
+  path-level parameter merging, external refs reported not fetched.
+- `Store/SourceStore.swift` — immutable SHA-256-keyed snapshots + metadata/history;
+  dedupe by hash; current-pointer moves never rewrite history.
+- `Store/WorkspaceStore.swift` — workspace persistence (client data JSON, overlay JSON,
+  sources dir) + `effectiveDocument` rebuild.
+- `Sync/Reconciler.swift` — identity extraction from targets (operation/schema/
+  parameter), snapshot diff (added/removed/changed ops+schemas), rename candidates via
+  operationId (suggestions only), per-action status intact/targetChanged/orphaned.
+- `Sync/RemoteFetcher.swift` — conditional GET (ETag/Last-Modified), 25 MB cap, 30 s
+  timeout, redirect re-validation, DNS-resolved SSRF blocks (loopback/private/link-local/
+  CGNAT/multicast, IPv4-mapped IPv6, cloud metadata host), opt-out flag.
+- `Execution/RequestExecution.swift` — request building with runtime > example > default
+  precedence, `{{var}}` substitution (unknown vars left visible), bearer/basic/apiKey
+  auth; URLSession executor with timing.
+- `Export/Exporter.swift` — original (raw bytes) and customized (overlay-applied JSON or
+  YAML) export; refuses export when overlay actions failed.
+
+Tests written (`Tests/ContractKitTests/`, fixture `complex-api.yaml` with
+oneOf/anyOf/allOf, discriminator, nullable 3.1 style, additionalProperties,
+readOnly/writeOnly, x-* extensions, unknown future fields): JSON coding round-trips,
+YAML typing + cross-format equivalence, JSONPath selectors/filters/mutation, Overlay
+semantics (incl. null≠remove, array concat, incompatible errors, orphan diagnostics,
+copy, determinism), projection, store immutability/dedupe, export guarantees,
+reconciliation (deletion/rename/conflict), request building.
+
+### Session 1 (continued) — App layer + Xcode project
+
+- `App/` SwiftUI sources: `AppModel` (derived-state pipeline, overlay-backed editing,
+  runtime state per operation, sync, export, collections), `ContentView`
+  (NavigationSplitView + toolbar + status bar + import sheets), `SidebarView`
+  (sources/operations/collections with context menus), `OperationDetailView`
+  (Docs/Params/Body/Headers/Auth/Responses tabs; contract edits → Overlay, runtime values
+  kept separate), `ResponseView`, `DiagnosticsViews` (orphan/failed actions + sync
+  reconciliation report with rename suggestions), `SettingsView` (⌘, environments with
+  Keychain secrets, workspace info), `KeychainStore`.
+- `ContractWorkspace.xcodeproj` — hand-authored modern pbxproj (objectVersion 77,
+  file-system-synchronized `App` group, local package reference to ContractKit),
+  shared scheme, macOS 15 target, Swift 5 language mode, ad-hoc signing, sandbox off
+  for MVP dev builds.
+- **User direction recorded**: the app must feel like a *native macOS developer tool*
+  (see CLAUDE.md "Product feel"). Native idioms used throughout: menu commands with
+  standard shortcuts, Settings scene, NSSavePanel/fileImporter, Keychain, Finder reveal,
+  searchable sidebar, ⌘↩ send.
+- **ATS decision**: a global `NSAllowsArbitraryLoads` Info.plist was denied by the
+  permission classifier (rightly — it weakens TLS for all connections). Replaced with
+  scoped `NSAllowsLocalNetworking` (http to localhost/.local dev servers only; TLS
+  enforced everywhere else). Broader http access needs explicit user approval later.
+- `README.md` created.
+
+### Session 1 (continued) — Engine verified, app built & launched
+
+- Compile fixes: manual `==` for `JSONObject` (tuples aren't Equatable); Yams 5.4.0 API
+  (style is 3rd init param; `.alias` nodes resolved via an anchor map with cycle guard);
+  `Unicode.Scalar` hex helper; `ExecutionResult` public init; app init throwing fix;
+  `CollectionNode` static factories (Swift forbids mixing delegating/assigning inits);
+  Info.plist excluded from resources via synchronized-group exception set.
+- Two test bugs fixed (engine was correct): `count(@.*) == 2` matches both 2-key
+  parameter objects; `setValue` intentionally does not create intermediate objects.
+- **`swift test`: 72/72 tests pass** — round-trip losslessness (JSON + YAML),
+  Overlay 1.2.0 semantics (merge/concat/remove/copy/null≠remove/incompatible errors),
+  orphan diagnostics, determinism, store immutability + dedupe, byte-for-byte original
+  export, customized export guarantees, reconciliation incl. rename suggestions,
+  request building precedence + auth.
+- **`xcodebuild` Debug: BUILD SUCCEEDED.** App launched locally (verified running) and
+  project opened in Xcode (user request). Workspace auto-created at
+  `~/Library/Application Support/ContractWorkspace/Workspaces/Default`.
+- ATS: scoped `NSAllowsLocalNetworking` only (see decision above).
+
+### Pending (next steps)
+
+1. Try the full flow in the running app: import `ContractKit/Tests/ContractKitTests/
+   Fixtures/complex-api.yaml`, edit a description (→ Overlay), send a request, export
+   both modes, sync a remote URL.
+2. App icon + polish pass for the native-developer-tool feel (user direction).
+3. Undo/redo for overlay edits; raw-YAML overlay viewer/editor.
+4. Sandbox + entitlements + hardened runtime for distribution; Keychain sharing.
+5. Full RFC 9535 (match/search functions), external `$ref` fetch policy, SQLite option,
+   multi-source collections, request history persistence.
+
+### Session 1 (continued) — Paste import + collection-first navigation
+
+- **Paste mode** (user request): `PasteImportSheet` — monospaced editor, "Paste from
+  Clipboard" (NSPasteboard), optional name (defaults to `info.title`), debounced live
+  validation (format auto-detect + OpenAPI 3.x check), errors shown before storage.
+  `AppModel.importPastedText` validates then stores the exact text as the immutable
+  snapshot. Toolbar button, empty-state button, menu command ⌘⇧V.
+- **Product rule change** (user decision): requests only exist inside collections;
+  every import creates a dedicated collection; OpenAPI tags become folders holding
+  the requests (first tag wins; untagged → collection root). Implemented in
+  `AppModel.createCollectionForImport`, wired into all three import paths.
+- Sidebar rewritten collection-first: sources section + collection tree
+  (folders → requests with method badges/summaries/deprecated markers), search filters
+  the tree and auto-expands, selection highlight, context menus (open, reset
+  customizations, remove reference, new folder, delete collection). Flat operations
+  list removed. `removeRequest`/`deleteCollection` manage references only.
+- Rule recorded in CLAUDE.md "Product rules".
+
+### Session 1 (continued) — Collection parameterization (Postman-style)
+
+- **Collection variables** (user request): `ClientData.Collection` gains `variables` +
+  `secretVariableNames` (Keychain account `collection.<id>.<name>`); custom decoder
+  keeps pre-existing workspaces loading. Editor sheet via collection context menu →
+  "Edit Variables…" (add/remove, secret toggle, masked display).
+- **Precedence** (Postman-like): runtime value > environment > collection, merged in
+  `AppModel.activeVariables` at send time; `selectedCollectionId` tracked when a
+  request is opened from a collection.
+- **Dual path syntax**: new `PathSyntax` (ContractKit) recognizes OpenAPI `{name}` and
+  Postman `:name` (colon must start a segment; replacement respects name boundaries).
+  `RequestBuilder` resolves declared params in both syntaxes, plus undeclared
+  `{name}`/`:name` tokens from runtime values or variables; missing values still throw.
+  Params tab shows editable runtime fields for undeclared path variables.
+- `{{variable}}` substitution works in server URLs, path/query values, headers, bodies
+  (already present; now fed by collection variables too).
+- Tests: 12 new (PathSyntax, colon/brace building, variable fallback, precedence
+  inputs, legacy ClientData decoding). **Suite: 84/84 pass.** App rebuilt + relaunched.
+- Naming discussion opened with user (OpenAPI-first identity): shortlist Redline /
+  Addendum / Treaty / Annex / Clause / Overlay; recommendation **Redline**. No rename
+  applied yet — awaiting user's pick.
+
+### Session 1 (continued) — Named **Redline**; collection owns its source
+
+- **Naming decision (user)**: app is **Redline** — "you redline the provider's contract
+  without rewriting it". Renamed repo folder (~/Developer/Redline), xcodeproj, target,
+  scheme, app struct/window title, bundle ID (dev.redline.app), Keychain service,
+  notification names, storage root (~/Library/Application Support/Redline/Workspaces).
+  Engine package keeps the name ContractKit. One-time migrations: legacy workspace
+  directory move + legacy workspace-level overlay moved to its first source.
+- **Product rule change (user)**: a source is an *attribute of its collection*.
+  - Sidebar "Sources" section removed; collection rows show remote/polling badges.
+  - `ClientData.Collection` gains `sourceId`, `pollIntervalMinutes`, `lastPolledAt`
+    (legacy-tolerant decoding). Legacy workspaces auto-link sources↔collections;
+    unowned sources get a collection.
+  - **Overlay is now per-source** (`sources/<id>/overlay.json`) — customizations never
+    leak between collections. `WorkspaceStore.loadOverlay(sourceId:)` /
+    `saveOverlay(_:sourceId:)`; AppModel loads the selected collection's overlay.
+  - **Delete collection ⇒ delete source** (`SourceStore.deleteSource`), behind a
+    destructive confirmation dialog spelling out what is lost.
+  - **Polling**: per-collection interval (off/5/15/60 min), 60 s timer checks due
+    collections, conditional-GET sync; reconciliation report auto-shows when
+    customizations are orphaned/changed, otherwise a quiet status message.
+  - New `CollectionOverviewView` (detail pane): source info, snapshot history count,
+    Sync Now, export menu, polling radio group.
+- Tests: per-source overlay isolation, cascade delete, collection link/polling
+  persistence. **Suite: 87/87 pass.** App rebuilt as Redline and launched; project
+  reopened in Xcode.
+- Next (user request): hands-on UI audit — screenshot + navigate the app, fix quick
+  usability wins instantly, log major gaps in `UX_TODO.md`. Design bar: native macOS,
+  macOS 27 Liquid Glass direction.
+
+<!-- append new entries below as work completes -->

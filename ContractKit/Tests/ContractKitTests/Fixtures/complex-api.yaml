@@ -1,0 +1,184 @@
+# Complex fixture exercising features a naive parse/serialize pipeline would lose.
+openapi: 3.1.0
+info:
+  title: Payments API
+  version: 2.4.1
+  x-internal-team: payments-platform
+  contact:
+    name: API Support
+    email: support@example.com
+servers:
+  - url: https://api.example.com/v2
+    description: Production
+paths:
+  /payments:
+    post:
+      operationId: createPayment
+      summary: Create a payment
+      tags: [payments]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+            maxLength: 255
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentRequest'
+            example:
+              amount: 100
+              currency: EUR
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '4XX':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      x-rate-limit-tier: standard
+    get:
+      operationId: listPayments
+      summary: List payments
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, settled, failed]
+      responses:
+        '200':
+          description: A page of payments
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Payment'
+  /payments/{paymentId}:
+    parameters:
+      - name: paymentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getPayment
+      summary: Get a payment
+      responses:
+        '200':
+          description: The payment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+    delete:
+      operationId: cancelPayment
+      deprecated: true
+      responses:
+        '204':
+          description: Cancelled
+components:
+  parameters:
+    PageSize:
+      name: pageSize
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 25
+  schemas:
+    Money:
+      type: object
+      required: [amount, currency]
+      properties:
+        amount:
+          type: integer
+          format: int64
+          minimum: 0
+          x-unit: minor-units
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+      additionalProperties: false
+    PaymentRequest:
+      allOf:
+        - $ref: '#/components/schemas/Money'
+        - type: object
+          properties:
+            reference:
+              type: [string, 'null']
+              maxLength: 140
+            metadata:
+              type: object
+              additionalProperties:
+                type: string
+    Payment:
+      type: object
+      discriminator:
+        propertyName: kind
+        mapping:
+          card: '#/components/schemas/CardPayment'
+          bank: '#/components/schemas/BankPayment'
+      oneOf:
+        - $ref: '#/components/schemas/CardPayment'
+        - $ref: '#/components/schemas/BankPayment'
+      properties:
+        id:
+          type: string
+          readOnly: true
+        secretToken:
+          type: string
+          writeOnly: true
+        status:
+          anyOf:
+            - type: string
+              enum: [pending, settled]
+            - type: 'null'
+      x-audit-level: high
+    CardPayment:
+      allOf:
+        - $ref: '#/components/schemas/Payment'
+        - type: object
+          properties:
+            kind:
+              const: card
+            last4:
+              type: string
+              pattern: '^[0-9]{4}$'
+    BankPayment:
+      allOf:
+        - $ref: '#/components/schemas/Payment'
+        - type: object
+          properties:
+            kind:
+              const: bank
+            iban:
+              type: string
+              x-pii: true
+    Error:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+      x-future-property:
+        nested:
+          - 1
+          - 2.50
+          - true
+          - null

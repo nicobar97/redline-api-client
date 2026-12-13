@@ -1,0 +1,594 @@
+import Foundation
+import SwiftUI
+import ContractKit
+
+/// The app-side view model. All spec logic lives in ContractKit; this layer only
+/// wires UI state to the engine and persists client data.
+///
+/// Product model: a **collection owns its source** (immutable snapshots + remote
+/// URL + polling). Deleting a collection deletes its source. Each source has its
+/// own Overlay, so customizations never leak between collections.
+@MainActor
+final class AppModel: ObservableObject {
+    let store: WorkspaceStore
+
+    // Derived contract state (for the selected collection's source)
+    @Published var sources: [SourceStore.SourceRecord] = []
+    @Published var selectedSourceId: String?
+    @Published var overlay: OverlayDocument
+    @Published var projection: ApiProjection?
+    @Published var applicationReport: OverlayEngine.ApplicationReport?
+    @Published var selectedOperationId: String?
+
+    // Client data
+    @Published var clientData: ClientData
+    @Published var selectedCollectionId: String?
+
+    // Runtime (never written into the contract or Overlay)
+    @Published var runtimeByOperation: [String: RuntimeInputs] = [:]
+    @Published var authByOperation: [String: AuthProfile] = [:]
+    @Published var lastExecution: ExecutionResult?
+    @Published var isExecuting = false
+
+    // UI state
+    @Published var statusMessage: String?
+    @Published var errorMessage: String?
+    @Published var syncReport: Reconciler.ReconciliationReport?
+    @Published var isSyncing = false
+    @Published var showDiagnostics = false
+    @Published var showSyncReport = false
+
+    private var pollTimer: Timer?
+
+    init() throws {
+        WorkspaceStore.migrateLegacyWorkspaceIfNeeded()
+        let root = WorkspaceStore.defaultRoot().appendingPathComponent("Default", isDirectory: true)
+        self.store = try WorkspaceStore(directory: root)
+        store.migrateLegacyOverlayIfNeeded()
+        self.overlay = OverlayDocument.empty(title: "Collection customizations")
+        self.clientData = (try? store.loadClientData()) ?? ClientData()
+        self.sources = (try? store.sources.listSources()) ?? []
+        migrateSourceCollectionLinks()
+        if let first = clientData.collections.first {
+            selectCollection(first.id)
+        }
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.pollDueCollections() }
+        }
+    }
+
+    deinit {
+        pollTimer?.invalidate()
+    }
+
+    /// Legacy workspaces had standalone sources and collections without links.
+    /// Link them (by name where possible), and give any unowned source a collection.
+    private func migrateSourceCollectionLinks() {
+        var linked = Set(clientData.collections.compactMap(\.sourceId))
+        for i in clientData.collections.indices where clientData.collections[i].sourceId == nil {
+            let name = clientData.collections[i].name
+            let match = sources.first { !linked.contains($0.id) && $0.displayName == name }
+                ?? sources.first { !linked.contains($0.id) }
+            if let match {
+                clientData.collections[i].sourceId = match.id
+                linked.insert(match.id)
+            }
+        }
+        for source in sources where !linked.contains(source.id) {
+            let id = createCollectionForImport(source)
+            linked.insert(source.id)
+            _ = id
+        }
+        saveClientData()
+    }
+
+    // MARK: Selection
+
+    var currentCollection: ClientData.Collection? {
+        clientData.collections.first { $0.id == selectedCollectionId }
+    }
+
+    var currentSource: SourceStore.SourceRecord? {
+        sources.first { $0.id == selectedSourceId }
+    }
+
+    var selectedOperation: ApiOperation? {
+        projection?.operations.first { $0.id == selectedOperationId }
+    }
+
+    func selectCollection(_ id: String) {
+        selectedCollectionId = id
+        selectedOperationId = nil
+        lastExecution = nil
+        let sourceId = currentCollection?.sourceId
+        selectedSourceId = sourceId
+        overlay = sourceId.flatMap { try? store.loadOverlay(sourceId: $0) }
+            ?? OverlayDocument.empty(title: "Collection customizations")
+        refreshEffective()
+    }
+
+    // MARK: Derived pipeline: snapshot + overlay → effective → projection
+
+    func refreshEffective() {
+        guard let sourceId = selectedSourceId else {
+            projection = nil
+            applicationReport = nil
+            return
+        }
+        do {
+            let (document, report) = try store.effectiveDocument(sourceId: sourceId, overlay: overlay)
+            applicationReport = report
+            projection = try Projector.project(document)
+            if let selected = selectedOperationId,
+               !(projection?.operations.contains { $0.id == selected } ?? false) {
+                selectedOperationId = nil
+            }
+        } catch {
+            projection = nil
+            errorMessage = "Could not build effective document: \(error)"
+        }
+    }
+
+    // MARK: Import (every import creates a dedicated collection owning the source)
+
+    func importFile(url: URL) {
+        do {
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            let data = try Data(contentsOf: url)
+            let record = try store.sources.addSource(displayName: url.deletingPathExtension().lastPathComponent, data: data)
+            sources = try store.sources.listSources()
+            let collectionId = createCollectionForImport(record)
+            selectCollection(collectionId)
+            statusMessage = "Imported \(record.displayName) into a new collection"
+        } catch {
+            errorMessage = "Import failed: \(error)"
+        }
+    }
+
+    /// Paste mode: import raw JSON/YAML text. Validated before storage; the exact
+    /// pasted bytes become the immutable snapshot (losslessness, brief §4).
+    @discardableResult
+    func importPastedText(_ text: String, displayName: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            errorMessage = "Nothing to import — paste an OpenAPI document first"
+            return false
+        }
+        let data = Data(trimmed.utf8)
+        do {
+            let value: JSONValue
+            switch SourceStore.Format.detect(from: data) {
+            case .json: value = try JSONValue.parse(data)
+            case .yaml: value = try YAMLBridge.parse(trimmed)
+            }
+            guard let version = value["openapi"]?.stringValue, version.hasPrefix("3.") else {
+                errorMessage = "Document parsed, but has no OpenAPI 3.x 'openapi' version field"
+                return false
+            }
+            let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? (value["info"]?["title"]?.stringValue ?? "Pasted API")
+                : displayName
+            let record = try store.sources.addSource(displayName: name, data: data)
+            sources = try store.sources.listSources()
+            let collectionId = createCollectionForImport(record)
+            selectCollection(collectionId)
+            statusMessage = "Imported \(record.displayName) from pasted text into a new collection"
+            return true
+        } catch {
+            errorMessage = "Could not parse pasted document: \(error)"
+            return false
+        }
+    }
+
+    func importURL(_ urlString: String) async {
+        do {
+            let fetcher = RemoteFetcher()
+            guard case .updated(let data, let etag, let lastModified) =
+                    try await fetcher.fetch(urlString: urlString, etag: nil, lastModified: nil) else {
+                errorMessage = "Unexpected 304 for a first import"
+                return
+            }
+            let name = URL(string: urlString)?.host ?? urlString
+            let record = try store.sources.addSource(displayName: name, data: data, remoteURL: urlString,
+                                                     etag: etag, lastModified: lastModified, origin: .remote)
+            sources = try store.sources.listSources()
+            let collectionId = createCollectionForImport(record)
+            selectCollection(collectionId)
+            statusMessage = "Imported \(record.displayName) from remote into a new collection"
+        } catch {
+            errorMessage = "Remote import failed: \(error)"
+        }
+    }
+
+    /// OpenAPI tags become folders; operations land in their first tag's folder,
+    /// untagged ones at the collection root. Requests are references — the contract
+    /// is never duplicated. Returns the new collection's id.
+    @discardableResult
+    private func createCollectionForImport(_ record: SourceStore.SourceRecord) -> String {
+        var title = record.displayName
+        var rootItems: [ClientData.Collection.Item] = []
+        var tagFolders: [String: [ClientData.Collection.Item]] = [:]
+        var tagOrder: [String] = []
+
+        if let value = try? store.sources.snapshotValue(sourceId: record.id, hash: record.currentSnapshot),
+           let projection = try? Projector.project(value) {
+            title = projection.title.isEmpty ? record.displayName : projection.title
+            for op in projection.operations {
+                let ref = ClientData.RequestReference(
+                    sourceId: record.id, method: op.method, path: op.path,
+                    operationId: op.operationId, displayName: op.summary
+                )
+                if let tag = op.tags.first {
+                    if tagFolders[tag] == nil { tagOrder.append(tag) }
+                    tagFolders[tag, default: []].append(.request(ref))
+                } else {
+                    rootItems.append(.request(ref))
+                }
+            }
+        }
+
+        var items: [ClientData.Collection.Item] = tagOrder.map { tag in
+            .folder(ClientData.Collection(name: tag, items: tagFolders[tag] ?? []))
+        }
+        items.append(contentsOf: rootItems)
+        let collection = ClientData.Collection(name: title, items: items, sourceId: record.id)
+        clientData.collections.append(collection)
+        saveClientData()
+        return collection.id
+    }
+
+    // MARK: Overlay-backed editing (per-collection; brief §7/§8)
+
+    private func commitOverlayEdit(_ mutate: (inout OverlayAuthor) -> Void) {
+        guard let sourceId = selectedSourceId else {
+            errorMessage = "Select a collection with a source first"
+            return
+        }
+        var author = OverlayAuthor(document: overlay)
+        mutate(&author)
+        do {
+            try store.saveOverlay(author.document, sourceId: sourceId)
+            overlay = author.document
+            refreshEffective()
+        } catch {
+            errorMessage = "Could not save customization: \(error)"
+        }
+    }
+
+    func setOperationDescription(_ op: ApiOperation, _ text: String) {
+        commitOverlayEdit { author in
+            let target = OverlayAuthor.operationTarget(method: op.method, path: op.path)
+            author.setUpdate(target: target, value: ["description": .string(text)],
+                             description: "Edited description of \(op.id)")
+        }
+    }
+
+    func setOperationSummary(_ op: ApiOperation, _ text: String) {
+        commitOverlayEdit { author in
+            let target = OverlayAuthor.operationTarget(method: op.method, path: op.path)
+            author.setUpdate(target: target, value: ["summary": .string(text)],
+                             description: "Edited summary of \(op.id)")
+        }
+    }
+
+    func setParameterExample(_ op: ApiOperation, parameter: ApiParameter, example: String) {
+        commitOverlayEdit { author in
+            let target = OverlayAuthor.parameterTarget(method: op.method, path: op.path,
+                                                       parameterName: parameter.name, location: parameter.location)
+            author.setUpdate(target: target, value: ["example": .string(example)],
+                             description: "Example for \(parameter.id) of \(op.id)")
+        }
+    }
+
+    func setRequestBodyExample(_ op: ApiOperation, mediaType: String, exampleText: String) {
+        guard let exampleValue = try? JSONValue.parse(exampleText) else {
+            errorMessage = "Example must be valid JSON"
+            return
+        }
+        commitOverlayEdit { author in
+            let target = OverlayAuthor.operationTarget(method: op.method, path: op.path)
+                + "['requestBody']['content']['\(mediaType)']"
+            author.setUpdate(target: target, value: ["example": exampleValue],
+                             description: "Body example for \(op.id)")
+        }
+    }
+
+    func resetCustomization(target: String) {
+        commitOverlayEdit { author in author.clearCustomizations(target: target) }
+    }
+
+    // MARK: Runtime & execution
+
+    func runtime(for op: ApiOperation) -> RuntimeInputs {
+        runtimeByOperation[op.id] ?? RuntimeInputs()
+    }
+
+    func updateRuntime(for op: ApiOperation, _ mutate: (inout RuntimeInputs) -> Void) {
+        var inputs = runtime(for: op)
+        mutate(&inputs)
+        runtimeByOperation[op.id] = inputs
+    }
+
+    func auth(for op: ApiOperation) -> AuthProfile {
+        authByOperation[op.id] ?? .none
+    }
+
+    func setAuth(for op: ApiOperation, _ auth: AuthProfile) {
+        authByOperation[op.id] = auth
+    }
+
+    var activeEnvironmentVariables: [String: String] {
+        guard let id = clientData.activeEnvironmentId,
+              let env = clientData.environments.first(where: { $0.id == id }) else { return [:] }
+        var vars = env.variables
+        for name in env.secretVariableNames {
+            if let secret = KeychainStore.read(account: "\(env.id).\(name)") { vars[name] = secret }
+        }
+        return vars
+    }
+
+    /// Collection variables (including Keychain-backed secrets).
+    func collectionVariables(_ collectionId: String) -> [String: String] {
+        guard let collection = clientData.collections.first(where: { $0.id == collectionId }) else { return [:] }
+        var vars = collection.variables
+        for name in collection.secretVariableNames {
+            if let secret = KeychainStore.read(account: "collection.\(collectionId).\(name)") { vars[name] = secret }
+        }
+        return vars
+    }
+
+    /// Postman-like precedence: collection < environment. Runtime values are merged
+    /// on top of this at send time.
+    var activeVariables: [String: String] {
+        var vars = selectedCollectionId.map(collectionVariables) ?? [:]
+        vars.merge(activeEnvironmentVariables) { _, environment in environment }
+        return vars
+    }
+
+    func setCollectionVariable(_ collectionId: String, name: String, value: String, secret: Bool) {
+        guard let i = clientData.collections.firstIndex(where: { $0.id == collectionId }) else { return }
+        if secret {
+            KeychainStore.save(value, account: "collection.\(collectionId).\(name)")
+            clientData.collections[i].variables.removeValue(forKey: name)
+            if !clientData.collections[i].secretVariableNames.contains(name) {
+                clientData.collections[i].secretVariableNames.append(name)
+            }
+        } else {
+            KeychainStore.delete(account: "collection.\(collectionId).\(name)")
+            clientData.collections[i].secretVariableNames.removeAll { $0 == name }
+            clientData.collections[i].variables[name] = value
+        }
+        saveClientData()
+    }
+
+    func removeCollectionVariable(_ collectionId: String, name: String) {
+        guard let i = clientData.collections.firstIndex(where: { $0.id == collectionId }) else { return }
+        KeychainStore.delete(account: "collection.\(collectionId).\(name)")
+        clientData.collections[i].variables.removeValue(forKey: name)
+        clientData.collections[i].secretVariableNames.removeAll { $0 == name }
+        saveClientData()
+    }
+
+    func send(_ op: ApiOperation) {
+        isExecuting = true
+        lastExecution = nil
+        var inputs = runtime(for: op)
+        inputs.variables = activeVariables.merging(inputs.variables) { _, runtime in runtime }
+        let authProfile = auth(for: op)
+        Task {
+            do {
+                let request = try RequestBuilder.build(operation: op, inputs: inputs, auth: authProfile)
+                let result = await RequestExecutor.execute(request)
+                self.lastExecution = result
+            } catch {
+                self.lastExecution = ExecutionResult(statusCode: 0, headers: [], body: Data(),
+                                                     duration: 0, url: "", error: String(describing: error))
+            }
+            self.isExecuting = false
+        }
+    }
+
+    // MARK: Sync & polling (source is a collection attribute)
+
+    func syncCurrentSource() async {
+        guard let id = selectedCollectionId else {
+            errorMessage = "Select a collection first"
+            return
+        }
+        await syncCollection(id, interactive: true)
+    }
+
+    func syncCollection(_ collectionId: String, interactive: Bool) async {
+        guard let collection = clientData.collections.first(where: { $0.id == collectionId }),
+              let sourceId = collection.sourceId,
+              let source = sources.first(where: { $0.id == sourceId }),
+              let urlString = source.remoteURL else {
+            if interactive { errorMessage = "This collection has no remote source to sync" }
+            return
+        }
+        guard !isSyncing else { return }
+        isSyncing = true
+        defer { isSyncing = false }
+        do {
+            let oldInfo = try store.sources.currentSnapshotInfo(source.id)
+            let oldSource = try store.sources.snapshotValue(sourceId: source.id, hash: oldInfo.hash)
+            let fetcher = RemoteFetcher()
+            let result = try await fetcher.fetch(urlString: urlString, etag: oldInfo.etag, lastModified: oldInfo.lastModified)
+
+            if let i = clientData.collections.firstIndex(where: { $0.id == collectionId }) {
+                clientData.collections[i].lastPolledAt = Date()
+                saveClientData()
+            }
+
+            switch result {
+            case .notModified:
+                if interactive { statusMessage = "\(collection.name): remote unchanged (304)" }
+            case .updated(let data, let etag, let lastModified):
+                let (snapshot, isNew) = try store.sources.addSnapshot(sourceId: source.id, data: data,
+                                                                      etag: etag, lastModified: lastModified)
+                sources = try store.sources.listSources()
+                if isNew {
+                    let newSource = try store.sources.snapshotValue(sourceId: source.id, hash: snapshot.hash)
+                    let sourceOverlay = collectionId == selectedCollectionId
+                        ? overlay
+                        : ((try? store.loadOverlay(sourceId: source.id)) ?? overlay)
+                    let report = Reconciler.reconcile(overlay: sourceOverlay, oldSource: oldSource, newSource: newSource)
+                    // Surface the report when the user asked, or when customizations
+                    // need attention — never silently discard (brief §9).
+                    if interactive || !report.orphaned.isEmpty || !report.changed.isEmpty {
+                        syncReport = report
+                        showSyncReport = true
+                    }
+                    if collectionId == selectedCollectionId { refreshEffective() }
+                    statusMessage = "\(collection.name): new snapshot stored; customizations reconciled"
+                } else if interactive {
+                    statusMessage = "\(collection.name): remote content identical to current snapshot"
+                }
+            }
+        } catch {
+            if interactive {
+                errorMessage = "Sync failed: \(error)"
+            } else {
+                statusMessage = "Polling \(collection.name) failed: \(error)"
+            }
+        }
+    }
+
+    func setPollInterval(_ collectionId: String, minutes: Int?) {
+        guard let i = clientData.collections.firstIndex(where: { $0.id == collectionId }) else { return }
+        clientData.collections[i].pollIntervalMinutes = minutes
+        saveClientData()
+        statusMessage = minutes.map { "\(clientData.collections[i].name): polling every \($0) min" }
+            ?? "\(clientData.collections[i].name): polling off"
+    }
+
+    private func pollDueCollections() async {
+        guard !isSyncing else { return }
+        let now = Date()
+        for collection in clientData.collections {
+            guard let interval = collection.pollIntervalMinutes, interval > 0,
+                  collection.sourceId != nil else { continue }
+            let last = collection.lastPolledAt ?? .distantPast
+            if now.timeIntervalSince(last) >= Double(interval * 60) {
+                await syncCollection(collection.id, interactive: false)
+            }
+        }
+    }
+
+    // MARK: Export
+
+    func exportOriginal() {
+        guard let source = currentSource else { return }
+        let panel = NSSavePanel()
+        let info = try? store.sources.currentSnapshotInfo(source.id)
+        panel.nameFieldStringValue = "\(source.displayName)-original.\(info?.format.fileExtension ?? "json")"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try Exporter.exportOriginal(store: store, sourceId: source.id)
+            try data.write(to: url)
+            statusMessage = "Original source exported (byte-for-byte)"
+        } catch {
+            errorMessage = "Export failed: \(error)"
+        }
+    }
+
+    func exportCustomized(format: SourceStore.Format) {
+        guard let source = currentSource else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "\(source.displayName)-effective.\(format.fileExtension)"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try Exporter.exportCustomized(store: store, sourceId: source.id, format: format)
+            try data.write(to: url)
+            let orphans = applicationReport?.orphanedActions.count ?? 0
+            statusMessage = orphans > 0
+                ? "Effective document exported — warning: \(orphans) orphaned customization(s), see Diagnostics"
+                : "Effective document exported"
+        } catch {
+            errorMessage = "Export failed: \(error)"
+        }
+    }
+
+    // MARK: Collections (client data, never Overlay)
+
+    func saveClientData() {
+        do { try store.saveClientData(clientData) }
+        catch { errorMessage = "Could not save workspace data: \(error)" }
+    }
+
+    func addCollection(name: String) {
+        let collection = ClientData.Collection(name: name)
+        clientData.collections.append(collection)
+        saveClientData()
+        selectCollection(collection.id)
+    }
+
+    func addFolder(named name: String, toCollection collectionId: String) {
+        guard let i = clientData.collections.firstIndex(where: { $0.id == collectionId }) else { return }
+        clientData.collections[i].items.append(.folder(ClientData.Collection(name: name)))
+        saveClientData()
+    }
+
+    func openRequest(_ ref: ClientData.RequestReference, collectionId: String? = nil) {
+        if let collectionId, collectionId != selectedCollectionId {
+            selectCollection(collectionId)
+        } else if ref.sourceId != selectedSourceId,
+                  let owner = clientData.collections.first(where: { $0.sourceId == ref.sourceId }) {
+            selectCollection(owner.id)
+        }
+        selectedOperationId = "\(ref.method.uppercased()) \(ref.path)"
+    }
+
+    /// Removing a request removes the *reference* only — the contract is untouched.
+    func removeRequest(_ requestId: String, fromCollection collectionId: String) {
+        guard let i = clientData.collections.firstIndex(where: { $0.id == collectionId }) else { return }
+        clientData.collections[i].items = Self.removing(requestId, from: clientData.collections[i].items)
+        saveClientData()
+    }
+
+    private static func removing(_ requestId: String, from items: [ClientData.Collection.Item]) -> [ClientData.Collection.Item] {
+        items.compactMap { item in
+            switch item {
+            case .request(let r):
+                return r.id == requestId ? nil : item
+            case .folder(var c):
+                c.items = removing(requestId, from: c.items)
+                return .folder(c)
+            }
+        }
+    }
+
+    /// Deleting a collection deletes its source (snapshots, overlay, remote config).
+    func deleteCollection(_ collectionId: String) {
+        guard let collection = clientData.collections.first(where: { $0.id == collectionId }) else { return }
+        if let sourceId = collection.sourceId {
+            do {
+                try store.sources.deleteSource(sourceId)
+                sources = (try? store.sources.listSources()) ?? []
+            } catch {
+                errorMessage = "Could not delete source: \(error)"
+            }
+        }
+        clientData.collections.removeAll { $0.id == collectionId }
+        saveClientData()
+        if selectedCollectionId == collectionId {
+            selectedCollectionId = nil
+            selectedSourceId = nil
+            selectedOperationId = nil
+            projection = nil
+            applicationReport = nil
+            lastExecution = nil
+            overlay = OverlayDocument.empty(title: "Collection customizations")
+        }
+    }
+
+    // MARK: Diagnostics summary
+
+    var diagnosticCount: Int {
+        (applicationReport?.orphanedActions.count ?? 0)
+        + (applicationReport?.failedActions.count ?? 0)
+        + (projection?.diagnostics.count ?? 0)
+        + (projection?.externalRefs.count ?? 0)
+    }
+}

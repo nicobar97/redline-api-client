@@ -1,0 +1,214 @@
+import Foundation
+
+/// Runtime values for one execution. These take precedence over examples/defaults
+/// and are NEVER written into the contract or Overlay (brief §7).
+public struct RuntimeInputs: Sendable {
+    public var serverURL: String?
+    public var pathParameters: [String: String]
+    public var queryParameters: [String: String]
+    public var headers: [String: String]
+    public var body: String?
+    public var contentType: String?
+    /// Environment variables substituted for {{name}} at execution time.
+    public var variables: [String: String]
+
+    public init(serverURL: String? = nil, pathParameters: [String: String] = [:],
+                queryParameters: [String: String] = [:], headers: [String: String] = [:],
+                body: String? = nil, contentType: String? = nil, variables: [String: String] = [:]) {
+        self.serverURL = serverURL
+        self.pathParameters = pathParameters
+        self.queryParameters = queryParameters
+        self.headers = headers
+        self.body = body
+        self.contentType = contentType
+        self.variables = variables
+    }
+}
+
+public enum AuthProfile: Sendable {
+    case none
+    case bearer(token: String)
+    case basic(username: String, password: String)
+    case apiKey(header: String, value: String)
+}
+
+public struct ExecutionResult: Sendable {
+    public var statusCode: Int
+    public var headers: [(name: String, value: String)]
+    public var body: Data
+    public var duration: TimeInterval
+    public var url: String
+    public var error: String?
+
+    public init(statusCode: Int, headers: [(name: String, value: String)], body: Data,
+                duration: TimeInterval, url: String, error: String? = nil) {
+        self.statusCode = statusCode
+        self.headers = headers
+        self.body = body
+        self.duration = duration
+        self.url = url
+        self.error = error
+    }
+
+    public var bodyText: String {
+        String(data: body, encoding: .utf8) ?? "<\(body.count) bytes of binary data>"
+    }
+}
+
+public enum RequestBuilder {
+    public enum BuildError: Error, CustomStringConvertible {
+        case noServer
+        case missingPathVariable(String)
+        case invalidURL(String)
+
+        public var description: String {
+            switch self {
+            case .noServer: return "No server URL available (document has no servers and none was provided)"
+            case .missingPathVariable(let n): return "Missing value for path parameter '\(n)'"
+            case .invalidURL(let u): return "Constructed URL is invalid: \(u)"
+            }
+        }
+    }
+
+    /// Build a URLRequest from the effective contract + runtime inputs.
+    /// Precedence: runtime value > example > schema default (brief §7).
+    public static func build(operation: ApiOperation, inputs: RuntimeInputs, auth: AuthProfile = .none) throws -> URLRequest {
+        let server = inputs.serverURL
+            ?? operation.servers.first?["url"]?.stringValue
+        guard var base = server, !base.isEmpty else { throw BuildError.noServer }
+        base = substitute(base, variables: inputs.variables)
+        while base.hasSuffix("/") { base.removeLast() }
+
+        // Path parameters: runtime > example > default > {{variable}}.
+        // Both OpenAPI {name} and Postman-style :name syntaxes are supported.
+        var path = operation.path
+        for param in operation.parameters where param.location == "path" {
+            let value = inputs.pathParameters[param.name]
+                ?? param.example.flatMap(stringify)
+                ?? param.schema?["default"].flatMap(stringify)
+                ?? inputs.variables[param.name]
+            guard let value, !value.isEmpty else { throw BuildError.missingPathVariable(param.name) }
+            let substituted = substitute(value, variables: inputs.variables)
+            let encoded = substituted.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? substituted
+            path = path.replacingOccurrences(of: "{\(param.name)}", with: encoded)
+            path = PathSyntax.replacingColonParameter(param.name, with: encoded, in: path)
+        }
+        // Undeclared {name} tokens (not in the spec's parameters list): runtime or variable.
+        for name in PathSyntax.braceParameterNames(in: path) {
+            guard let value = inputs.pathParameters[name] ?? inputs.variables[name], !value.isEmpty else {
+                throw BuildError.missingPathVariable(name)
+            }
+            let substituted = substitute(value, variables: inputs.variables)
+            let encoded = substituted.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? substituted
+            path = path.replacingOccurrences(of: "{\(name)}", with: encoded)
+        }
+        // Postman-style :name tokens.
+        for name in PathSyntax.colonParameterNames(in: path) {
+            guard let value = inputs.pathParameters[name] ?? inputs.variables[name], !value.isEmpty else {
+                throw BuildError.missingPathVariable(name)
+            }
+            let substituted = substitute(value, variables: inputs.variables)
+            let encoded = substituted.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? substituted
+            path = PathSyntax.replacingColonParameter(name, with: encoded, in: path)
+        }
+        path = substitute(path, variables: inputs.variables)
+
+        var components = URLComponents(string: base + path)
+        // Query: runtime values first, then contract examples/defaults for params not set.
+        var queryItems: [URLQueryItem] = []
+        var handled = Set<String>()
+        for (name, raw) in inputs.queryParameters.sorted(by: { $0.key < $1.key }) where !raw.isEmpty {
+            queryItems.append(URLQueryItem(name: name, value: substitute(raw, variables: inputs.variables)))
+            handled.insert(name)
+        }
+        for param in operation.parameters where param.location == "query" && !handled.contains(param.name) {
+            if let example = param.example.flatMap(stringify) ?? param.schema?["default"].flatMap(stringify) {
+                queryItems.append(URLQueryItem(name: param.name, value: substitute(example, variables: inputs.variables)))
+            }
+        }
+        if !queryItems.isEmpty { components?.queryItems = queryItems }
+        guard let url = components?.url else { throw BuildError.invalidURL(base + path) }
+
+        var request = URLRequest(url: url, timeoutInterval: 60)
+        request.httpMethod = operation.method
+
+        // Headers: contract parameter examples/defaults, then runtime overrides.
+        for param in operation.parameters where param.location == "header" {
+            if let value = param.example.flatMap(stringify) ?? param.schema?["default"].flatMap(stringify) {
+                request.setValue(substitute(value, variables: inputs.variables), forHTTPHeaderField: param.name)
+            }
+        }
+        if let contentType = inputs.contentType ?? operation.requestBody?.content.first?.mediaType {
+            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        }
+        for (name, value) in inputs.headers.sorted(by: { $0.key < $1.key }) {
+            request.setValue(substitute(value, variables: inputs.variables), forHTTPHeaderField: name)
+        }
+
+        switch auth {
+        case .none: break
+        case .bearer(let token):
+            request.setValue("Bearer \(substitute(token, variables: inputs.variables))", forHTTPHeaderField: "Authorization")
+        case .basic(let username, let password):
+            let raw = "\(substitute(username, variables: inputs.variables)):\(substitute(password, variables: inputs.variables))"
+            request.setValue("Basic \(Data(raw.utf8).base64EncodedString())", forHTTPHeaderField: "Authorization")
+        case .apiKey(let header, let value):
+            request.setValue(substitute(value, variables: inputs.variables), forHTTPHeaderField: header)
+        }
+
+        if let body = inputs.body {
+            request.httpBody = Data(substitute(body, variables: inputs.variables).utf8)
+        }
+        return request
+    }
+
+    /// {{name}} substitution; unknown variables are left intact (visible, not silent).
+    public static func substitute(_ text: String, variables: [String: String]) -> String {
+        var result = text
+        for (name, value) in variables {
+            result = result.replacingOccurrences(of: "{{\(name)}}", with: value)
+        }
+        return result
+    }
+
+    static func stringify(_ value: JSONValue) -> String? {
+        switch value {
+        case .string(let s): return s
+        case .number(let n): return n
+        case .bool(let b): return b ? "true" : "false"
+        default: return nil
+        }
+    }
+}
+
+public enum RequestExecutor {
+    public static func execute(_ request: URLRequest, session: URLSession = .shared) async -> ExecutionResult {
+        let start = Date()
+        do {
+            let (data, response) = try await session.data(for: request)
+            let http = response as? HTTPURLResponse
+            var headers: [(name: String, value: String)] = []
+            if let http {
+                for (key, value) in http.allHeaderFields {
+                    headers.append((name: String(describing: key), value: String(describing: value)))
+                }
+                headers.sort { $0.name.lowercased() < $1.name.lowercased() }
+            }
+            return ExecutionResult(
+                statusCode: http?.statusCode ?? 0,
+                headers: headers,
+                body: data,
+                duration: Date().timeIntervalSince(start),
+                url: request.url?.absoluteString ?? "",
+                error: nil
+            )
+        } catch {
+            return ExecutionResult(
+                statusCode: 0, headers: [], body: Data(),
+                duration: Date().timeIntervalSince(start),
+                url: request.url?.absoluteString ?? "",
+                error: error.localizedDescription
+            )
+        }
+    }
+}

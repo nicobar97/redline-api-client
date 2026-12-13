@@ -1,0 +1,67 @@
+import SwiftUI
+import ContractKit
+
+@main
+struct RedlineApp: App {
+    @StateObject private var model: AppModel
+
+    init() {
+        let model: AppModel
+        do {
+            model = try AppModel()
+        } catch {
+            fatalError("Could not open workspace: \(error)")
+        }
+        _model = StateObject(wrappedValue: model)
+    }
+
+    var body: some Scene {
+        WindowGroup("Redline") {
+            ContentView()
+                .environmentObject(model)
+                .frame(minWidth: 1000, minHeight: 650)
+        }
+        Settings {
+            SettingsView()
+                .environmentObject(model)
+        }
+        .commands {
+            CommandGroup(after: .newItem) {
+                Button("Import OpenAPI File…") { NotificationCenter.default.post(name: .importFile, object: nil) }
+                    .keyboardShortcut("i", modifiers: [.command, .shift])
+                Button("Paste OpenAPI…") { NotificationCenter.default.post(name: .importPaste, object: nil) }
+                    .keyboardShortcut("v", modifiers: [.command, .shift])
+                Button("Import from URL…") { NotificationCenter.default.post(name: .importURL, object: nil) }
+                    .keyboardShortcut("u", modifiers: [.command, .shift])
+                Divider()
+                Button("Sync Remote Source") {
+                    Task { await model.syncCurrentSource() }
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                Divider()
+                Button("Export Original Source…") { model.exportOriginal() }
+                Button("Export Effective (JSON)…") { model.exportCustomized(format: .json) }
+                Button("Export Effective (YAML)…") { model.exportCustomized(format: .yaml) }
+                Button("Export Overlay (YAML)…") { exportOverlay() }
+            }
+        }
+    }
+
+    private func exportOverlay() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "overlay.yaml"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try Data(model.overlay.serializedYAML().utf8).write(to: url)
+            model.statusMessage = "Overlay exported"
+        } catch {
+            model.errorMessage = "Overlay export failed: \(error)"
+        }
+    }
+}
+
+extension Notification.Name {
+    static let importFile = Notification.Name("Redline.importFile")
+    static let importURL = Notification.Name("Redline.importURL")
+    static let importPaste = Notification.Name("Redline.importPaste")
+}
