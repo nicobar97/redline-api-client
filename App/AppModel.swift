@@ -35,12 +35,23 @@ final class AppModel: ObservableObject {
 
     struct RequestTab: Identifiable, Equatable {
         enum Kind: Equatable {
-            case operation(sourceId: String, method: String, path: String)
+            case operation(refId: String, sourceId: String, method: String, path: String)
             case draft(String)
         }
         let id: String
         let kind: Kind
         let collectionId: String
+    }
+
+    /// Key for per-request runtime state: the open reference, else the draft.
+    var currentRequestKey: String? {
+        if let draft = selectedDraftId { return "draft:\(draft)" }
+        return selectedRequestId ?? selectedOperationId
+    }
+
+    var currentExecution: ExecutionResult? {
+        guard let key = currentRequestKey else { return nil }
+        return executionByRequest[key]
     }
 
     // Client data
@@ -50,8 +61,12 @@ final class AppModel: ObservableObject {
     // Runtime (never written into the contract or Overlay)
     @Published var runtimeByOperation: [String: RuntimeInputs] = [:]
     @Published var authByOperation: [String: AuthProfile] = [:]
-    @Published var lastExecution: ExecutionResult?
+    /// Executions are per request, so switching requests switches the response pane.
+    @Published var executionByRequest: [String: ExecutionResult] = [:]
     @Published var isExecuting = false
+    /// Identity of the open contract request (reference id) — runtime values and
+    /// auth are per request, so duplicates behave independently.
+    @Published var selectedRequestId: String?
     /// Last status per operation — shown as a dot in the sidebar.
     @Published var lastStatusByOperation: [String: Int] = [:]
 
@@ -125,8 +140,8 @@ final class AppModel: ObservableObject {
         selectedCollectionId = id
         selectedOperationId = nil
         selectedDraftId = nil
+        selectedRequestId = nil
         activeTabId = nil
-        lastExecution = nil
         let sourceId = currentCollection?.sourceId
         selectedSourceId = sourceId
         overlay = sourceId.flatMap { try? store.loadOverlay(sourceId: $0) }
@@ -456,7 +471,7 @@ final class AppModel: ObservableObject {
 
     func send(_ op: ApiOperation) {
         isExecuting = true
-        lastExecution = nil
+        let key = currentRequestKey ?? op.id
         var inputs = runtime(for: op)
         inputs.variables = activeVariables.merging(inputs.variables) { _, runtime in runtime }
         inputs.sourceRetrievalURL = currentSource?.remoteURL
@@ -465,11 +480,11 @@ final class AppModel: ObservableObject {
             do {
                 let request = try RequestBuilder.build(operation: op, inputs: inputs, auth: authProfile)
                 let result = await RequestExecutor.execute(request)
-                self.lastExecution = result
+                self.executionByRequest[key] = result
                 self.lastStatusByOperation[op.id] = result.statusCode
             } catch {
-                self.lastExecution = ExecutionResult(statusCode: 0, headers: [], body: Data(),
-                                                     duration: 0, url: "", error: String(describing: error))
+                self.executionByRequest[key] = ExecutionResult(statusCode: 0, headers: [], body: Data(),
+                                                               duration: 0, url: "", error: String(describing: error))
                 self.lastStatusByOperation[op.id] = 0
             }
             self.isExecuting = false
@@ -609,10 +624,14 @@ final class AppModel: ObservableObject {
         }
     }
 
-    // MARK: Export
+    // MARK: Export (collection-scoped; wrappers act on the current collection)
 
     func exportOriginal() {
-        guard let source = currentSource else { return }
+        if let source = currentSource { exportOriginal(sourceId: source.id) }
+    }
+
+    func exportOriginal(sourceId: String) {
+        guard let source = sources.first(where: { $0.id == sourceId }) else { return }
         let panel = NSSavePanel()
         let info = try? store.sources.currentSnapshotInfo(source.id)
         panel.nameFieldStringValue = "\(source.displayName)-original.\(info?.format.fileExtension ?? "json")"
@@ -627,7 +646,11 @@ final class AppModel: ObservableObject {
     }
 
     func exportCustomized(format: SourceStore.Format) {
-        guard let source = currentSource else { return }
+        if let source = currentSource { exportCustomized(sourceId: source.id, format: format) }
+    }
+
+    func exportCustomized(sourceId: String, format: SourceStore.Format) {
+        guard let source = sources.first(where: { $0.id == sourceId }) else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "\(source.displayName)-effective.\(format.fileExtension)"
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -641,6 +664,41 @@ final class AppModel: ObservableObject {
         } catch {
             errorMessage = "Export failed: \(error)"
         }
+    }
+
+    func exportOverlay(sourceId: String) {
+        guard let overlay = try? store.loadOverlay(sourceId: sourceId) else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "overlay.yaml"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try Data(overlay.serializedYAML().utf8).write(to: url)
+            statusMessage = "Overlay exported"
+        } catch {
+            errorMessage = "Overlay export failed: \(error)"
+        }
+    }
+
+    /// Destructive: removes every collection and its source. Confirmed by the caller.
+    func resetWorkspace() {
+        for collection in clientData.collections {
+            if let sourceId = collection.sourceId {
+                try? store.sources.deleteSource(sourceId)
+            }
+        }
+        clientData.collections = []
+        saveClientData()
+        sources = (try? store.sources.listSources()) ?? []
+        openTabs = []
+        activeTabId = nil
+        selectedCollectionId = nil
+        selectedSourceId = nil
+        selectedOperationId = nil
+        selectedDraftId = nil
+        projection = nil
+        applicationReport = nil
+        overlay = OverlayDocument.empty(title: "Collection customizations")
+        statusMessage = "Workspace reset"
     }
 
     // MARK: Collections (client data, never Overlay)
@@ -803,11 +861,24 @@ final class AppModel: ObservableObject {
             selectCollection(owner.id)
         }
         selectedDraftId = nil
+        selectedRequestId = ref.id
         selectedOperationId = "\(ref.method.uppercased()) \(ref.path)"
         let owner = collectionId ?? clientData.collections.first(where: { $0.sourceId == ref.sourceId })?.id ?? ""
-        ensureTab(RequestTab(id: "op:\(ref.sourceId):\(ref.method.uppercased()) \(ref.path)",
-                             kind: .operation(sourceId: ref.sourceId, method: ref.method.uppercased(), path: ref.path),
+        ensureTab(RequestTab(id: ref.id,
+                             kind: .operation(refId: ref.id, sourceId: ref.sourceId,
+                                              method: ref.method.uppercased(), path: ref.path),
                              collectionId: owner))
+    }
+
+    static func findReferenceById(_ id: String, in items: [ClientData.Collection.Item]) -> ClientData.RequestReference? {
+        for item in items {
+            switch item {
+            case .request(let r): if r.id == id { return r }
+            case .folder(let c): if let found = findReferenceById(id, in: c.items) { return found }
+            case .draft: break
+            }
+        }
+        return nil
     }
 
     // MARK: Open-request tabs
@@ -821,13 +892,12 @@ final class AppModel: ObservableObject {
 
     func activateTab(_ tab: RequestTab) {
         switch tab.kind {
-        case .operation(let sourceId, let method, let path):
-            if let ref = Self.findReference(method: method, path: path,
-                                            in: clientData.collections.first(where: { $0.id == tab.collectionId })?.items ?? []),
-               ref.sourceId == sourceId {
-                openRequest(ref, collectionId: tab.collectionId)
+        case .operation(let refId, let sourceId, _, _):
+            if let owner = clientData.collections.first(where: { $0.id == tab.collectionId }),
+               let ref = Self.findReferenceById(refId, in: owner.items) {
+                openRequest(ref, collectionId: owner.id)
             } else if let owner = clientData.collections.first(where: { $0.sourceId == sourceId }),
-                      let ref = Self.findReference(method: method, path: path, in: owner.items) {
+                      let ref = Self.findReferenceById(refId, in: owner.items) {
                 openRequest(ref, collectionId: owner.id)
             }
         case .draft(let id):
@@ -837,14 +907,19 @@ final class AppModel: ObservableObject {
 
     func tabTitle(_ tab: RequestTab) -> String {
         switch tab.kind {
-        case .operation(_, _, let path): return path
+        case .operation(let refId, _, _, let path):
+            if let owner = clientData.collections.first(where: { $0.id == tab.collectionId }),
+               let ref = Self.findReferenceById(refId, in: owner.items) {
+                return ref.displayName ?? ref.path
+            }
+            return path
         case .draft(let id): return Self.findDraft(id, in: clientData.collections)?.name ?? "Draft"
         }
     }
 
     func tabMethod(_ tab: RequestTab) -> String {
         switch tab.kind {
-        case .operation(_, let method, _): return method
+        case .operation(_, _, let method, _): return method
         case .draft(let id): return Self.findDraft(id, in: clientData.collections)?.method ?? "GET"
         }
     }
@@ -963,8 +1038,8 @@ final class AppModel: ObservableObject {
     func openDraft(_ id: String, collectionId: String) {
         if collectionId != selectedCollectionId { selectCollection(collectionId) }
         selectedOperationId = nil
+        selectedRequestId = nil
         selectedDraftId = id
-        lastExecution = nil
         ensureTab(RequestTab(id: "draft:\(id)", kind: .draft(id), collectionId: collectionId))
     }
 
@@ -1079,7 +1154,6 @@ final class AppModel: ObservableObject {
 
     func sendDraft(_ draft: ClientData.DraftRequest) {
         isExecuting = true
-        lastExecution = nil
         let variables = activeVariables
         let urlString = RequestBuilder.substitute(draft.url, variables: variables)
         let authProfile = auth(forKey: "draft:\(draft.id)")
@@ -1113,7 +1187,7 @@ final class AppModel: ObservableObject {
                 result = ExecutionResult(statusCode: 0, headers: [], body: Data(), duration: 0,
                                          url: urlString, error: "Invalid URL: \(urlString)")
             }
-            self.lastExecution = result
+            self.executionByRequest["draft:\(draft.id)"] = result
             self.lastStatusByOperation[key] = result.statusCode
             self.isExecuting = false
         }
@@ -1171,7 +1245,6 @@ final class AppModel: ObservableObject {
             selectedOperationId = nil
             projection = nil
             applicationReport = nil
-            lastExecution = nil
             overlay = OverlayDocument.empty(title: "Collection customizations")
         }
     }

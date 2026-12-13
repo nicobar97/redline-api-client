@@ -77,6 +77,53 @@ extension View {
     }
 }
 
+/// App accent choices (Settings ▸ Appearance). One accent at a time, applied via
+/// `.tint` at the scene root so every standard control follows it.
+enum AppAccent: String, CaseIterable, Identifiable {
+    case blue, purple, pink, red, orange, green, graphite
+    var id: String { rawValue }
+    var label: String { rawValue.capitalized }
+    var color: Color {
+        switch self {
+        case .blue: return .blue
+        case .purple: return .purple
+        case .pink: return .pink
+        case .red: return .red
+        case .orange: return .orange
+        case .green: return .green
+        case .graphite: return .gray
+        }
+    }
+}
+
+enum AppAppearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .system: return "System"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
+extension View {
+    /// Windows and sheets open calm: no focus ring, no blinking cursor.
+    func noInitialFocus() -> some View {
+        self.onAppear {
+            DispatchQueue.main.async { NSApp.keyWindow?.makeFirstResponder(nil) }
+        }
+    }
+}
+
 /// Monospaced data text with selection enabled — the default for contract data.
 struct MonoText: View {
     let text: String

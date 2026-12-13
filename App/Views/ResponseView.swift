@@ -6,12 +6,12 @@ import ContractKit
 struct ResponseView: View {
     @EnvironmentObject var model: AppModel
     @State private var showHeaders = false
-    @State private var pretty = true
+    @AppStorage("redline.prettyResponses") private var pretty = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            if let result = model.lastExecution {
+            if let result = model.currentExecution {
                 if let error = result.error {
                     Text(error)
                         .font(.callout)
@@ -64,7 +64,7 @@ struct ResponseView: View {
     private var header: some View {
         HStack(spacing: DS.space3) {
             Text("Response").font(.headline)
-            if let result = model.lastExecution {
+            if let result = model.currentExecution {
                 Badge(result.statusCode == 0 ? "ERROR" : "\(result.statusCode)",
                       DS.statusColor(result.statusCode), prominent: true)
                 Text(String(format: "%.0f ms", result.duration * 1000))
