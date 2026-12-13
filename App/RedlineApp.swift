@@ -24,6 +24,7 @@ struct RedlineApp: App {
         WindowGroup("Redline") {
             ContentView()
                 .environmentObject(model)
+                .background(WindowShortcutMonitor(model: model).frame(width: 0, height: 0))
                 .frame(minWidth: 1000, minHeight: 650)
                 .preferredColorScheme(colorScheme)
                 .tint(tint)
@@ -34,7 +35,6 @@ struct RedlineApp: App {
                 .preferredColorScheme(colorScheme)
                 .tint(tint)
         }
-        .windowResizability(.contentSize)
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("About Redline") { showAboutPanel() }
@@ -61,7 +61,6 @@ struct RedlineApp: App {
                     NotificationCenter.default.post(name: .collapseAll, object: nil)
                 }
             }
-            SidebarCommands()
             ToolbarCommands()
             CommandGroup(replacing: .help) {
                 Button("Keyboard Shortcuts") {
@@ -86,6 +85,8 @@ struct RedlineApp: App {
                     model.beginNewRequest(collectionId: model.selectedCollectionId)
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
+                Button("New Empty Request") { model.beginEmptyRequest() }
+                    .keyboardShortcut("t", modifiers: .command)
                 Button("Save") { model.saveActiveRequest() }
                     .keyboardShortcut("s", modifiers: .command)
                     .disabled(!model.activeIsDirty || model.activeURLConflict)
@@ -93,8 +94,6 @@ struct RedlineApp: App {
                 Button("Close Tab") {
                     if let id = model.activeTabId { _ = model.requestCloseTab(id) }
                 }
-                .keyboardShortcut("w", modifiers: .command)
-                .disabled(model.activeTabId == nil)
                 Button("Close All Tabs") { model.requestCloseAll() }
                     .disabled(model.openTabs.isEmpty)
             }
@@ -113,6 +112,12 @@ struct RedlineApp: App {
                 Divider()
                 ExportMenu(sourceId: model.currentSource?.id)
             }
+            CommandGroup(replacing: .newItem) {
+                Button("Add or Import…") {
+                    NotificationCenter.default.post(name: .showAddMenu, object: nil)
+                }
+                .keyboardShortcut("n", modifiers: .command)
+            }
         }
     }
 
@@ -128,7 +133,51 @@ struct RedlineApp: App {
     }
 }
 
+private struct WindowShortcutMonitor: NSViewRepresentable {
+    let model: AppModel
+
+    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
+
+    func makeNSView(context: Context) -> NSView { NSView(frame: .zero) }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.model = model
+        context.coordinator.installIfNeeded()
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.removeMonitor()
+    }
+
+    final class Coordinator {
+        var model: AppModel
+        private var monitor: Any?
+
+        init(model: AppModel) { self.model = model }
+
+        func installIfNeeded() {
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard event.keyCode == 13,
+                      event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.command),
+                      let self,
+                      let window = NSApp.keyWindow,
+                      window.windowNumber == event.windowNumber,
+                      let tabId = self.model.activeTabId else { return event }
+                _ = self.model.requestCloseTab(tabId)
+                return nil
+            }
+        }
+
+        func removeMonitor() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+    }
+}
+
 extension Notification.Name {
+    static let showAddMenu = Notification.Name("Redline.showAddMenu")
     static let importFile = Notification.Name("Redline.importFile")
     static let importURL = Notification.Name("Redline.importURL")
     static let importPaste = Notification.Name("Redline.importPaste")

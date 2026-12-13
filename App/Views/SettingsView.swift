@@ -11,30 +11,77 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        TabView(selection: $tab) {
-            AppearanceSettings()
-                .tabItem { Label("Appearance", systemImage: "paintpalette") }
-                .tag(SettingsTab.appearance.rawValue)
-            EnvironmentsSettings()
-                .tabItem { Label("Environments", systemImage: "slider.horizontal.3") }
-                .tag(SettingsTab.environments.rawValue)
-            ImportExportSettings()
-                .tabItem { Label("Import & Export", systemImage: "arrow.up.arrow.down.square") }
-                .tag(SettingsTab.importExport.rawValue)
-            WorkspaceSettings()
-                .tabItem { Label("Workspace", systemImage: "folder") }
-                .tag(SettingsTab.workspace.rawValue)
-            ShortcutsSettings()
-                .tabItem { Label("Shortcuts", systemImage: "keyboard") }
-                .tag(SettingsTab.shortcuts.rawValue)
-            UpdateSettings()
-                .tabItem { Label("Updates", systemImage: "arrow.down.circle") }
-                .tag(SettingsTab.updates.rawValue)
-            AboutSettings()
-                .tabItem { Label("About", systemImage: "info.circle") }
-                .tag(SettingsTab.about.rawValue)
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                Text("Settings")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                List(selection: $tab) {
+                Label("Appearance", systemImage: "paintpalette")
+                    .tag(SettingsTab.appearance.rawValue)
+                Label("Environments", systemImage: "slider.horizontal.3")
+                    .tag(SettingsTab.environments.rawValue)
+                Label("Import & Export", systemImage: "arrow.up.arrow.down.square")
+                    .tag(SettingsTab.importExport.rawValue)
+                Label("Workspace", systemImage: "folder")
+                    .tag(SettingsTab.workspace.rawValue)
+                Label("Shortcuts", systemImage: "keyboard")
+                    .tag(SettingsTab.shortcuts.rawValue)
+                Label("Updates", systemImage: "arrow.down.circle")
+                    .tag(SettingsTab.updates.rawValue)
+                Label("About", systemImage: "info.circle")
+                    .tag(SettingsTab.about.rawValue)
+                }
+                .listStyle(.sidebar)
+            }
+            .frame(width: 190)
+            Divider()
+            Group {
+                switch SettingsTab(rawValue: tab) ?? .appearance {
+                case .appearance: AppearanceSettings()
+                case .environments: EnvironmentsSettings()
+                case .importExport: ImportExportSettings()
+                case .workspace: WorkspaceSettings()
+                case .shortcuts: ShortcutsSettings()
+                case .updates: UpdateSettings()
+                case .about: AboutSettings()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(minWidth: 760, minHeight: 540)
+        .background(SettingsWindowTitle(title: "Settings"))
         .noInitialFocus()
+    }
+}
+
+private struct SettingsWindowTitle: NSViewRepresentable {
+    let title: String
+
+    func makeNSView(context: Context) -> SettingsTitleView {
+        let view = SettingsTitleView()
+        view.title = title
+        return view
+    }
+
+    func updateNSView(_ view: SettingsTitleView, context: Context) { view.title = title }
+}
+
+private final class SettingsTitleView: NSView {
+    var title = "Settings" {
+        didSet { updateWindowTitle() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateWindowTitle()
+    }
+
+    private func updateWindowTitle() {
+        guard let window, window.title != title else { return }
+        window.title = title
     }
 }
 
@@ -96,7 +143,7 @@ struct UpdateSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 520)
+        .frame(minWidth: 520)
         .task { await releases.refresh() }
     }
 }
@@ -149,7 +196,7 @@ struct AppearanceSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 520)
+        .frame(minWidth: 520)
     }
 }
 
@@ -202,7 +249,7 @@ struct ImportExportSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 520)
+        .frame(minWidth: 520)
         .onAppear {
             if collectionId.isEmpty || !model.clientData.collections.contains(where: { $0.id == collectionId }) {
                 collectionId = model.selectedCollectionId ?? model.clientData.collections.first?.id ?? ""
@@ -251,7 +298,7 @@ struct WorkspaceSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 520)
+        .frame(minWidth: 520)
         .confirmationDialog("Reset the workspace?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Delete Everything", role: .destructive) { model.resetWorkspace() }
             Button("Cancel", role: .cancel) {}
@@ -269,13 +316,12 @@ struct ShortcutsSettings: View {
             Section("Requests") {
                 shortcut("Send request", "⌘↩")
                 shortcut("Save edits to Overlay", "⌘S")
-                shortcut("New request", "⌘⇧N")
+                shortcut("Add or import", "⌘N")
+                shortcut("New OpenAPI operation", "⌘⇧N")
+                shortcut("New empty request", "⌘T")
                 shortcut("Close tab", "⌘W")
             }
-            Section("Import & sync") {
-                shortcut("Import file", "⌘⇧I")
-                shortcut("Paste OpenAPI", "⌘⇧V")
-                shortcut("Import from URL", "⌘⇧U")
+            Section("Sync") {
                 shortcut("Sync remote source", "⌘⇧R")
             }
             Section("Window") {
@@ -285,7 +331,7 @@ struct ShortcutsSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 520)
+        .frame(minWidth: 520)
     }
 
     private func shortcut(_ name: String, _ keys: String) -> some View {
@@ -337,7 +383,7 @@ struct AboutSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 520)
+        .frame(minWidth: 520)
     }
 }
 

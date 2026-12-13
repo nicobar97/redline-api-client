@@ -22,6 +22,9 @@ struct SidebarView: View {
     @EnvironmentObject var model: AppModel
     @Binding var showNewCollection: Bool
     @Binding var newCollectionName: String
+    @Binding var showAddPopover: Bool
+    let addPopoverContent: AnyView
+    let onAdd: () -> Void
     @State private var searchText = ""
     @State private var expanded: [String: Bool] = [:]
     @State private var renameText = ""
@@ -111,29 +114,23 @@ struct SidebarView: View {
                     .padding(.vertical, DS.space1)
                 }
             } header: {
-                HStack {
-                    Text("Collections")
-                    Spacer()
-                    Menu {
-                        Button("New Request") { model.beginNewRequest(collectionId: model.selectedCollectionId) }
-                        Button("New Collection…") { showNewCollection = true }
-                        Divider()
-                        Button("Expand All") { setAll(true) }
-                        Button("Collapse All") { setAll(false) }
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .help("Add request or collection")
-                }
-                .contextMenu {
+                Text("Collections")
+                    .contextMenu {
                     Button("Expand All") { setAll(true) }
                     Button("Collapse All") { setAll(false) }
                 }
             }
         }
         .listStyle(.sidebar)
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button(action: onAdd) { Image(systemName: "plus") }
+                    .labelStyle(.iconOnly)
+                    .help("Add or import (⌘N)")
+                    .accessibilityLabel("Add or import")
+                    .popover(isPresented: $showAddPopover, arrowEdge: .top) { addPopoverContent }
+            }
+        }
         .searchable(text: $searchText, placement: .sidebar, prompt: "Filter requests")
         .navigationSplitViewColumnWidth(min: 240, ideal: 300, max: 480)
         .onReceive(NotificationCenter.default.publisher(for: .expandAll)) { _ in setAll(true) }

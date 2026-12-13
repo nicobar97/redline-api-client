@@ -25,6 +25,9 @@ final class AppModel: ObservableObject {
     @Published var openTabs: [RequestTab] = []
     @Published var activeTabId: String?
     @Published var dirtyDraftIds: Set<String> = []
+    @Published var transientDrafts: [String: ClientData.DraftRequest] = [:]
+    @Published var draftSaveRequestedId: String?
+    @Published var pendingCloseAfterTransientSave: [String]?
     @Published var pendingClose: PendingClose?
 
     enum PendingClose: Equatable {
@@ -1337,14 +1340,14 @@ final class AppModel: ObservableObject {
                 return ref.displayName ?? ref.path
             }
             return path
-        case .draft(let id): return Self.findDraft(id, in: clientData.collections)?.name ?? "Draft"
+        case .draft(let id): return transientDrafts[id]?.name ?? Self.findDraft(id, in: clientData.collections)?.name ?? "Draft"
         }
     }
 
     func tabMethod(_ tab: RequestTab) -> String {
         switch tab.kind {
         case .operation(_, _, let method, _): return method
-        case .draft(let id): return Self.findDraft(id, in: clientData.collections)?.method ?? "GET"
+        case .draft(let id): return transientDrafts[id]?.method ?? Self.findDraft(id, in: clientData.collections)?.method ?? "GET"
         }
     }
 
@@ -1386,6 +1389,14 @@ final class AppModel: ObservableObject {
         case .all: ids = openTabs.map(\.id)
         }
         if save {
+            if let transientID = ids.first(where: { $0.hasPrefix("draft:") && transientDrafts[String($0.dropFirst(6))] != nil }) {
+                for id in ids where id != transientID && !id.hasPrefix("draft:") {
+                    saveRequest(key: id, operation: operation(forRefId: id))
+                }
+                pendingCloseAfterTransientSave = ids
+                draftSaveRequestedId = String(transientID.dropFirst(6))
+                return
+            }
             for id in ids {
                 if id.hasPrefix("draft:") {
                     saveDraft(String(id.dropFirst(6)))
@@ -1413,7 +1424,10 @@ final class AppModel: ObservableObject {
         openTabs = remaining
         for id in ids where id.hasPrefix("draft:") {
             dirtyDraftIds.remove(id)
-            if selectedDraftId == String(id.dropFirst(6)) { selectedDraftId = nil }
+            let draftId = String(id.dropFirst(6))
+            transientDrafts.removeValue(forKey: draftId)
+            if draftSaveRequestedId == draftId { draftSaveRequestedId = nil }
+            if selectedDraftId == draftId { selectedDraftId = nil }
         }
         if closingActive {
             if !remaining.isEmpty {
@@ -1427,6 +1441,10 @@ final class AppModel: ObservableObject {
     }
 
     func saveDraft(_ id: String) {
+        if transientDrafts[id] != nil {
+            draftSaveRequestedId = id
+            return
+        }
         saveClientData()
         dirtyDraftIds.remove("draft:\(id)")
         statusMessage = "Draft saved"
@@ -1446,7 +1464,7 @@ final class AppModel: ObservableObject {
 
     var currentDraft: ClientData.DraftRequest? {
         guard let id = selectedDraftId else { return nil }
-        return Self.findDraft(id, in: clientData.collections)
+        return transientDrafts[id] ?? Self.findDraft(id, in: clientData.collections)
     }
 
     static func findDraft(_ id: String, in collections: [ClientData.Collection]) -> ClientData.DraftRequest? {
@@ -1468,11 +1486,63 @@ final class AppModel: ObservableObject {
     }
 
     func openDraft(_ id: String, collectionId: String) {
-        if collectionId != selectedCollectionId { selectCollection(collectionId) }
+        if !collectionId.isEmpty, collectionId != selectedCollectionId { selectCollection(collectionId) }
         selectedOperationId = nil
         selectedRequestId = nil
         selectedDraftId = id
         ensureTab(RequestTab(id: "draft:\(id)", kind: .draft(id), collectionId: collectionId))
+    }
+
+    func beginEmptyRequest() {
+        let draft = ClientData.DraftRequest(name: "New Request")
+        openTransientDraft(draft)
+    }
+
+    func openTransientDraft(_ draft: ClientData.DraftRequest) {
+        let collectionId = selectedCollectionId ?? ""
+        transientDrafts[draft.id] = draft
+        dirtyDraftIds.insert("draft:\(draft.id)")
+        selectedOperationId = nil
+        selectedRequestId = nil
+        selectedDraftId = draft.id
+        ensureTab(RequestTab(id: "draft:\(draft.id)", kind: .draft(draft.id), collectionId: collectionId))
+    }
+
+    func saveTransientDraft(_ id: String, toCollection collectionId: String, folderId: String?) {
+        guard let draft = transientDrafts[id],
+              let index = clientData.collections.firstIndex(where: { $0.id == collectionId }) else { return }
+        if let folderId {
+            clientData.collections[index].items = Self.inserting(.draft(draft), into: clientData.collections[index].items, parentFolderId: folderId)
+        } else {
+            clientData.collections[index].items.append(.draft(draft))
+        }
+        transientDrafts.removeValue(forKey: id)
+        draftSaveRequestedId = nil
+        dirtyDraftIds.remove("draft:\(id)")
+        saveClientData()
+        selectCollection(collectionId)
+        selectedDraftId = id
+        ensureTab(RequestTab(id: "draft:\(id)", kind: .draft(id), collectionId: collectionId))
+        statusMessage = "Request saved to collection"
+        if let closing = pendingCloseAfterTransientSave {
+            pendingCloseAfterTransientSave = nil
+            performClose(closing)
+        }
+    }
+
+    func cancelTransientDraftSave() {
+        draftSaveRequestedId = nil
+        pendingCloseAfterTransientSave = nil
+    }
+
+    func updateDraft(_ id: String, _ mutate: (inout ClientData.DraftRequest) -> Void) {
+        if var draft = transientDrafts[id] {
+            mutate(&draft)
+            transientDrafts[id] = draft
+        } else {
+            clientData.collections = Self.mappingDraft(id, in: clientData.collections, mutate: mutate)
+        }
+        dirtyDraftIds.insert("draft:\(id)")
     }
 
     // MARK: Creating / duplicating requests (written into the Overlay immediately)
@@ -1547,9 +1617,17 @@ final class AppModel: ObservableObject {
     @Published var uiRename: RenameTarget?
 
     func beginNewRequest(collectionId: String?, folderId: String? = nil) {
+        let requested = collectionId.flatMap { id in clientData.collections.first(where: { $0.id == id }) }
+        let target = requested.flatMap { $0.sourceId == nil ? nil : $0 }
+            ?? clientData.collections.first(where: { $0.sourceId != nil })
+        guard let target else {
+            errorMessage = "Import an OpenAPI document before adding an operation to the Overlay."
+            return
+        }
         pendingCreation = RequestCreation(
-            collectionId: collectionId ?? selectedCollectionId ?? clientData.collections.first?.id ?? "",
-            folderId: folderId, method: "GET", path: "/new-request", summary: "New request", copyOf: nil)
+            collectionId: target.id,
+            folderId: target.id == requested?.id ? folderId : nil,
+            method: "GET", path: "/new-request", summary: "New request", copyOf: nil)
     }
 
     func beginDuplicate(op: ApiOperation, collectionId: String) {
@@ -1568,7 +1646,7 @@ final class AppModel: ObservableObject {
             targetId = collection.id
         }
         guard let collection = clientData.collections.first(where: { $0.id == targetId }),
-              let sourceId = collection.sourceId ?? selectedSourceId else {
+              let sourceId = collection.sourceId else {
             errorMessage = "This collection has no OpenAPI source to add the request to"
             return
         }
@@ -1608,11 +1686,6 @@ final class AppModel: ObservableObject {
 
     /// Draft edits are in-memory until saved (⌘S / Save button) so closing an
     /// unsaved draft can warn, Postman-style.
-    func updateDraft(_ id: String, _ mutate: (inout ClientData.DraftRequest) -> Void) {
-        clientData.collections = Self.mappingDraft(id, in: clientData.collections, mutate: mutate)
-        dirtyDraftIds.insert("draft:\(id)")
-    }
-
     static func mappingDraft(_ id: String, in collections: [ClientData.Collection],
                              mutate: (inout ClientData.DraftRequest) -> Void) -> [ClientData.Collection] {
         collections.map { collection in
