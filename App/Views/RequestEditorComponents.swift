@@ -18,7 +18,7 @@ struct HeaderListEditor: View {
             ForEach(headers.keys.sorted(), id: \.self) { name in
                 HStack(spacing: DS.space2) {
                     MonoText(name, size: 11).frame(width: 180, alignment: .leading)
-                    TextField("value", text: Binding(
+                    VariableTextField("value", text: Binding(
                         get: { headers[name] ?? "" },
                         set: { headers[name] = $0 }))
                         .textFieldStyle(.roundedBorder)
@@ -34,7 +34,7 @@ struct HeaderListEditor: View {
                     .font(.system(.caption, design: .monospaced))
                     .frame(width: 180)
                     .onSubmit(add)
-                TextField("Value", text: $newValue)
+                VariableTextField("Value", text: $newValue)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.caption, design: .monospaced))
                     .onSubmit(add)
@@ -103,7 +103,7 @@ struct AuthEditor: View {
                 SecureField("Token", text: $form.token)
                     .textFieldStyle(.roundedBorder)
             case .basic:
-                TextField("Username", text: $form.username).textFieldStyle(.roundedBorder)
+                VariableTextField("Username", text: $form.username).textFieldStyle(.roundedBorder)
                 SecureField("Password", text: $form.password).textFieldStyle(.roundedBorder)
             case .apiKey:
                 TextField("Header name (e.g. X-API-Key)", text: $form.apiKeyHeader).textFieldStyle(.roundedBorder)

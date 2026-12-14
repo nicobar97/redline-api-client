@@ -386,9 +386,6 @@ struct EnvironmentsSettings: View {
     @Environment(AppModel.self) private var model
     @State private var selection: String?
     @State private var newEnvName = ""
-    @State private var newVarName = ""
-    @State private var newVarValue = ""
-    @State private var newVarSecret = false
 
     var selectedEnv: ClientData.Environment? {
         model.clientData.environments.first { $0.id == selection }
@@ -426,23 +423,12 @@ struct EnvironmentsSettings: View {
                         }
                         .disabled(model.clientData.activeEnvironmentId == env.id)
                     }
-                    List {
-                        ForEach(env.variables.sorted(by: { $0.key < $1.key }), id: \.key) { name, value in
-                            variableRow(name: name, value: value, secret: false, environmentId: env.id)
-                        }
-                        let resolved = model.environmentVariables(env)
-                        ForEach(env.secretVariableNames, id: \.self) { name in
-                            variableRow(name: name, value: resolved[name] ?? "", secret: true, environmentId: env.id)
-                        }
-                    }
-                    HStack {
-                        TextField("Name", text: $newVarName).frame(width: 120)
-                        TextField("Value", text: $newVarValue)
-                        Toggle("Secret", isOn: $newVarSecret).toggleStyle(.checkbox)
-                        Button("Add", action: addVariable)
-                            .disabled(newVarName.isEmpty || selectedEnv == nil)
-                    }
-                    .textFieldStyle(.roundedBorder)
+                    VariablesEditor(
+                        items: items(env),
+                        onSet: { name, value, secret in
+                            model.setEnvironmentVariable(env.id, name: name, value: value, secret: secret)
+                        },
+                        onRemove: { name in model.removeEnvironmentVariable(env.id, name: name) })
                     Text("Secret values are stored in the macOS Keychain. Use {{name}} in URLs, headers, bodies and auth fields.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -454,25 +440,14 @@ struct EnvironmentsSettings: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(width: 560, height: 380)
+        .frame(width: 720, height: 440)
     }
 
-    @ViewBuilder
-    private func variableRow(name: String, value: String, secret: Bool, environmentId: String) -> some View {
-        HStack {
-            Image(systemName: secret ? "lock.fill" : "textformat")
-                .foregroundStyle(.secondary).font(.caption)
-            Text(name).font(.system(.caption, design: .monospaced)).frame(width: 120, alignment: .leading)
-            Text(secret ? String(repeating: "•", count: min(max(value.count, 6), 14)) : value)
-                .font(.system(.caption, design: .monospaced))
-                .foregroundStyle(.secondary)
-            Spacer()
-            Button {
-                model.removeEnvironmentVariable(environmentId, name: name)
-            } label: { Image(systemName: "trash") }
-            .buttonStyle(.plain).font(.caption)
-            .accessibilityLabel("Remove variable \(name)")
-        }
+    private func items(_ env: ClientData.Environment) -> [VariableItem] {
+        let resolved = model.environmentVariables(env)
+        return (env.variables.map { VariableItem(name: $0.key, value: $0.value, isSecret: false) }
+            + env.secretVariableNames.map { VariableItem(name: $0, value: resolved[$0] ?? "", isSecret: true) })
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     private func addEnvironment() {
@@ -480,12 +455,5 @@ struct EnvironmentsSettings: View {
         guard !name.isEmpty else { return }
         selection = model.addEnvironment(named: name)
         newEnvName = ""
-    }
-
-    private func addVariable() {
-        let name = newVarName.trimmingCharacters(in: .whitespaces)
-        guard let env = selectedEnv, !name.isEmpty else { return }
-        model.setEnvironmentVariable(env.id, name: name, value: newVarValue, secret: newVarSecret)
-        newVarName = ""; newVarValue = ""; newVarSecret = false
     }
 }

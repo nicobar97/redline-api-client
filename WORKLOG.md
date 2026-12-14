@@ -528,3 +528,35 @@ line breaks.
 - Harness: 44 checks pass, covering inheritance, a change to the collection's auth,
   an override, an explicit "No auth" override and switching back to inherit, each
   across a relaunch. Not tried in the GUI.
+
+### Session — `{{variable}}` autocomplete everywhere; advanced variables editor
+
+- `VariableTextField` is a text field with the native macOS 15
+  `textInputSuggestions` list. Typing `{{` lists the variables in scope (active
+  environment over collection, secrets masked) and filters them as you type; picking
+  one completes `{{name}}`. It is used in:
+  - the URL bar, server and base URL fields;
+  - parameter, query and path values;
+  - header values;
+  - the basic-auth username;
+  - the legacy draft URL.
+- `VariableTextEditor` is the body editor. It tracks the caret with
+  `TextEditor(selection:)`, and while the caret is after an unclosed `{{` it shows a
+  strip of matching variables that inserts at the caret. Existing `}}` are not doubled.
+- `VariablesEditor` is now used by both the collection variables sheet and Settings →
+  Environments. It adds:
+  - inline rename and value editing, which commit on Return or when focus leaves;
+  - a secret/plain toggle per row (moves the value into or out of the Keychain) and a
+    show/hide control for secret values;
+  - copying a value or a `{{name}}` reference;
+  - multi-select with ⌘C / ⌘V and Delete;
+  - Paste / Copy All buttons.
+- `VariableClipboard` reads and writes the copy/paste formats:
+  - `KEY=VALUE` lines, also with `export`, `KEY: VALUE` or tab-separated columns;
+  - a JSON object;
+  - a Postman environment or variable list.
+
+  Pasting updates existing names and keeps their secret flag.
+- Harness: 55 checks pass. The new ones cover partial and completion detection, both
+  at the end of the text and mid-text, the suggestion sources, and every clipboard
+  format with round trips. Not tried in the GUI.

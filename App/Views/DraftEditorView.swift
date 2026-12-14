@@ -139,7 +139,7 @@ struct DraftEditorView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .help("HTTP method")
-            TextField("https://api.example.com/path?query={{variable}}", text: field(\.url))
+            VariableTextField("https://api.example.com/path?query={{variable}}", text: field(\.url))
                 .textFieldStyle(.plain)
                 .font(.system(.caption, design: .monospaced))
                 .onSubmit { model.sendDraft(draft) }
@@ -152,15 +152,11 @@ struct DraftEditorView: View {
     private var bodyTab: some View {
         VStack(alignment: .leading, spacing: DS.space2) {
             Text("Body").sectionHeader()
-            TextEditor(text: Binding {
+            VariableTextEditor(text: Binding {
                 draft.body ?? ""
             } set: { newValue in
                 model.updateDraft(draft.id) { $0.body = newValue.isEmpty ? nil : newValue }
-            })
-            .font(.system(.body, design: .monospaced))
-            .scrollContentBackground(.hidden)
-            .writingToolsBehavior(.disabled)
-            .frame(minHeight: 180)
+            }, minHeight: 180)
             .contentCard()
         }
     }

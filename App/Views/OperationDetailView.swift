@@ -158,7 +158,7 @@ struct OperationDetailView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .help("HTTP method — saving retargets the request via the Overlay")
-            TextField("https://…", text: urlBinding)
+            VariableTextField("https://…", text: urlBinding)
                 .textFieldStyle(.plain)
                 .font(.system(.caption, design: .monospaced))
                 .foregroundStyle(.secondary)
@@ -212,7 +212,7 @@ struct OperationDetailView: View {
             .popover(isPresented: $showServerPopover, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: DS.space2) {
                     Text("Server override").font(.caption.weight(.semibold))
-                    TextField("https://api.example.com", text: $serverDraft)
+                    VariableTextField("https://api.example.com", text: $serverDraft)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(.caption, design: .monospaced))
                         .frame(width: 300)
@@ -349,7 +349,7 @@ struct OperationDetailView: View {
                         }
                         HStack(spacing: DS.space2) {
                             Text("Value").font(.caption).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
-                            TextField("value or {{variable}}", text: addedQueryBinding(name))
+                            VariableTextField("value or {{variable}}", text: addedQueryBinding(name))
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(.caption, design: .monospaced))
                         }
@@ -371,7 +371,7 @@ struct OperationDetailView: View {
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.caption, design: .monospaced))
                     .frame(width: 160)
-                TextField("value or {{variable}}", text: $newQueryValue)
+                VariableTextField("value or {{variable}}", text: $newQueryValue)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.caption, design: .monospaced))
                 Button("Add") {
@@ -401,7 +401,7 @@ struct OperationDetailView: View {
             }
             HStack(spacing: DS.space2) {
                 Text("Value").font(.caption).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
-                TextField("value or {{variable}}", text: Binding {
+                VariableTextField("value or {{variable}}", text: Binding {
                     model.runtime(for: operation).pathParameters[name] ?? ""
                 } set: { newValue in
                     model.updateRuntime(for: operation) { $0.pathParameters[name] = newValue }
@@ -559,11 +559,7 @@ struct OperationDetailView: View {
 
     private var bodyEditor: some View {
         VStack(alignment: .leading, spacing: DS.space2) {
-            TextEditor(text: bodyBinding)
-                .font(.system(.body, design: .monospaced))
-                .scrollContentBackground(.hidden)
-                .writingToolsBehavior(.disabled)
-                .frame(minHeight: 140)
+            VariableTextEditor(text: bodyBinding)
             Text("Raw body text for \(currentMediaType). Saved as the example in the Overlay (⌘S).")
                 .font(.caption2).foregroundStyle(.tertiary)
         }
@@ -680,7 +676,7 @@ private struct ParameterCard: View {
             }
             HStack(spacing: DS.space2) {
                 Text("Value").font(.caption).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
-                TextField(placeholder, text: value)
+                VariableTextField(placeholder, text: value)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.caption, design: .monospaced))
             }

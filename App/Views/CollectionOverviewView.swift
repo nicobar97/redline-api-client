@@ -171,7 +171,7 @@ struct BaseURLEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DS.space2) {
             HStack(spacing: DS.space2) {
-                TextField("https://api.example.com/v1", text: $draft)
+                VariableTextField("https://api.example.com/v1", text: $draft)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.caption, design: .monospaced))
                     .onSubmit(save)
