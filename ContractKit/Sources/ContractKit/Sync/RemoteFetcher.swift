@@ -10,6 +10,7 @@ public final class RemoteFetcher: NSObject, URLSessionTaskDelegate {
         public var maxBytes: Int = 25 * 1024 * 1024
         public var timeout: TimeInterval = 30
         public var allowPrivateNetworks: Bool = false
+        public var allowInsecureHTTP: Bool = false
         public var maxRedirects: Int = 5
         public init() {}
     }
@@ -21,6 +22,7 @@ public final class RemoteFetcher: NSObject, URLSessionTaskDelegate {
 
     public enum FetchError: Error, CustomStringConvertible {
         case invalidURL(String)
+        case insecureHTTP
         case blockedAddress(String)
         case tooLarge(limit: Int)
         case httpStatus(Int)
@@ -30,7 +32,8 @@ public final class RemoteFetcher: NSObject, URLSessionTaskDelegate {
         public var description: String {
             switch self {
             case .invalidURL(let u): return "Invalid URL: \(u)"
-            case .blockedAddress(let a): return "Blocked request to private/internal address (\(a)); enable 'allow private networks' to override"
+            case .insecureHTTP: return "HTTP is disabled in Settings → Workspace"
+            case .blockedAddress(let a): return "Blocked request to private/internal address (\(a)); enable 'Allow private and internal network addresses' in Settings → Workspace"
             case .tooLarge(let limit): return "Response exceeds size limit of \(limit) bytes"
             case .httpStatus(let s): return "HTTP \(s)"
             case .tooManyRedirects: return "Too many redirects"
@@ -52,6 +55,7 @@ public final class RemoteFetcher: NSObject, URLSessionTaskDelegate {
               scheme == "http" || scheme == "https", url.host != nil else {
             throw FetchError.invalidURL(urlString)
         }
+        if scheme == "http" && !policy.allowInsecureHTTP { throw FetchError.insecureHTTP }
         try await validateAddress(of: url)
 
         var request = URLRequest(url: url, timeoutInterval: policy.timeout)
@@ -104,6 +108,9 @@ public final class RemoteFetcher: NSObject, URLSessionTaskDelegate {
 
     func validateAddress(of url: URL) async throws {
         guard let host = url.host else { throw FetchError.invalidURL(url.absoluteString) }
+        if url.scheme?.lowercased() == "http" && !policy.allowInsecureHTTP {
+            throw FetchError.insecureHTTP
+        }
         guard !policy.allowPrivateNetworks else { return }
         if Self.isBlockedHostname(host) { throw FetchError.blockedAddress(host) }
 

@@ -12,13 +12,12 @@
 	<true/>
 	<key>SUVerifyUpdateBeforeExtraction</key>
 	<true/>
-	<!-- ATS stays enabled (TLS enforced for remote hosts). Local development
-	     servers (localhost / .local) are reachable over http, which is the
-	     scoped exception a developer tool needs. Broader http access would
-	     require an explicit, user-approved policy change. -->
+	<!-- Redline is an API client and users commonly target private company
+	     endpoints that only speak HTTP. App-level networking preferences
+	     control whether those cleartext requests are allowed. -->
 	<key>NSAppTransportSecurity</key>
 	<dict>
-		<key>NSAllowsLocalNetworking</key>
+		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
 </dict>

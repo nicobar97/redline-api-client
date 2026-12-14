@@ -83,6 +83,23 @@ final class AppModel: ObservableObject {
 
     private var pollTimer: Timer?
 
+    private var allowsInsecureHTTP: Bool {
+        UserDefaults.standard.object(forKey: "redline.allowInsecureHTTP") == nil
+            || UserDefaults.standard.bool(forKey: "redline.allowInsecureHTTP")
+    }
+
+    private var allowsPrivateNetworks: Bool {
+        UserDefaults.standard.object(forKey: "redline.allowPrivateNetworks") == nil
+            || UserDefaults.standard.bool(forKey: "redline.allowPrivateNetworks")
+    }
+
+    private var remoteFetcher: RemoteFetcher {
+        var policy = RemoteFetcher.Policy()
+        policy.allowInsecureHTTP = allowsInsecureHTTP
+        policy.allowPrivateNetworks = allowsPrivateNetworks
+        return RemoteFetcher(policy: policy)
+    }
+
     init() throws {
         WorkspaceStore.migrateLegacyWorkspaceIfNeeded()
         let root = WorkspaceStore.defaultRoot().appendingPathComponent("Default", isDirectory: true)
@@ -233,7 +250,7 @@ final class AppModel: ObservableObject {
 
     func importURL(_ urlString: String) async {
         do {
-            let fetcher = RemoteFetcher()
+            let fetcher = remoteFetcher
             guard case .updated(let data, let etag, let lastModified) =
                     try await fetcher.fetch(urlString: urlString, etag: nil, lastModified: nil) else {
                 errorMessage = "Unexpected 304 for a first import"
@@ -844,7 +861,7 @@ final class AppModel: ObservableObject {
                 }
                 var finalRequest = request
                 finalRequest.httpMethod = self.edits(for: key).method ?? op.method
-                let result = await RequestExecutor.execute(finalRequest)
+                let result = await RequestExecutor.execute(finalRequest, allowInsecureHTTP: allowsInsecureHTTP)
                 self.executionByRequest[key] = result
                 self.lastStatusByOperation[op.id] = result.statusCode
             } catch {
@@ -927,7 +944,7 @@ final class AppModel: ObservableObject {
         do {
             let oldInfo = try store.sources.currentSnapshotInfo(source.id)
             let oldSource = try store.sources.snapshotValue(sourceId: source.id, hash: oldInfo.hash)
-            let fetcher = RemoteFetcher()
+            let fetcher = remoteFetcher
             let result = try await fetcher.fetch(urlString: urlString, etag: oldInfo.etag, lastModified: oldInfo.lastModified)
 
             if let i = clientData.collections.firstIndex(where: { $0.id == collectionId }) {
@@ -1785,7 +1802,7 @@ final class AppModel: ObservableObject {
                 case .apiKey(let header, let value):
                     request.setValue(RequestBuilder.substitute(value, variables: variables), forHTTPHeaderField: header)
                 }
-                result = await RequestExecutor.execute(request)
+                result = await RequestExecutor.execute(request, allowInsecureHTTP: allowsInsecureHTTP)
             } else {
                 result = ExecutionResult(statusCode: 0, headers: [], body: Data(), duration: 0,
                                          url: urlString, error: "Invalid URL: \(urlString)")

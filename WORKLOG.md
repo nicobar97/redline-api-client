@@ -267,3 +267,13 @@ reconciliation (deletion/rename/conflict), request building.
   Lesson: use Edit tool for code, not perl replacements.
 
 <!-- append new entries below as work completes -->
+
+### Release 0.0.4 — Internal HTTP API support
+
+- User requested support for company APIs on HTTP and private/internal addresses.
+- ATS now permits HTTP at the URLSession layer; app preferences enforce HTTP and
+  private-network policy at request/import time. Both are enabled by default and
+  configurable in Settings → Workspace. HTTPS remains supported, including the
+  Sparkle update feed.
+- Remote import/sync now uses the same preferences and reports actionable settings
+  guidance when either policy is disabled.

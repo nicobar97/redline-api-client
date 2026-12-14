@@ -263,6 +263,8 @@ struct ImportExportSettings: View {
 struct WorkspaceSettings: View {
     @EnvironmentObject var model: AppModel
     @AppStorage("redline.pollOnLaunch") private var pollOnLaunch = true
+    @AppStorage("redline.allowInsecureHTTP") private var allowInsecureHTTP = true
+    @AppStorage("redline.allowPrivateNetworks") private var allowPrivateNetworks = true
     @State private var confirmReset = false
 
     var body: some View {
@@ -290,6 +292,14 @@ struct WorkspaceSettings: View {
                     .controlSize(.mini)
             } footer: {
                 Text("Respects each collection's polling interval.")
+            }
+            Section {
+                Toggle("Allow HTTP connections", isOn: $allowInsecureHTTP)
+                Toggle("Allow private and internal network addresses", isOn: $allowPrivateNetworks)
+            } header: {
+                Text("API Networking")
+            } footer: {
+                Text("HTTP sends API traffic without encryption. Private network access allows imports and syncs from company or home network servers. Turn these off if your workspace should only use HTTPS and public hosts.")
             }
             Section {
                 Button("Reset Workspace…", role: .destructive) { confirmReset = true }

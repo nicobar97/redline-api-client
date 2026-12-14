@@ -210,8 +210,17 @@ public enum RequestBuilder {
 }
 
 public enum RequestExecutor {
-    public static func execute(_ request: URLRequest, session: URLSession = .shared) async -> ExecutionResult {
+    public static func execute(_ request: URLRequest, session: URLSession = .shared,
+                               allowInsecureHTTP: Bool = true) async -> ExecutionResult {
         let start = Date()
+        if request.url?.scheme?.lowercased() == "http" && !allowInsecureHTTP {
+            return ExecutionResult(
+                statusCode: 0, headers: [], body: Data(),
+                duration: Date().timeIntervalSince(start),
+                url: request.url?.absoluteString ?? "",
+                error: "HTTP is disabled in Settings → Workspace"
+            )
+        }
         do {
             let (data, response) = try await session.data(for: request)
             let http = response as? HTTPURLResponse
