@@ -7,7 +7,7 @@
 [![Built with SwiftUI](https://img.shields.io/badge/built%20with-SwiftUI-orange.svg)](https://developer.apple.com/xcode/swiftui/)
 [![Latest release](https://img.shields.io/github/v/release/nicobar97/redline-api-client?label=release)](https://github.com/nicobar97/redline-api-client/releases/latest)
 
-![Redline showing a Petstore request and its JSON response](docs/screenshots/request.png)
+![Redline showing a PokéAPI request, its docs and its JSON response](docs/screenshots/request.png)
 
 Redline opens an API's OpenAPI document and turns it into requests you can browse, fill in and send. You can customize anything without touching the provider's document: your changes are kept apart as an [OpenAPI Overlay](https://spec.openapis.org/overlay/latest.html). When the API publishes a new version, Redline syncs it and shows you which of your changes still apply.
 

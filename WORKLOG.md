@@ -1613,3 +1613,14 @@ Remaining costs:
 - Harness: 4 parser checks (PokéAPI's description, every block kind, edge
   cases). App build succeeds. Checked rendering in captured windows (PokéAPI
   overview and Docs); the click-to-edit switch is not tried in the GUI.
+
+### README screenshots refreshed
+
+- User: fresh screenshots, without their own APIs, and not the Petstore
+  server (it returned 500). Demo data only: PokéAPI (imported by URL, has a
+  server) with a real 200 from `GET /api/v2/ability/`, plus APIs.guru as a
+  second collection, in a temporary workspace with in-memory secrets.
+- Captured from the real `ContentView` in a window that never becomes key
+  (scratchpad shots tool, `SHOW` mode, file list rebuilt from App/). They
+  show the 0.3 response panel and the Markdown descriptions. Resized to
+  1600 px; the hero image's alt text names PokéAPI.
