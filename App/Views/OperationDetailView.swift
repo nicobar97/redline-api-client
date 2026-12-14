@@ -35,12 +35,9 @@ struct OperationDetailView: View {
                 // text (or its field editor) while its binding already points at B.
                 .id(requestKey)
                 Divider()
-                Picker("", selection: $tab) {
-                    ForEach(EditorTab.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .padding(.horizontal, DS.gutter)
+                GlassTabBar(selection: $tab, tabs: EditorTab.allCases, title: \.rawValue)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, DS.gutter)
                 .padding(.vertical, DS.space2)
 
                 ScrollView {

@@ -108,6 +108,67 @@ extension View {
     }
 }
 
+/// A tab bar in Liquid Glass: one glass capsule holding the tabs, with a soft accent
+/// pill that slides to the selected one (in the manner of the macOS 26 segmented
+/// look in toolbars). Before macOS 26, a standard segmented picker.
+struct GlassTabBar<Tab: Hashable & Identifiable>: View {
+    @Binding var selection: Tab
+    let tabs: [Tab]
+    let title: (Tab) -> String
+    @Namespace private var pill
+
+    var body: some View {
+        if #available(macOS 26.0, *) {
+            HStack(spacing: 0) {
+                ForEach(tabs) { tab in
+                    let selected = tab == selection
+                    Button {
+                        withAnimation(.smooth(duration: 0.25)) { selection = tab }
+                    } label: {
+                        Text(title(tab))
+                            .font(.callout.weight(selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? Color.primary : Color.secondary)
+                            .padding(.horizontal, DS.space3)
+                            .padding(.vertical, 5)
+                            .background {
+                                if selected {
+                                    Capsule()
+                                        .fill(Color.accentColor.opacity(0.28))
+                                        .matchedGeometryEffect(id: "pill", in: pill)
+                                }
+                            }
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            .padding(3)
+            .glassEffect(.regular, in: .capsule)
+            .fixedSize()
+        } else {
+            Picker("", selection: $selection) {
+                ForEach(tabs) { Text(title($0)).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        }
+    }
+}
+
+extension View {
+    /// The system glass button style on macOS 26 (`prominent`: tinted with the
+    /// accent, for the main action); bordered before.
+    @ViewBuilder
+    func glassButton(prominent: Bool = false) -> some View {
+        if #available(macOS 26.0, *) {
+            if prominent { self.buttonStyle(.glassProminent) } else { self.buttonStyle(.glass) }
+        } else {
+            if prominent { self.buttonStyle(.borderedProminent) } else { self.buttonStyle(.bordered) }
+        }
+    }
+}
+
 /// Groups glass shapes so neighbouring bubbles blend and morph together
 /// (`GlassEffectContainer` on macOS 26; a plain container before).
 struct GlassGroup<Content: View>: View {

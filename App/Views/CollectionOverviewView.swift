@@ -41,12 +41,9 @@ struct CollectionOverviewView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Section", selection: $tab) {
-                ForEach(HomeTab.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, DS.gutter)
+            GlassTabBar(selection: $tab, tabs: HomeTab.allCases, title: \.rawValue)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, DS.gutter)
             .padding(.vertical, DS.space2)
 
             Divider()
@@ -160,13 +157,14 @@ struct CollectionOverviewView: View {
             } label: {
                 Label("New Request", systemImage: "plus")
             }
-            .buttonStyle(.borderedProminent)
+            .glassButton(prominent: true)
             if source?.remoteURL != nil {
                 Button {
                     Task { await model.syncCollection(collection.id, interactive: true) }
                 } label: {
                     Label(model.isSyncing ? "Syncing…" : "Sync Now", systemImage: "arrow.triangle.2.circlepath")
                 }
+                .glassButton()
                 .disabled(model.isSyncing)
             }
             environmentMenu
@@ -192,6 +190,8 @@ struct CollectionOverviewView: View {
         } label: {
             Label(model.activeEnvironment?.name ?? "No Environment", systemImage: "slider.horizontal.3")
         }
+        .menuStyle(.button)
+        .glassButton()
         .fixedSize()
         .help("Active environment for {{variables}}")
     }

@@ -869,3 +869,19 @@ Remaining costs:
   on a translucent white fill, so blue-on-blue never happens.
 - Checked with an offscreen mock of the rows (the real `List` doesn't render
   offscreen), light and dark. Build succeeds.
+
+### Glass tab bars and glass quick actions
+
+- User report (screenshots): the tab pickers in the request editor and the
+  collection home, and the home's quick-action buttons, weren't glass. Segmented
+  pickers and bordered buttons only get the glass look in toolbars.
+- New `GlassTabBar` (DesignSystem): one Liquid Glass capsule holding the tabs, with
+  an accent pill (28 %) that slides to the selected tab (`matchedGeometryEffect`,
+  0.25 s smooth). Selected tabs are semibold primary, the others secondary, with the
+  selected trait for VoiceOver. Before macOS 26 it falls back to the segmented picker.
+  Used by the request editor (leading) and the collection home (centered).
+- New `View.glassButton(prominent:)`: `.glassProminent` / `.glass` on macOS 26,
+  bordered before. New Request is prominent; Sync and the environment menu are glass.
+- The sidebar's selection highlight stays native. It's drawn by the system list, and
+  replacing it would mean giving up native selection and keyboard navigation.
+- Build succeeds. Glass doesn't render offscreen; not yet seen on screen.
