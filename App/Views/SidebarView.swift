@@ -66,9 +66,7 @@ private struct SidebarList: View {
         @Bindable var model = model
         List(selection: selection) {
             Section {
-                ForEach(model.clientData.collections) { collection in
-                    CollectionRows(collection: collection, searchText: searchText)
-                }
+                SidebarRows(searchText: searchText)
                 if model.clientData.collections.isEmpty {
                     VStack(alignment: .leading, spacing: DS.space1) {
                         Text("No collections yet").font(.callout)
@@ -222,12 +220,14 @@ private struct DisclosureChevron: View {
 
     var body: some View {
         Button {
-            withMotion { toggle() }
+            toggle()
         } label: {
             Image(systemName: "chevron.right")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                // The rows animate only for small subtrees; the chevron always turns.
+                .motion(value: isExpanded)
                 .frame(width: size, height: size)
         }
         .buttonStyle(.plain)
@@ -267,62 +267,130 @@ private extension View {
     }
 }
 
-/// A collection header row plus its expanded child rows — each a separate List row.
-private struct CollectionRows: View {
+/// Every sidebar row, from the flattened tree (`sidebarRows`), in one `ForEach`.
+///
+/// This view is the only one that reads the model's selection, dirty keys, last
+/// statuses and projection; the rows get plain values. A click, a Send or a save
+/// then re-renders this list's descriptions and only the rows whose values
+/// changed (the old and new selection), instead of every row reading the model
+/// and re-running its drag, drop and menu modifiers.
+private struct SidebarRows: View {
     @Environment(AppModel.self) private var model
-    let collection: ClientData.Collection
     let searchText: String
 
-    private var isSearching: Bool { !searchText.isEmpty }
-    private var isExpanded: Bool { model.isExpanded(collection.id) || isSearching }
-    private var source: SourceStore.SourceRecord? { model.source(withId: collection.sourceId) }
-
     var body: some View {
-        Group {
-            HStack(spacing: DS.space2) {
-                DisclosureChevron(isExpanded: isExpanded, size: 12, label: collection.name) {
-                    model.setExpanded(collection.id, !model.isExpanded(collection.id))
-                }
-                CollectionIconTile()
-                Text(collection.name).fontWeight(.medium).lineLimit(1)
-                if source?.remoteURL != nil {
-                    Image(systemName: "antenna.radiowaves.left.and.right")
-                        .font(.caption2).foregroundStyle(.secondary)
-                        .help("Remote source — syncable")
-                }
-                if let minutes = collection.pollIntervalMinutes {
-                    Image(systemName: "clock.arrow.2.circlepath")
-                        .font(.caption2).foregroundStyle(.secondary)
-                        .help("Polling every \(minutes) min")
-                }
-                Spacer()
-            }
-            .padding(.vertical, DS.space1)
-            .contentShape(Rectangle())
-            .toggleExpansionOnDoubleClick { model.setExpanded(collection.id, !model.isExpanded(collection.id)) }
-            .tag(SidebarTag.collection(collection.id))
-            .listRowBackground(SelectionBubble(selected: model.selectedDraftId == nil && model.selectedRequestId == nil
-                                               && model.selectedCollectionId == collection.id))
-            .accessibilityLabel("Collection \(collection.name)")
-            .sidebarDropTarget(collectionId: collection.id, folderId: nil)
-            .contextMenu { contextMenu }
-
-            if isExpanded {
-                ItemRows(items: isSearching ? collection.items.filtered(by: searchText) : collection.items,
-                         collectionId: collection.id, parentFolderId: nil, depth: 1, searchText: searchText)
+        let rows = model.clientData.collections.sidebarRows(searchText: searchText,
+                                                            isExpanded: model.isExpanded)
+        let selected = selectedTag
+        ForEach(rows) { row in
+            switch row.kind {
+            case .collection(let collection):
+                CollectionHeaderRow(collection: collection, isExpanded: row.isExpanded,
+                                    descendants: row.descendants,
+                                    hasRemote: model.source(withId: collection.sourceId)?.remoteURL != nil,
+                                    selected: selected == SidebarTag.collection(collection.id))
+                    .equatable()
+            case .folder(let id, let name, let count):
+                FolderRow(folderId: id, name: name, count: count, collectionId: row.collectionId,
+                          depth: row.depth, isExpanded: row.isExpanded, descendants: row.descendants)
+                    .equatable()
+            case .request(let ref):
+                let inOpenSource = ref.sourceId == model.selectedSourceId
+                let operation = inOpenSource ? model.operation(method: ref.method, path: ref.path) : nil
+                RequestRow(reference: ref, collectionId: row.collectionId, parentFolderId: row.parentFolderId,
+                           depth: row.depth,
+                           summary: operation?.summary ?? ref.displayName,
+                           hasOperation: operation != nil,
+                           isDirty: model.isDirty(ref.id),
+                           status: inOpenSource
+                               ? model.lastStatusByOperation["\(ref.method.uppercased()) \(ref.path)"] : nil,
+                           selected: selected == ref.id)
+                    .equatable()
+            case .draft(let draft):
+                let key = RequestKey.draft(draft.id)
+                DraftRow(draft: draft, collectionId: row.collectionId, parentFolderId: row.parentFolderId,
+                         depth: row.depth, isDirty: model.isDirty(key),
+                         status: model.lastStatusByOperation[key], selected: selected == key)
             }
         }
     }
 
+    /// The selected row's tag, as the List selection binding reports it.
+    private var selectedTag: String? {
+        if let draft = model.selectedDraftId { return RequestKey.draft(draft) }
+        if let ref = model.selectedRequestId { return ref }
+        return model.selectedCollectionId.map(SidebarTag.collection)
+    }
+}
+
+/// Opening or closing a big subtree inserts many rows at once; animating that in
+/// the outline view stutters, so only small ones animate (the chevron always does).
+private func toggleExpansion(descendants: Int, _ toggle: () -> Void) {
+    if descendants <= 40 { withMotion(toggle) } else { toggle() }
+}
+
+/// A collection's header row.
+private struct CollectionHeaderRow: View, Equatable {
+    @Environment(AppModel.self) private var model
+    /// The collection without its items (see `SidebarRow.header`).
+    let collection: ClientData.Collection
+    let isExpanded: Bool
+    let descendants: Int
+    let hasRemote: Bool
+    let selected: Bool
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.collection == b.collection && a.isExpanded == b.isExpanded && a.descendants == b.descendants
+            && a.hasRemote == b.hasRemote && a.selected == b.selected
+    }
+
+    var body: some View {
+        HStack(spacing: DS.space2) {
+            DisclosureChevron(isExpanded: isExpanded, size: 12, label: collection.name) { toggle() }
+            CollectionIconTile()
+            Text(collection.name).fontWeight(.medium).lineLimit(1)
+            if hasRemote {
+                Image(systemName: "antenna.radiowaves.left.and.right")
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .help("Remote source — syncable")
+            }
+            if let minutes = collection.pollIntervalMinutes {
+                Image(systemName: "clock.arrow.2.circlepath")
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .help("Polling every \(minutes) min")
+            }
+            Spacer()
+        }
+        .padding(.vertical, DS.space1)
+        .contentShape(Rectangle())
+        .toggleExpansionOnDoubleClick { model.setExpanded(collection.id, !model.isExpanded(collection.id)) }
+        .tag(SidebarTag.collection(collection.id))
+        .listRowBackground(SelectionBubble(selected: selected))
+        .accessibilityLabel("Collection \(collection.name)")
+        .sidebarDropTarget(collectionId: collection.id, folderId: nil)
+        .contextMenu { contextMenu }
+    }
+
+    private func toggle() {
+        toggleExpansion(descendants: descendants) {
+            model.setExpanded(collection.id, !model.isExpanded(collection.id))
+        }
+    }
+
+    /// The collection's items, looked up when a menu item runs (the row has none).
+    private var items: [CollectionItem] {
+        model.clientData.collections.first { $0.id == collection.id }?.items ?? []
+    }
+
     @ViewBuilder private var contextMenu: some View {
         Button("Show Overview") { model.selectCollection(collection.id) }
-        Button("Expand All") { model.setSubtreeExpanded(collection.id, items: collection.items, true) }
-        Button("Collapse All") { model.setSubtreeExpanded(collection.id, items: collection.items, false) }
+        Button("Expand All") { model.setSubtreeExpanded(collection.id, items: items, true) }
+        Button("Collapse All") { model.setSubtreeExpanded(collection.id, items: items, false) }
         Divider()
         Button("New Request") { model.beginNewRequest(collectionId: collection.id) }
         Button("New Folder…") { model.uiNewFolder = .init(collectionId: collection.id, folderId: nil) }
         Button("Rename…") { model.uiRename = .collection(collection.id) }
-        if source?.remoteURL != nil {
+        if hasRemote {
             Divider()
             Button("Sync Now") { Task { await model.syncCollection(collection.id, interactive: true) } }
             PollingMenu(collectionId: collection.id)
@@ -349,75 +417,60 @@ private struct PollingMenu: View {
     }
 }
 
-/// The rows for one level of items (folder subtrees, requests, drafts).
-private struct ItemRows: View {
-    let items: [CollectionItem]
+private struct FolderRow: View, Equatable {
+    @Environment(AppModel.self) private var model
+    let folderId: String
+    let name: String
+    let count: Int
     let collectionId: String
-    let parentFolderId: String?
     let depth: Int
-    let searchText: String
+    let isExpanded: Bool
+    let descendants: Int
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.folderId == b.folderId && a.name == b.name && a.count == b.count && a.collectionId == b.collectionId
+            && a.depth == b.depth && a.isExpanded == b.isExpanded && a.descendants == b.descendants
+    }
 
     var body: some View {
-        ForEach(items, id: \.id) { item in
-            switch item {
-            case .folder(let folder):
-                FolderRows(folder: folder, collectionId: collectionId, depth: depth, searchText: searchText)
-            case .request(let ref):
-                RequestRow(reference: ref, collectionId: collectionId, parentFolderId: parentFolderId)
-                    .padding(.leading, CGFloat(depth) * DS.space3)
-            case .draft(let draft):
-                DraftRow(draft: draft, collectionId: collectionId, parentFolderId: parentFolderId)
-                    .padding(.leading, CGFloat(depth) * DS.space3)
+        HStack(spacing: DS.space2) {
+            DisclosureChevron(isExpanded: isExpanded, size: 10, label: name) { toggle() }
+            Image(systemName: "folder").foregroundStyle(.secondary).font(.caption)
+            Text(name).font(.callout).lineLimit(1)
+            Spacer()
+            CountBubble(count: count)
+        }
+        .padding(.vertical, 1)
+        .padding(.leading, CGFloat(depth) * DS.space3)
+        .contentShape(Rectangle())
+        .toggleExpansionOnDoubleClick { model.setExpanded(folderId, !model.isExpanded(folderId)) }
+        .accessibilityLabel("Folder \(name)")
+        .draggable(SidebarDragPayload(kind: .folder, collectionId: collectionId, itemId: folderId))
+        .sidebarDropTarget(collectionId: collectionId, folderId: folderId)
+        .contextMenu {
+            Button("Expand All") { model.setSubtreeExpanded(folderId, items: items, true) }
+            Button("Collapse All") { model.setSubtreeExpanded(folderId, items: items, false) }
+            Divider()
+            Button("New Request Here") { model.beginNewRequest(collectionId: collectionId, folderId: folderId) }
+            Button("New Subfolder…") { model.uiNewFolder = .init(collectionId: collectionId, folderId: folderId) }
+            Button("Rename…") { model.uiRename = .folder(collectionId: collectionId, folderId: folderId) }
+            Divider()
+            Button("Delete Folder…", role: .destructive) {
+                model.uiDeleteFolder = .init(collectionId: collectionId, folderId: folderId, name: name)
             }
         }
     }
-}
 
-private struct FolderRows: View {
-    @Environment(AppModel.self) private var model
-    let folder: ClientData.Collection
-    let collectionId: String
-    let depth: Int
-    let searchText: String
-
-    private var isExpanded: Bool { model.isExpanded(folder.id) || !searchText.isEmpty }
-
-    var body: some View {
-        Group {
-            HStack(spacing: DS.space2) {
-                DisclosureChevron(isExpanded: isExpanded, size: 10, label: folder.name) {
-                    model.setExpanded(folder.id, !model.isExpanded(folder.id))
-                }
-                Image(systemName: "folder").foregroundStyle(.secondary).font(.caption)
-                Text(folder.name).font(.callout).lineLimit(1)
-                Spacer()
-                CountBubble(count: folder.items.count)
-            }
-            .padding(.vertical, 1)
-            .padding(.leading, CGFloat(depth) * DS.space3)
-            .contentShape(Rectangle())
-            .toggleExpansionOnDoubleClick { model.setExpanded(folder.id, !model.isExpanded(folder.id)) }
-            .accessibilityLabel("Folder \(folder.name)")
-            .draggable(SidebarDragPayload(kind: .folder, collectionId: collectionId, itemId: folder.id))
-            .sidebarDropTarget(collectionId: collectionId, folderId: folder.id)
-            .contextMenu {
-                Button("Expand All") { model.setSubtreeExpanded(folder.id, items: folder.items, true) }
-                Button("Collapse All") { model.setSubtreeExpanded(folder.id, items: folder.items, false) }
-                Divider()
-                Button("New Request Here") { model.beginNewRequest(collectionId: collectionId, folderId: folder.id) }
-                Button("New Subfolder…") { model.uiNewFolder = .init(collectionId: collectionId, folderId: folder.id) }
-                Button("Rename…") { model.uiRename = .folder(collectionId: collectionId, folderId: folder.id) }
-                Divider()
-                Button("Delete Folder…", role: .destructive) {
-                    model.uiDeleteFolder = .init(collectionId: collectionId, folderId: folder.id, name: folder.name)
-                }
-            }
-
-            if isExpanded {
-                ItemRows(items: folder.items, collectionId: collectionId, parentFolderId: folder.id,
-                         depth: depth + 1, searchText: searchText)
-            }
+    private func toggle() {
+        toggleExpansion(descendants: descendants) {
+            model.setExpanded(folderId, !model.isExpanded(folderId))
         }
+    }
+
+    /// The folder's items, looked up when a menu item runs.
+    private var items: [CollectionItem] {
+        model.clientData.collections.first { $0.id == collectionId }?
+            .items.folder(withId: folderId)?.items ?? []
     }
 }
 
@@ -493,12 +546,17 @@ private struct DraftRow: View {
     let draft: ClientData.DraftRequest
     let collectionId: String
     let parentFolderId: String?
+    let depth: Int
+    let isDirty: Bool
+    let status: Int?
+    let selected: Bool
 
-    private var key: String { RequestKey.draft(draft.id) }
     /// Show the working copy so the row tracks unsaved renames and URL edits.
+    /// (Drafts are rare since the migration, so this per-row read stays.)
     private var shown: ClientData.DraftRequest { model.draftEdits[draft.id] ?? draft }
 
     var body: some View {
+        let shown = shown
         HStack(spacing: DS.space2) {
             MethodBubble(method: shown.method)
                 .frame(width: 50, alignment: .leading)
@@ -506,26 +564,25 @@ private struct DraftRow: View {
                 HStack(spacing: DS.space1) {
                     Image(systemName: "square.and.pencil").font(.caption2).foregroundStyle(.secondary)
                     Text(shown.name).font(.caption).lineLimit(1)
-                    if model.isDirty(key) { UnsavedDot(size: 5) }
+                    if isDirty { UnsavedDot(size: 5) }
                 }
                 Text(shown.url).font(.system(.caption2, design: .monospaced))
                     .foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
-            if let status = model.lastStatusByOperation[key] {
-                StatusDot(status: status)
-            }
+            if let status { StatusDot(status: status) }
         }
         .padding(.vertical, DS.space0)
+        .padding(.leading, CGFloat(depth) * DS.space3)
         .contentShape(Rectangle())
-        .tag(key)
-        .listRowBackground(SelectionBubble(selected: model.selectedDraftId == draft.id))
+        .tag(RequestKey.draft(draft.id))
+        .listRowBackground(SelectionBubble(selected: selected))
         .accessibilityLabel("\(shown.method.uppercased()) \(shown.name)")
         .draggable(SidebarDragPayload(kind: .draft, collectionId: collectionId, itemId: draft.id))
         .sidebarDropTarget(collectionId: collectionId, folderId: parentFolderId, beforeItemId: draft.id)
         .contextMenu {
             Button("Duplicate") { model.duplicateDraft(draft.id, collectionId: collectionId) }
-            if model.isDirty(key) {
+            if isDirty {
                 Button("Save") { model.saveDraft(draft.id) }
             }
             Divider()
@@ -535,20 +592,27 @@ private struct DraftRow: View {
 }
 
 /// Contract request row: native selection, drag & drop, context menu, status dot.
-private struct RequestRow: View {
+/// Everything it shows comes in as values (see `SidebarRows`).
+private struct RequestRow: View, Equatable {
     @Environment(AppModel.self) private var model
     let reference: ClientData.RequestReference
     let collectionId: String
     let parentFolderId: String?
+    let depth: Int
+    let summary: String?
+    /// Whether the request's operation is in the open source (menu items need it).
+    let hasOperation: Bool
+    let isDirty: Bool
+    let status: Int?
+    let selected: Bool
 
-    private var isInOpenSource: Bool { reference.sourceId == model.selectedSourceId }
-
-    private var operation: ApiOperation? {
-        isInOpenSource ? model.operation(method: reference.method, path: reference.path) : nil
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.reference == b.reference && a.collectionId == b.collectionId && a.parentFolderId == b.parentFolderId
+            && a.depth == b.depth && a.summary == b.summary && a.hasOperation == b.hasOperation
+            && a.isDirty == b.isDirty && a.status == b.status && a.selected == b.selected
     }
 
     var body: some View {
-        let operation = operation
         HStack(spacing: DS.space2) {
             MethodBubble(method: reference.method)
                 .frame(width: 50, alignment: .leading)
@@ -556,34 +620,35 @@ private struct RequestRow: View {
                 Text(reference.path)
                     .font(.system(.caption, design: .monospaced))
                     .lineLimit(1)
-                if let summary = operation?.summary ?? reference.displayName {
+                if let summary {
                     Text(summary).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer()
-            if model.isDirty(reference.id) { UnsavedDot(size: 5) }
-            if isInOpenSource,
-               let status = model.lastStatusByOperation["\(reference.method.uppercased()) \(reference.path)"] {
-                StatusDot(status: status)
-            }
+            if isDirty { UnsavedDot(size: 5) }
+            if let status { StatusDot(status: status) }
         }
         .padding(.vertical, DS.space0)
+        .padding(.leading, CGFloat(depth) * DS.space3)
         .contentShape(Rectangle())
         .tag(reference.id)
-        .listRowBackground(SelectionBubble(selected: model.selectedDraftId == nil && model.selectedRequestId == reference.id))
+        .listRowBackground(SelectionBubble(selected: selected))
         .accessibilityLabel("\(reference.method.uppercased()) \(reference.path)")
-        .accessibilityHint(operation?.summary ?? reference.displayName ?? "")
+        .accessibilityHint(summary ?? "")
         .draggable(SidebarDragPayload(kind: .request, collectionId: collectionId, itemId: reference.id))
         .sidebarDropTarget(collectionId: collectionId, folderId: parentFolderId, beforeItemId: reference.id)
         .contextMenu {
-            if let operation {
-                Button("Duplicate") { model.beginDuplicate(op: operation, collectionId: collectionId) }
+            if hasOperation {
+                Button("Duplicate") {
+                    if let operation { model.beginDuplicate(op: operation, collectionId: collectionId) }
+                }
                 Button("Copy URL") {
+                    guard let operation else { return }
                     Pasteboard.copy(model.previewURL(for: operation))
                     model.statusMessage = "URL copied"
                 }
                 Button("Restore Customizations") {
-                    model.resetOperationCustomizations(operation, requestKey: reference.id)
+                    if let operation { model.resetOperationCustomizations(operation, requestKey: reference.id) }
                 }
             }
             Divider()
@@ -591,6 +656,12 @@ private struct RequestRow: View {
                 model.removeRequest(reference.id, fromCollection: collectionId)
             }
         }
+    }
+
+    /// The projected operation, looked up when a menu item runs.
+    private var operation: ApiOperation? {
+        guard reference.sourceId == model.selectedSourceId else { return nil }
+        return model.operation(method: reference.method, path: reference.path)
     }
 }
 

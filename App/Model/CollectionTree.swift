@@ -191,3 +191,99 @@ extension Array where Element == ClientData.Collection {
         first { $0.items.item(withId: itemId) != nil }
     }
 }
+
+// MARK: - Sidebar rows
+
+/// One row of the sidebar `List`. The tree is flattened into these so the List
+/// gets a single `ForEach` with one view per element: it can then work out its
+/// rows without building every nested subtree, and diff a change row by row.
+struct SidebarRow: Identifiable, Equatable {
+    enum Kind: Equatable {
+        case collection(ClientData.Collection)
+        case folder(id: String, name: String, count: Int)
+        case request(ClientData.RequestReference)
+        case draft(ClientData.DraftRequest)
+    }
+
+    let kind: Kind
+    let collectionId: String
+    /// The folder holding a request or draft (nil at the collection root).
+    let parentFolderId: String?
+    /// Nesting level: 0 for collections, 1 for their direct children.
+    let depth: Int
+    /// For collections and folders: whether their children are shown.
+    let isExpanded: Bool
+    /// For collections and folders: requests, drafts and folders anywhere below.
+    let descendants: Int
+
+    var id: String {
+        switch kind {
+        case .collection(let collection): "collection:" + collection.id
+        case .folder(let id, _, _): "folder:" + id
+        case .request(let ref): "request:" + ref.id
+        case .draft(let draft): "draft:" + draft.id
+        }
+    }
+
+    // A collection header carries the collection without its items: equality
+    // then compares only what the header shows, not the whole subtree.
+    static func header(_ collection: ClientData.Collection, isExpanded: Bool, descendants: Int) -> SidebarRow {
+        var header = collection
+        header.items = []
+        return SidebarRow(kind: .collection(header), collectionId: collection.id, parentFolderId: nil,
+                          depth: 0, isExpanded: isExpanded, descendants: descendants)
+    }
+}
+
+extension Array where Element == CollectionItem {
+    /// Requests, drafts and folders anywhere in this tree.
+    var descendantCount: Int {
+        reduce(0) { count, item in
+            if case .folder(let folder) = item { return count + 1 + folder.items.descendantCount }
+            return count + 1
+        }
+    }
+}
+
+extension Array where Element == ClientData.Collection {
+    /// The sidebar's rows, top to bottom. While searching, items are filtered
+    /// (`filtered(by:)`) and every collection and folder is open.
+    func sidebarRows(searchText: String, isExpanded: (String) -> Bool) -> [SidebarRow] {
+        let searching = !searchText.isEmpty
+        var rows: [SidebarRow] = []
+
+        func append(_ items: [CollectionItem], collectionId: String, parentFolderId: String?, depth: Int) {
+            for item in items {
+                switch item {
+                case .folder(let folder):
+                    let open = searching || isExpanded(folder.id)
+                    rows.append(SidebarRow(kind: .folder(id: folder.id, name: folder.name, count: folder.items.count),
+                                           collectionId: collectionId, parentFolderId: parentFolderId,
+                                           depth: depth, isExpanded: open,
+                                           descendants: folder.items.descendantCount))
+                    if open {
+                        append(folder.items, collectionId: collectionId, parentFolderId: folder.id, depth: depth + 1)
+                    }
+                case .request(let ref):
+                    rows.append(SidebarRow(kind: .request(ref), collectionId: collectionId,
+                                           parentFolderId: parentFolderId, depth: depth,
+                                           isExpanded: false, descendants: 0))
+                case .draft(let draft):
+                    rows.append(SidebarRow(kind: .draft(draft), collectionId: collectionId,
+                                           parentFolderId: parentFolderId, depth: depth,
+                                           isExpanded: false, descendants: 0))
+                }
+            }
+        }
+
+        for collection in self {
+            let open = searching || isExpanded(collection.id)
+            let items = searching ? collection.items.filtered(by: searchText) : collection.items
+            rows.append(.header(collection, isExpanded: open, descendants: items.descendantCount))
+            if open {
+                append(items, collectionId: collection.id, parentFolderId: nil, depth: 1)
+            }
+        }
+        return rows
+    }
+}

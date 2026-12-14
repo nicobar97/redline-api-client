@@ -1339,3 +1339,30 @@ Remaining costs:
   query cards while typing (distracting); the Sync spin (it means "working").
 - App build succeeds. Not tried in the GUI: the feel of each animation and the
   sketch's layout are unverified.
+
+### Sidebar: smoother with many expanded requests
+
+- User report: with many requests expanded the sidebar is a little laggy, less
+  smooth than with few.
+- Causes, from the code (not profiled in the GUI):
+  - Every request row read selection, dirty keys, last statuses, the selected
+    source and the operation index itself. A click, a Send or a save therefore
+    re-ran every row's body, with its drag, drop and context-menu modifiers.
+  - The tree was nested `Group { header; if expanded { ForEach … } }`, so the
+    List had to build every subtree to know its rows.
+  - Expanding a big folder animated the insertion of every row.
+- Now:
+  - `sidebarRows(searchText:isExpanded:)` (CollectionTree) flattens the tree
+    into `SidebarRow`s, one per List row, keeping the old semantics (unset means
+    open; search opens everything, filters, and counts only matches).
+  - `SidebarRows` is a single `ForEach` and the only view that reads that model
+    state; rows get plain values (selected, dirty, status, summary, has remote)
+    and are `Equatable`, so a change re-renders only the rows whose values
+    changed. Menu actions look the operation or items up when they run.
+  - Collection headers carry the collection without its items, so a header
+    compares only what it shows.
+  - Opening or closing a subtree of more than 40 items no longer animates the
+    rows; the chevron always turns.
+- Harness: 13 checks on the flattening (order, depth, parent folder, counts,
+  collapse, default-open, search). App build succeeds. The gain is unmeasured:
+  not tried in the GUI.
