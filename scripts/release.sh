@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+usage() {
+  echo "Usage: scripts/release.sh VERSION [release-notes.md]" >&2
+  echo "Example: scripts/release.sh 0.0.5 notes/0.0.5.md" >&2
+  exit 2
+}
+
+[[ $# -ge 1 && $# -le 2 ]] || usage
+VERSION="$1"
+NOTES_INPUT="${2:-}"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || usage
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+PROJECT="Redline.xcodeproj/project.pbxproj"
+README="README.md"
+DIST="$ROOT/dist"
+TAG="v$VERSION"
+BRANCH="$(git branch --show-current)"
+[[ "$BRANCH" == "main" ]] || { echo "Release from main (current branch: $BRANCH)." >&2; exit 1; }
+[[ -z "$(git status --porcelain)" ]] || { echo "Commit or stash workspace changes before releasing." >&2; exit 1; }
+command -v xcodebuild >/dev/null
+command -v hdiutil >/dev/null
+command -v gh >/dev/null
+command -v python3 >/dev/null
+command -v xmllint >/dev/null
+gh auth status >/dev/null || { echo "Run 'gh auth login' before releasing." >&2; exit 1; }
+git remote get-url origin >/dev/null
+if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || gh release view "$TAG" >/dev/null 2>&1; then
+  echo "$TAG already exists." >&2
+  exit 1
+fi
+LAST_TAG="$(git describe --tags --abbrev=0)"
+python3 - "$VERSION" "${LAST_TAG#v}" <<'PY'
+import sys
+new = tuple(map(int, sys.argv[1].split('.')))
+old = tuple(map(int, sys.argv[2].split('.')))
+if new <= old:
+    raise SystemExit(f"Version {sys.argv[1]} must be newer than {sys.argv[2]}.")
+PY
+
+mkdir -p "$DIST"
+WORK="$(mktemp -d "$DIST/release-$VERSION.XXXXXX")"
+TRACKED_UPDATED=0
+COMMITTED=0
+cleanup() {
+  result=$?
+  if [[ $result -ne 0 && $TRACKED_UPDATED -eq 1 && $COMMITTED -eq 0 ]]; then
+    git restore -- "$PROJECT" "$README"
+    echo "Restored generated version edits; release artifacts are in $WORK" >&2
+  fi
+  exit "$result"
+}
+trap cleanup EXIT
+
+REPO="$(gh repo view --json nameWithOwner -q .nameWithOwner)"
+gh release download "$LAST_TAG" --pattern appcast.xml --dir "$WORK"
+FEED_VERSIONS="$(python3 - "$WORK/appcast.xml" <<'PY'
+import sys, xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+ns = {'s': 'http://www.andymatuschak.org/xml-namespaces/sparkle'}
+for item in root.findall('.//item'):
+    version = item.findtext('s:shortVersionString', namespaces=ns)
+    if version:
+        print(version)
+PY
+ )"
+[[ -n "$FEED_VERSIONS" ]] || { echo "The latest appcast has no versions." >&2; exit 1; }
+while IFS= read -r old_version; do
+  old_tag="v$old_version"
+  if ! gh release download "$old_tag" --pattern "Redline-$old_version.dmg" --dir "$WORK" >/dev/null 2>&1; then
+    if [[ "$old_tag" == "$LAST_TAG" ]]; then
+      echo "Could not download the previous release DMG from $old_tag." >&2
+      exit 1
+    fi
+    echo "Note: $old_tag has no downloadable DMG; Sparkle will use a full update for it." >&2
+  fi
+done <<< "$FEED_VERSIONS"
+
+if [[ -n "$NOTES_INPUT" ]]; then
+  [[ -f "$NOTES_INPUT" ]] || { echo "Release notes file not found: $NOTES_INPUT" >&2; exit 1; }
+  cp "$NOTES_INPUT" "$WORK/Redline-$VERSION.md"
+else
+  {
+    echo "# Redline $VERSION"
+    echo
+    echo "## Changes since $LAST_TAG"
+    git log "$LAST_TAG..HEAD" --no-merges --format='- %s'
+  } > "$WORK/Redline-$VERSION.md"
+fi
+[[ -s "$WORK/Redline-$VERSION.md" ]] || { echo "Release notes are empty." >&2; exit 1; }
+cp "$WORK/Redline-$VERSION.md" "$WORK/github-notes.md"
+cat >> "$WORK/github-notes.md" <<'EOF'
+
+## Install
+
+Download the DMG, open it, and drag Redline to Applications. Requires macOS 15 or later. This build is signed with an Apple Development certificate but is not notarized; macOS may require Control-click → Open on first launch.
+EOF
+
+BUILD_NUMBER="$(python3 - "$VERSION" "$PROJECT" "$README" "$REPO" <<'PY'
+from pathlib import Path
+import re, sys
+version, project_path, readme_path, repo = sys.argv[1:]
+project = Path(project_path)
+source = project.read_text()
+builds = re.findall(r'CURRENT_PROJECT_VERSION = (\d+);', source)
+marketing = re.findall(r'MARKETING_VERSION = ([^;]+);', source)
+if len(builds) != 2 or len(set(builds)) != 1 or len(marketing) != 2 or len(set(marketing)) != 1:
+    raise SystemExit('Expected matching Debug and Release version settings in the Xcode project.')
+build = int(builds[0]) + 1
+source = re.sub(r'CURRENT_PROJECT_VERSION = \d+;', f'CURRENT_PROJECT_VERSION = {build};', source)
+source = re.sub(r'MARKETING_VERSION = [^;]+;', f'MARKETING_VERSION = {version};', source)
+readme = Path(readme_path)
+text = readme.read_text()
+pattern = r'Redline is early software\..*?(?=\n\n## Download)'
+replacement = (f'Redline is early software. Version **{version}** is the current release. '
+              f'See the [release notes](https://github.com/{repo}/releases/tag/v{version}) '
+              'for changes. Expect rough edges and back up important workspace data '
+              'before using Redline in production workflows.')
+text, count = re.subn(pattern, replacement, text, count=1, flags=re.S)
+if count != 1:
+    raise SystemExit('Could not update the README release paragraph.')
+project.write_text(source)
+readme.write_text(text)
+print(build)
+PY
+)"
+TRACKED_UPDATED=1
+
+echo "Building Redline $VERSION (build $BUILD_NUMBER)…"
+xcodebuild -resolvePackageDependencies -project Redline.xcodeproj -scheme Redline -derivedDataPath "$WORK/DerivedData"
+xcodebuild -project Redline.xcodeproj -scheme Redline -configuration Release \
+  -destination 'platform=macOS' -derivedDataPath "$WORK/DerivedData" build
+APP="$WORK/DerivedData/Build/Products/Release/Redline.app"
+codesign --verify --deep --strict "$APP"
+STAGE="$WORK/image-root"
+mkdir -p "$STAGE"
+ditto "$APP" "$STAGE/Redline.app"
+ln -s /Applications "$STAGE/Applications"
+DMG="$WORK/Redline-$VERSION.dmg"
+hdiutil create -volname "Redline $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+hdiutil verify "$DMG"
+
+SPARKLE_BIN="$WORK/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin"
+[[ -x "$SPARKLE_BIN/generate_appcast" && -x "$SPARKLE_BIN/sign_update" ]] || {
+  echo "Sparkle signing tools were not found in DerivedData." >&2; exit 1;
+}
+echo "Generating Sparkle updates. macOS may ask you to allow generate_appcast and sign_update to use the update key; approve each prompt once. The script waits while those prompts are open."
+PREFIX="https://github.com/$REPO/releases/download/$TAG/"
+"$SPARKLE_BIN/generate_appcast" --download-url-prefix "$PREFIX" \
+  --release-notes-url-prefix "$PREFIX" "$WORK"
+
+# Sparkle applies the new release prefix to historical entries too. Pin every
+# update, delta, and notes link to the tag that actually owns that asset.
+python3 - "$WORK/appcast.xml" "$REPO" <<'PY'
+from pathlib import Path
+import sys, xml.etree.ElementTree as ET
+path, repo = sys.argv[1:]
+ET.register_namespace('sparkle', 'http://www.andymatuschak.org/xml-namespaces/sparkle')
+tree = ET.parse(path, parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)))
+root = tree.getroot()
+ns = '{http://www.andymatuschak.org/xml-namespaces/sparkle}'
+base = f'https://github.com/{repo}/releases/download'
+for item in root.iter('item'):
+    version = item.findtext(f'{ns}shortVersionString')
+    if not version:
+        continue
+    tag = f'v{version}'
+    notes = item.find(f'{ns}releaseNotesLink')
+    if notes is not None and notes.text:
+        notes.text = f'{base}/{tag}/{Path(notes.text).name}'
+    for enclosure in item.iter('enclosure'):
+        url = enclosure.get('url')
+        if url:
+            enclosure.set('url', f'{base}/{tag}/{Path(url).name}')
+tree.write(path, encoding='utf-8', xml_declaration=True)
+PY
+"$SPARKLE_BIN/sign_update" "$WORK/appcast.xml"
+xmllint --noout "$WORK/appcast.xml"
+
+git diff --check
+git add "$PROJECT" "$README"
+git commit -m "Prepare Redline $VERSION release"
+COMMITTED=1
+git tag -a "$TAG" -m "Redline $VERSION"
+git push origin main "$TAG"
+
+shopt -s nullglob
+ASSETS=("$DMG" "$WORK/appcast.xml" "$WORK/Redline-$VERSION.md" "$WORK"/Redline"$BUILD_NUMBER"-*.delta)
+((${#ASSETS[@]} >= 4)) || { echo "Sparkle did not produce the expected delta assets." >&2; exit 1; }
+gh release create "$TAG" "${ASSETS[@]}" --title "Redline $VERSION" \
+  --notes-file "$WORK/github-notes.md"
+echo "Published: https://github.com/$REPO/releases/tag/$TAG"

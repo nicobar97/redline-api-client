@@ -59,6 +59,20 @@ cd ContractKit && swift test
 
 Swift Package Manager fetches the package dependency on the first build.
 
+## Release
+
+Run the one-command release script from a clean `main` checkout:
+
+```sh
+scripts/release.sh 0.0.5
+# Or provide edited Markdown release notes:
+scripts/release.sh 0.0.5 notes/0.0.5.md
+```
+
+It builds the app and DMG, signs the Sparkle appcast, pushes the version tag, and
+publishes the GitHub release. Sign in with `gh auth login` first. macOS may pause the
+script for one-time Keychain approval while Sparkle signs the feed and release notes.
+
 ## Your data
 
 Workspace files are stored locally under
