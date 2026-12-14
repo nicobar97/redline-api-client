@@ -8,6 +8,8 @@ import SwiftUI
 /// - One spacing scale everywhere; no ad-hoc paddings.
 /// - Semantic colors only; light/dark both correct by construction.
 enum DS {
+    /// Between stacked lines of text in one row (a path over its summary).
+    static let space0: CGFloat = 2
     /// 4-point base scale.
     static let space1: CGFloat = 4
     static let space2: CGFloat = 8
@@ -28,6 +30,8 @@ enum DS {
     static let detailMinWidth: CGFloat = 600
     /// Vertical rhythm between sections.
     static let sectionSpacing: CGFloat = space4
+    /// Content margin of sheets and popovers' main panels (macOS uses 20 pt).
+    static let sheetPadding: CGFloat = 20
 
     static func methodColor(_ method: String) -> Color {
         switch method.uppercased() {
@@ -78,12 +82,13 @@ extension View {
         }
     }
 
-    /// Grouped content card: interactive Liquid Glass with consistent padding.
+    /// Grouped content card: consistent padding in a grouped-form box. Content is
+    /// not glass: glass is for bars and controls floating over content.
     func contentCard() -> some View {
         self
             .padding(DS.space3)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .glassPanel(cornerRadius: DS.cornerMedium)
+            .groupedBox()
     }
 
     /// The box of a grouped macOS form: a quiet fill and a hairline border, not

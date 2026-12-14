@@ -417,7 +417,7 @@ private struct DraftRow: View {
     private var shown: ClientData.DraftRequest { model.draftEdits[draft.id] ?? draft }
 
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: DS.space2) {
             Text(shown.method.uppercased())
                 .font(.system(.caption2, design: .monospaced).weight(.bold))
                 .foregroundStyle(DS.methodColor(shown.method))
@@ -436,7 +436,7 @@ private struct DraftRow: View {
                 StatusDot(status: status)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, DS.space0)
         .contentShape(Rectangle())
         .tag(key)
         .accessibilityLabel("\(shown.method.uppercased()) \(shown.name)")
@@ -468,7 +468,7 @@ private struct RequestRow: View {
 
     var body: some View {
         let operation = operation
-        HStack(spacing: 7) {
+        HStack(spacing: DS.space2) {
             Text(reference.method.uppercased())
                 .font(.system(.caption2, design: .monospaced).weight(.bold))
                 .foregroundStyle(DS.methodColor(reference.method))
@@ -488,7 +488,7 @@ private struct RequestRow: View {
                 StatusDot(status: status)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, DS.space0)
         .contentShape(Rectangle())
         .tag(reference.id)
         .accessibilityLabel("\(reference.method.uppercased()) \(reference.path)")

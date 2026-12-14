@@ -210,7 +210,7 @@ private struct MainToolbar: ToolbarContent {
                             Text("\(model.diagnosticCount)")
                                 .font(.caption2.bold())
                                 .foregroundStyle(.white)
-                                .padding(4)
+                                .padding(DS.space1)
                                 .background(.red, in: Circle())
                                 .offset(x: 8, y: -8)
                         }

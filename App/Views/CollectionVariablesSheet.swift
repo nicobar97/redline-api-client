@@ -13,7 +13,7 @@ struct CollectionVariablesSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: DS.space3) {
             HStack {
                 Text("Variables — \(collection?.name ?? "Collection")").font(.headline)
                 Spacer()
@@ -32,7 +32,7 @@ struct CollectionVariablesSheet: View {
                 },
                 onRemove: { name in model.removeCollectionVariable(collectionId, name: name) })
         }
-        .padding(20)
+        .padding(DS.sheetPadding)
         .frame(width: 720)
     }
 

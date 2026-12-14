@@ -24,8 +24,8 @@ struct AddMenuPopover: View {
     let onNewFolder: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: DS.space3) {
+            HStack(spacing: DS.space2) {
                 Image(systemName: "text.insert")
                     .foregroundStyle(.secondary)
                 // Vertical so pasted multi-line JSON/YAML keeps its line breaks.
@@ -46,8 +46,8 @@ struct AddMenuPopover: View {
                 .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .help("Import pasted content")
             }
-            .padding(10)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
+            .padding(DS.space3)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: DS.cornerMedium))
 
             Text("Imports as soon as you paste: OpenAPI or Postman creates a collection · cURL creates a request · a URL imports a collection")
                 .font(.caption)
@@ -83,7 +83,7 @@ struct AddMenuPopover: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(16)
+        .padding(DS.space4)
         .frame(width: 360)
     }
 }
@@ -104,7 +104,7 @@ struct NewFolderSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: DS.space3) {
             Text("New Folder").font(.headline)
             Form {
                 TextField("Folder name", text: $name)
@@ -133,7 +133,7 @@ struct NewFolderSheet: View {
                 .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || collectionId.isEmpty)
             }
         }
-        .padding(20)
+        .padding(DS.sheetPadding)
         .frame(width: 420)
         .onChange(of: collectionId) { _, _ in parentFolderId = nil }
     }

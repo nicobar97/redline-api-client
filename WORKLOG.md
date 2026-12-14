@@ -800,3 +800,24 @@ Remaining costs:
   macOS form. Glass stays for bars and floating controls.
 - Real data: collection switch ~160 ms (was ~157 ms). Build succeeds. Offscreen
   snapshot checked; not tried in the GUI.
+
+### Native look: grouped cards and one spacing scale
+
+- User request: consistent padding and margins, so the app looks like a native Mac
+  app.
+- `contentCard()` is now a grouped-form box (`groupedBox()`: quiet fill + hairline
+  border) instead of interactive Liquid Glass. Content cards aren't controls, so the
+  glass hover feedback on them was wrong; the design system already said glass is for
+  bars and floating controls. Tabs, the toolbar and the response bar keep glass.
+- New tokens: `DS.space0` (2 pt, between stacked lines of text) and
+  `DS.sheetPadding` (20 pt, the macOS sheet margin).
+- Off-scale literals moved onto the scale: 6/7 → `space2`, 10/14 → `space3`, sheet
+  margins 16/20 → `sheetPadding`, the add popover's corner 9 → `cornerMedium`. In:
+  Diagnostics, the add popover, the variables sheet, Settings' sidebar header, sidebar
+  rows, the variables editor, the response bar and the diagnostics badge. The tab bar's
+  bubble geometry is left as tuned.
+- Params: added query parameters and path names missing from the spec use the same
+  card as declared parameters (no "Value" label column, the same field font, a
+  one-line hint).
+- Light and dark snapshots checked offscreen. Perf unchanged (keystroke ~10 ms,
+  request switch ~94 ms, collection switch ~163 ms). Build succeeds.

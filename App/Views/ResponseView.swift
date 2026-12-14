@@ -70,7 +70,7 @@ struct ResponseView: View {
                 if let language = rendered?.language {
                     Text(language.rawValue)
                         .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, DS.space2).padding(.vertical, 2)
+                        .padding(.horizontal, DS.space2).padding(.vertical, DS.space0)
                         .background(.quaternary.opacity(0.6), in: Capsule())
                         .foregroundStyle(.secondary)
                 }

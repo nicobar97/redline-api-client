@@ -15,10 +15,10 @@ struct DiagnosticsSheet: View {
                 Button("Close") { model.showDiagnostics = false }
                     .keyboardShortcut(.cancelAction)
             }
-            .padding(16)
+            .padding(DS.sheetPadding)
             Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: DS.space4) {
                     if let report = model.applicationReport {
                         if report.isClean {
                             Label("All Overlay actions matched their targets.", systemImage: "checkmark.seal.fill")
@@ -38,7 +38,7 @@ struct DiagnosticsSheet: View {
                         Text("No issues detected.").foregroundStyle(.secondary)
                     }
                 }
-                .padding(16)
+                .padding(DS.sheetPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -57,7 +57,7 @@ struct DiagnosticsSheet: View {
                 Text(title).font(.headline).foregroundStyle(color)
                 ForEach(reports, id: \.actionIndex) { report in
                     HStack(alignment: .top, spacing: DS.space2) {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: DS.space0) {
                             MonoText("Action \(report.actionIndex): \(report.target)")
                             if let description = report.description {
                                 Text(description).font(.caption2).foregroundStyle(.secondary)
@@ -78,13 +78,13 @@ struct DiagnosticsSheet: View {
     @ViewBuilder
     private func section(_ title: String, color: Color, items: [String]) -> some View {
         if !items.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: DS.space2) {
                 Text(title).font(.headline).foregroundStyle(color)
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     Text(item)
                         .font(.system(.caption, design: .monospaced))
                         .textSelection(.enabled)
-                        .padding(8)
+                        .padding(DS.space2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
                 }
@@ -106,18 +106,18 @@ struct SyncReportSheet: View {
                 Button("Close") { model.showSyncReport = false }
                     .keyboardShortcut(.cancelAction)
             }
-            .padding(16)
+            .padding(DS.sheetPadding)
             Divider()
             if let report = model.syncReport {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: DS.space4) {
                         diffSection(report.diff)
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: DS.space2) {
                             Text("Your customizations").font(.headline)
                             ForEach(Array(report.actions.enumerated()), id: \.offset) { _, action in
-                                HStack(alignment: .top, spacing: 8) {
+                                HStack(alignment: .top, spacing: DS.space2) {
                                     statusIcon(action.status)
-                                    VStack(alignment: .leading, spacing: 2) {
+                                    VStack(alignment: .leading, spacing: DS.space0) {
                                         Text(action.identity.description)
                                             .font(.system(.caption, design: .monospaced).bold())
                                         Text(statusText(action.status))
@@ -128,7 +128,7 @@ struct SyncReportSheet: View {
                                         }
                                     }
                                 }
-                                .padding(8)
+                                .padding(DS.space2)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
                             }
@@ -137,7 +137,7 @@ struct SyncReportSheet: View {
                             }
                         }
                     }
-                    .padding(16)
+                    .padding(DS.sheetPadding)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -147,7 +147,7 @@ struct SyncReportSheet: View {
 
     @ViewBuilder
     private func diffSection(_ diff: Reconciler.SourceDiff) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: DS.space2) {
             Text("Provider changes").font(.headline)
             if diff.isEmpty {
                 Text("No structural differences detected.").font(.caption).foregroundStyle(.secondary)

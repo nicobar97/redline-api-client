@@ -363,12 +363,12 @@ struct OperationDetailView: View {
                             .buttonStyle(.borderless)
                             .help("Remove parameter")
                         }
-                        HStack(spacing: DS.space2) {
-                            Text("Value").font(.caption).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
-                            VariableTextField("value or {{variable}}", text: addedQueryBinding(name))
-                                .textFieldStyle(.roundedBorder)
-                                .font(.system(.caption, design: .monospaced))
-                        }
+                        VariableTextField("value or {{variable}}", text: addedQueryBinding(name))
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(.callout, design: .monospaced))
+                        Text("Added to this request; saved with it (⌘S).")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                     .contentCard()
                 }
@@ -385,11 +385,11 @@ struct OperationDetailView: View {
             HStack(spacing: DS.space2) {
                 TextField("name", text: $newQueryName)
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(.caption, design: .monospaced))
+                    .font(.system(.callout, design: .monospaced))
                     .frame(width: 160)
                 VariableTextField("value or {{variable}}", text: $newQueryValue)
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(.caption, design: .monospaced))
+                    .font(.system(.callout, design: .monospaced))
                 Button("Add") {
                     let name = newQueryName.trimmingCharacters(in: .whitespaces)
                     guard !name.isEmpty else { return }
@@ -415,16 +415,17 @@ struct OperationDetailView: View {
                 Badge("not in spec", .orange)
                 Spacer()
             }
-            HStack(spacing: DS.space2) {
-                Text("Value").font(.caption).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
-                VariableTextField("value or {{variable}}", text: Binding {
-                    model.runtime(for: operation).pathParameters[name] ?? ""
-                } set: { newValue in
-                    model.updateRuntime(for: operation) { $0.pathParameters[name] = newValue }
-                })
-                .textFieldStyle(.roundedBorder)
-                .font(.system(.caption, design: .monospaced))
-            }
+            VariableTextField("value or {{variable}}", text: Binding {
+                model.runtime(for: operation).pathParameters[name] ?? ""
+            } set: { newValue in
+                model.updateRuntime(for: operation) { $0.pathParameters[name] = newValue }
+            })
+            .textFieldStyle(.roundedBorder)
+            .font(.system(.callout, design: .monospaced))
+            Text("In the URL but not declared in the spec. The value is kept for this request; it isn't saved to the contract.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .contentCard()
     }

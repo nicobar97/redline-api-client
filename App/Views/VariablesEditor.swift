@@ -202,7 +202,7 @@ private struct VariableRowView: View {
         }
         .textFieldStyle(.plain)
         .font(.caption)
-        .padding(.vertical, 2)
+        .padding(.vertical, DS.space0)
         .onAppear { name = item.name; value = item.value }
         .onChange(of: item) { _, newItem in
             if focus == nil { name = newItem.name; value = newItem.value }

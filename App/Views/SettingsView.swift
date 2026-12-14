@@ -16,8 +16,8 @@ struct SettingsView: View {
                 Text("Settings")
                     .font(.headline)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, DS.space4)
+                    .padding(.vertical, DS.space3)
                 List(selection: $tab) {
                 Label("Appearance", systemImage: "paintpalette")
                     .tag(SettingsTab.appearance.rawValue)
