@@ -16,6 +16,7 @@ extension View {
 
 private struct VariableCompletionModifier: ViewModifier {
     @Environment(AppModel.self) private var model
+    @Environment(\.accent) private var accent
     @Binding var text: String
     @FocusState private var focused: Bool
     @State private var owner = UUID()
@@ -49,7 +50,7 @@ private struct VariableCompletionModifier: ViewModifier {
         }
         let caretRect = textView.firstRect(forCharacterRange: NSRange(location: location, length: 0), actualRange: nil)
         let snapshot = text
-        CompletionPanel.shared.show(items: items, below: caretRect, in: window, owner: owner) { suggestion in
+        CompletionPanel.shared.show(items: items, below: caretRect, in: window, owner: owner, accent: accent) { suggestion in
             guard let result = VariableCompletion.complete(snapshot, with: suggestion.name, caret: caret) else { return }
             text = result.text
             let newCaret = result.caret.utf16Offset(in: result.text)
@@ -74,6 +75,9 @@ final class CompletionPanel {
     final class State {
         var items: [VariableSuggestion] = []
         var selected = 0
+        /// The app accent, passed in: the panel's own window doesn't inherit the
+        /// environment of the field it completes.
+        var accent = AppAccent.standard.color
         var pick: (VariableSuggestion) -> Void = { _ in }
     }
 
@@ -88,9 +92,10 @@ final class CompletionPanel {
     var isVisible: Bool { panel?.isVisible == true }
 
     func show(items: [VariableSuggestion], below caret: NSRect, in window: NSWindow, owner: UUID,
-              pick: @escaping (VariableSuggestion) -> Void) {
+              accent: Color, pick: @escaping (VariableSuggestion) -> Void) {
         let previous = state.items.map(\.name)
         state.items = items
+        state.accent = accent
         state.pick = { [weak self] suggestion in
             pick(suggestion)
             self?.hideNow()
@@ -261,6 +266,6 @@ private struct CompletionList: View {
         }
         .padding(.horizontal, DS.space2)
         .frame(height: 26)
-        .background(selected ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: DS.cornerSmall))
+        .background(selected ? state.accent : .clear, in: RoundedRectangle(cornerRadius: DS.cornerSmall))
     }
 }

@@ -139,6 +139,7 @@ struct VariablesEditor: View {
 /// One editable row. Name and value edits commit on Return or when the field loses
 /// focus, so typing doesn't rewrite the workspace / Keychain on every keystroke.
 private struct VariableRowView: View {
+    @Environment(\.accent) private var accent
     let item: VariableItem
     let onSet: (_ name: String, _ value: String, _ secret: Bool) -> Void
     let onRemove: (_ name: String) -> Void
@@ -155,7 +156,7 @@ private struct VariableRowView: View {
                 onSet(item.name, item.value, !item.isSecret)
             } label: {
                 Image(systemName: item.isSecret ? "lock.fill" : "lock.open")
-                    .foregroundStyle(item.isSecret ? Color.accentColor : .secondary)
+                    .foregroundStyle(item.isSecret ? accent : .secondary)
             }
             .buttonStyle(.borderless)
             .help(item.isSecret ? "Secret (Keychain) — click to make plain" : "Plain — click to store in the Keychain")

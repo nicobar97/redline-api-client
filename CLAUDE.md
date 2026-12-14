@@ -139,6 +139,10 @@ How to apply:
   OpenAPI source (`WorkspaceSource`); their requests are Overlay-created operations.
   Legacy `DraftRequest`s are migrated on load (`AppModel+Migration`); only drafts
   whose method + path collide stay drafts.
+- **Accent color**: never `Color.accentColor` (that is the *system* accent, blue by
+  default, and ignores the user's choice). Read `@Environment(\.accent)` or use the
+  `.tint` shape style; scene roots apply it with `.appAccent(_:)`. Windows SwiftUI
+  doesn't parent (the `{{` completion panel) get the accent passed in.
 - Engine code lives in ContractKit; App code must not reimplement spec logic.
 - Errors are surfaced as diagnostics/reports, not swallowed; unsupported JSONPath syntax
   must produce an explicit diagnostic, never a silent no-op or wrong match.

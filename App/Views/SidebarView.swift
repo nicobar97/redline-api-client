@@ -226,6 +226,7 @@ private struct DisclosureChevron: View {
 
 /// Accepts sidebar drops and draws the insertion indicator while targeted.
 private struct SidebarDropTarget: ViewModifier {
+    @Environment(\.accent) private var accent
     @Environment(AppModel.self) private var model
     let collectionId: String
     let folderId: String?
@@ -242,7 +243,7 @@ private struct SidebarDropTarget: ViewModifier {
                 return true
             } isTargeted: { isTargeted = $0 }
             .overlay(alignment: Alignment(horizontal: .center, vertical: indicatorEdge)) {
-                if isTargeted { Capsule().fill(Color.accentColor).frame(height: 2) }
+                if isTargeted { Capsule().fill(accent).frame(height: 2) }
             }
     }
 }
@@ -411,15 +412,16 @@ private struct FolderRows: View {
 
 /// The collection's icon on a small accent-tinted tile (white on a selected row).
 private struct CollectionIconTile: View {
+    @Environment(\.accent) private var accent
     @Environment(\.backgroundProminence) private var prominence
 
     var body: some View {
         let selected = prominence == .increased
         Image(systemName: "shippingbox.fill")
             .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(selected ? Color.white : Color.accentColor)
+            .foregroundStyle(selected ? Color.white : accent)
             .frame(width: 20, height: 20)
-            .background(selected ? Color.white.opacity(0.22) : Color.accentColor.opacity(0.15),
+            .background(selected ? Color.white.opacity(0.22) : accent.opacity(0.15),
                         in: RoundedRectangle(cornerRadius: DS.cornerSmall))
     }
 }
@@ -427,6 +429,7 @@ private struct CollectionIconTile: View {
 /// The selected row's background: a Liquid Glass bubble tinted with the accent
 /// (a soft accent fill before macOS 26). Unselected rows draw nothing.
 private struct SelectionBubble: View {
+    @Environment(\.accent) private var accent
     let selected: Bool
 
     var body: some View {
@@ -435,9 +438,9 @@ private struct SelectionBubble: View {
             Group {
                 if #available(macOS 26.0, *) {
                     shape.fill(Color.clear)
-                        .glassEffect(.regular.tint(Color.accentColor.opacity(0.4)), in: shape)
+                        .glassEffect(.regular.tint(accent.opacity(0.4)), in: shape)
                 } else {
-                    shape.fill(Color.accentColor.opacity(0.25))
+                    shape.fill(accent.opacity(0.25))
                 }
             }
             .padding(.horizontal, DS.space2)

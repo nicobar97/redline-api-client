@@ -10,6 +10,7 @@ import ContractKit
 /// - Export: every export with what it contains, as JSON or YAML.
 /// The source is an attribute of the collection, so its settings live here too.
 struct CollectionOverviewView: View {
+    @Environment(\.accent) private var accent
     @Environment(AppModel.self) private var model
     let collection: ClientData.Collection
     @State private var tab = HomeTab.overview
@@ -110,9 +111,9 @@ struct CollectionOverviewView: View {
             HStack(alignment: .center, spacing: DS.space3) {
                 Image(systemName: "shippingbox.fill")
                     .font(.system(size: 30))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(accent)
                     .frame(width: 44, height: 44)
-                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: DS.cornerMedium))
+                    .background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: DS.cornerMedium))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(collection.name)
                         .font(.title2.weight(.semibold))
@@ -321,6 +322,7 @@ struct CollectionOverviewView: View {
 // MARK: - Export
 
 private struct ExportRow: View {
+    @Environment(\.accent) private var accent
     @Environment(AppModel.self) private var model
     let artifact: AppModel.ExportArtifact
     let systemImage: String
@@ -332,7 +334,7 @@ private struct ExportRow: View {
         HStack(alignment: .center, spacing: DS.space3) {
             Image(systemName: systemImage)
                 .font(.title3)
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(accent)
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: DS.space0) {
                 Text(title)
@@ -522,7 +524,8 @@ private struct EndpointsSummary: View {
             if groups.count > Self.collapsedLimit {
                 Divider()
                 Button(showAll ? "Show Fewer" : "Show All \(groups.count) Folders") { showAll.toggle() }
-                    .buttonStyle(.link)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.tint)
                     .padding(.vertical, DS.space2)
             }
         }

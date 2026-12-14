@@ -998,3 +998,21 @@ Remaining costs:
   the stored preference and the fallback. A color the user already chose is kept;
   users who never picked one move from blue to red.
 - Build succeeds.
+
+### Accent from the design system everywhere
+
+- User report: after switching to red, many highlights stayed blue, especially glass.
+- Cause: `Color.accentColor` is the system accent and ignores `.tint`. The active tab
+  bubble, the home tab bar's pill, the sidebar selection bubble and collection tile,
+  the unsaved dot and badges, the drop indicator, the overview icons, the secret
+  lock and the `{{` panel's selected row all used it.
+- New `EnvironmentValues.accent` (`@Entry`, default `AppAccent.standard`) and
+  `View.appAccent(_:)` (`.tint` + `\.accent`), applied at both scene roots. Every
+  `Color.accentColor` now reads `\.accent`; `tabBubble` became a `ViewModifier` to
+  read it. `Badge` without a color uses the accent. The completion panel lives in
+  its own `NSPanel`, so the accent is passed through `CompletionPanel.show`.
+- "Show All Folders" is a plain button in the tint instead of the system link blue.
+- Kept on purpose: semantic colors (GET and 3xx blue, external refs), and what
+  AppKit draws with the system accent (focus rings, text selection, native list
+  selection in Settings ▸ Environments).
+- Rule added to CLAUDE.md. Probe: `\.accent` and `.tint` follow `appAccent`. Build succeeds.

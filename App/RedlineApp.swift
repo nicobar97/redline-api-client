@@ -28,7 +28,7 @@ struct RedlineApp: App {
                 .environment(model)
                 .background(CloseTabShortcut(model: model).frame(width: 0, height: 0))
                 .preferredColorScheme(colorScheme)
-                .tint(tint)
+                .appAccent(tint)
         }
         // The minimum comes from the content (sidebar + detail column floor), so
         // the window can never get narrower than what it shows.
@@ -38,7 +38,7 @@ struct RedlineApp: App {
             SettingsView()
                 .environment(model)
                 .preferredColorScheme(colorScheme)
-                .tint(tint)
+                .appAccent(tint)
         }
         .commands { RedlineCommands(model: model, appearance: $appearance) }
     }

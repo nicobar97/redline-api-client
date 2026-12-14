@@ -100,7 +100,7 @@ struct OperationDetailView: View {
                     .help("Authentication configured")
             }
             if model.activeIsDirty {
-                Badge("unsaved", .accentColor)
+                Badge("unsaved")
                 Button {
                     model.saveActiveRequest()
                 } label: {
@@ -350,7 +350,7 @@ struct OperationDetailView: View {
                         HStack(spacing: DS.space2) {
                             MonoText(name, size: 12).fontWeight(.semibold)
                             Badge("query", .secondary)
-                            Badge("added", .accentColor)
+                            Badge("added")
                             Spacer()
                             Button {
                                 mutateEdits { $0.addedQuery.removeValue(forKey: name) }

@@ -70,16 +70,8 @@ extension View {
 
     /// Safari-style tab bubble: a Liquid Glass capsule, tinted with the accent when
     /// active. Before macOS 26, a soft capsule fill.
-    @ViewBuilder
     func tabBubble(active: Bool) -> some View {
-        if #available(macOS 26.0, *) {
-            self.glassEffect(active ? .regular.tint(.accentColor.opacity(0.35)).interactive()
-                                    : .regular.interactive(),
-                             in: .capsule)
-        } else {
-            self.background(active ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.06),
-                            in: Capsule())
-        }
+        modifier(TabBubble(active: active))
     }
 
     /// Grouped content card: consistent padding in a grouped-form box. Content is
@@ -119,10 +111,28 @@ extension View {
     }
 }
 
+private struct TabBubble: ViewModifier {
+    @Environment(\.accent) private var accent
+    let active: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(active ? .regular.tint(accent.opacity(0.35)).interactive()
+                                       : .regular.interactive(),
+                                in: .capsule)
+        } else {
+            content.background(active ? accent.opacity(0.2) : Color.primary.opacity(0.06),
+                               in: Capsule())
+        }
+    }
+}
+
 /// A tab bar in Liquid Glass: one glass capsule holding the tabs, with a soft accent
 /// pill that slides to the selected one (in the manner of the macOS 26 segmented
 /// look in toolbars). Before macOS 26, a standard segmented picker.
 struct GlassTabBar<Tab: Hashable & Identifiable>: View {
+    @Environment(\.accent) private var accent
     @Binding var selection: Tab
     let tabs: [Tab]
     let title: (Tab) -> String
@@ -144,7 +154,7 @@ struct GlassTabBar<Tab: Hashable & Identifiable>: View {
                             .background {
                                 if selected {
                                     Capsule()
-                                        .fill(Color.accentColor.opacity(0.28))
+                                        .fill(accent.opacity(0.28))
                                         .matchedGeometryEffect(id: "pill", in: pill)
                                 }
                             }
@@ -204,8 +214,23 @@ struct GlassGroup<Content: View>: View {
     }
 }
 
-/// App accent choices (Settings ▸ Appearance). One accent at a time, applied via
-/// `.tint` at the scene root so every standard control follows it.
+extension EnvironmentValues {
+    /// The app accent the user picked (Settings ▸ Appearance). Read this, or use the
+    /// `.tint` shape style, never `Color.accentColor`: that is the *system* accent
+    /// (blue by default) and ignores the app's choice.
+    @Entry var accent: Color = AppAccent.standard.color
+}
+
+extension View {
+    /// Applies the app accent to a window's content: `.tint` for standard controls,
+    /// `\.accent` for the design system's own glass, pills and highlights.
+    func appAccent(_ color: Color) -> some View {
+        tint(color).environment(\.accent, color)
+    }
+}
+
+/// App accent choices (Settings ▸ Appearance). One accent at a time, applied with
+/// `appAccent(_:)` at each scene root.
 enum AppAccent: String, CaseIterable, Identifiable {
     case red, blue, purple, pink, orange, green, graphite
     /// Redline's own color: the default, and first in the picker.
@@ -330,17 +355,21 @@ struct MethodPill: View {
     }
 }
 
-/// Small colored capsule badge (methods, statuses, states).
+/// Small colored capsule badge (methods, statuses, states). Without a color it
+/// uses the app accent.
 struct Badge: View {
+    @Environment(\.accent) private var accent
     let text: String
-    let color: Color
+    let tint: Color?
     var prominent = false
 
-    init(_ text: String, _ color: Color, prominent: Bool = false) {
+    init(_ text: String, _ color: Color? = nil, prominent: Bool = false) {
         self.text = text
-        self.color = color
+        self.tint = color
         self.prominent = prominent
     }
+
+    private var color: Color { tint ?? accent }
 
     var body: some View {
         Text(text)
@@ -354,11 +383,12 @@ struct Badge: View {
 
 /// Accent dot marking a request with unsaved edits.
 struct UnsavedDot: View {
+    @Environment(\.accent) private var accent
     var size: CGFloat = 6
 
     var body: some View {
         Circle()
-            .fill(Color.accentColor)
+            .fill(accent)
             .frame(width: size, height: size)
             .help("Unsaved changes")
             .accessibilityLabel("Unsaved changes")

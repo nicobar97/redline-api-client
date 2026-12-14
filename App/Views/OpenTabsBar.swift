@@ -165,6 +165,7 @@ struct CollectionTabsBar: View {
 }
 
 private struct CollectionChip: View {
+    @Environment(\.accent) private var accent
     let title: String
     let systemImage: String
     let count: Int
@@ -175,7 +176,7 @@ private struct CollectionChip: View {
         HStack(spacing: DS.space2) {
             Image(systemName: systemImage)
                 .font(.caption2)
-                .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
+                .foregroundStyle(isActive ? accent : Color.secondary)
             Text(title)
                 .font(.caption)
                 .lineLimit(1)

@@ -35,7 +35,7 @@ struct ParameterCard: View {
                 if param.required { Badge("required", .red) }
                 if param.raw["deprecated"]?.boolValue == true { Badge("deprecated", .orange) }
                 Spacer()
-                if current != committed { Badge("unsaved", .accentColor) }
+                if current != committed { Badge("unsaved") }
             }
             if let description = param.description, !description.isEmpty {
                 Text(description)
