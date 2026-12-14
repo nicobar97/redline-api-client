@@ -53,14 +53,6 @@ struct ContentView: View {
         .sheet(isPresented: $showNewFolderSheet) {
             NewFolderSheet(preferredCollectionId: preferredCollectionId)
         }
-        .sheet(item: $model.draftSaveRequest, onDismiss: {
-            // Dismissed without saving (Esc / Cancel): stop the pending close-after-save.
-            if model.draftSaveRequest == nil { model.pendingCloseAfterTransientSave = nil }
-        }) { request in
-            if let draft = model.transientDrafts[request.id] {
-                SaveDraftSheet(draft: draft, preferredCollectionId: preferredCollectionId)
-            }
-        }
         .sheet(isPresented: $model.showDiagnostics) { DiagnosticsSheet() }
         .sheet(isPresented: $model.showSyncReport) { SyncReportSheet() }
         .alert("New Collection", isPresented: $showNewCollection) {
@@ -95,11 +87,7 @@ struct ContentView: View {
             },
             onNewOperation: {
                 model.isAddMenuPresented = false
-                if let collectionId = preferredCollectionId {
-                    model.beginNewRequest(collectionId: collectionId)
-                } else {
-                    model.errorMessage = "Create or import a collection before adding an OpenAPI operation."
-                }
+                model.beginNewRequest(collectionId: preferredCollectionId)
             },
             onNewCollection: {
                 model.isAddMenuPresented = false
@@ -145,9 +133,8 @@ struct ContentView: View {
         guard !value.isEmpty else { return }
         if value.lowercased().hasPrefix("curl ") || value.lowercased() == "curl" {
             do {
-                let draft = try CurlRequestParser.parse(value)
                 model.isAddMenuPresented = false
-                model.openTransientDraft(draft)
+                try model.importCurl(value)
                 addInput = ""
             } catch {
                 model.errorMessage = error.localizedDescription

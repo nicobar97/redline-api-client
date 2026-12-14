@@ -20,7 +20,8 @@ enum SecretAccount {
 final class KeychainStore: SecretStoring {
     private let service: String
 
-    init(service: String = "Redline") {
+    /// `REDLINE_KEYCHAIN_SERVICE` isolates a test run from the real Keychain items.
+    init(service: String = ProcessInfo.processInfo.environment["REDLINE_KEYCHAIN_SERVICE"] ?? "Redline") {
         self.service = service
     }
 

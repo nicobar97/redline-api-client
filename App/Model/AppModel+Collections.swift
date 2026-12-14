@@ -3,11 +3,29 @@ import ContractKit
 
 /// Collections, folders and references: client data, never Overlay.
 extension AppModel {
-    func addCollection(name: String) {
-        let collection = ClientData.Collection(name: name)
+    /// A collection created in the app still owns a real (empty) OpenAPI source, so
+    /// its requests are Overlay operations edited with the same editor as imports.
+    @discardableResult
+    func addCollection(name: String) -> String? {
+        guard let sourceId = createWorkspaceSource(named: name) else { return nil }
+        let collection = ClientData.Collection(name: name, sourceId: sourceId)
         clientData.collections.append(collection)
         saveClientData()
         selectCollection(collection.id)
+        return collection.id
+    }
+
+    /// Writes an empty OpenAPI document as a new source.
+    func createWorkspaceSource(named name: String) -> String? {
+        do {
+            let record = try store.sources.addSource(displayName: name,
+                                                     data: WorkspaceSource.emptyDocumentData(title: name))
+            reloadSources()
+            return record.id
+        } catch {
+            errorMessage = "Could not create the collection's source: \(error)"
+            return nil
+        }
     }
 
     func renameCollection(_ id: String, to name: String) {
@@ -158,10 +176,7 @@ extension AppModel {
         openTabs = []
         activeTabId = nil
         pendingClose = nil
-        transientDrafts = [:]
         draftEdits = [:]
-        draftSaveRequest = nil
-        pendingCloseAfterTransientSave = nil
         pendingEdits = [:]
         runtimeByOperation = [:]
         authByKey = [:]

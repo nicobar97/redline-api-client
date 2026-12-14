@@ -204,10 +204,10 @@ extension OverlayAuthor {
             pathItem.set(method, .object(op))
             paths.set(path, .object(pathItem))
             document.actions[i].update = .object(paths)
-            if let description { document.actions[i].description = description }
         } else {
+            // One action holds every created operation, so it gets a stable label.
             document.actions.append(OverlayDocument.Action(
-                target: Self.pathsTarget, description: description,
+                target: Self.pathsTarget, description: description ?? "Requests created in Redline",
                 update: .object(JSONObject([(path, .object(JSONObject([(method, .object(op))])))]))))
         }
     }
@@ -257,14 +257,18 @@ extension OverlayAuthor {
     ///   operation itself, existing ones are changed in place, and examples are
     ///   replaced (removal then update) instead of object-merged.
     ///
-    /// `effective` is the operation as it currently appears with this Overlay applied.
-    public mutating func apply(_ patch: OperationPatch, method: String, path: String, effective: JSONObject) {
+    /// `effective` is the operation as it currently appears with this Overlay applied;
+    /// `source` is the same operation in the provider snapshot (nil when it doesn't
+    /// exist there). Which actions are emitted is decided from `source`, so a second
+    /// save never targets something only the first save created.
+    public mutating func apply(_ patch: OperationPatch, method: String, path: String,
+                               effective: JSONObject, source: JSONObject?) {
         guard !patch.isEmpty else { return }
         if var owned = createdOperation(method: method, path: path) {
             Self.patch(&owned, with: patch)
             setCreatedOperation(owned, method: method, path: path)
         } else {
-            applyToProviderOperation(patch, method: method, path: path, effective: effective)
+            applyToProviderOperation(patch, method: method, path: path, effective: effective, source: source ?? JSONObject())
         }
     }
 
@@ -284,7 +288,7 @@ extension OverlayAuthor {
         }
         func setExample(_ value: String, at i: Int) {
             guard var param = parameters[i].objectValue else { return }
-            param.set("example", .string(value))
+            if value.isEmpty { param.remove("example") } else { param.set("example", .string(value)) }
             parameters[i] = .object(param)
         }
         for (key, value) in patch.parameterExamples {
@@ -315,7 +319,7 @@ extension OverlayAuthor {
     }
 
     private mutating func applyToProviderOperation(_ patch: OperationPatch, method: String, path: String,
-                                                   effective: JSONObject) {
+                                                   effective: JSONObject, source: JSONObject) {
         let target = Self.operationTarget(method: method, path: path)
         let label = "\(method.uppercased()) \(path)"
 
@@ -327,7 +331,7 @@ extension OverlayAuthor {
         // Servers: never array-merge (that would concatenate a second entry).
         switch patch.server {
         case .set(let url):
-            if effective["servers"]?.arrayValue?.isEmpty == false && !actionUpdate(at: target, has: "servers") {
+            if source["servers"]?.arrayValue?.isEmpty == false {
                 setUpdate(target: target + ".servers[0].url", value: .string(url), description: "Server for \(label)")
             } else {
                 replaceUpdateKey("servers", with: [["url": .string(url)]], target: target, description: "Server for \(label)")
@@ -339,20 +343,21 @@ extension OverlayAuthor {
             break
         }
 
-        let existing = Set((effective["parameters"]?.arrayValue ?? []).compactMap { param -> OperationPatch.ParameterKey? in
-            guard let name = param["name"]?.stringValue, let location = param["in"]?.stringValue else { return nil }
-            return .init(location: location, name: name)
-        })
+        // Parameters. Ones this Overlay added are edited inside the action that added
+        // them; provider ones through a name+in filter (a `$ref`/path-level parameter
+        // doesn't match it and shows up as orphaned in Diagnostics, never silently lost).
+        let present = Set((effective["parameters"]?.arrayValue ?? []).compactMap(Self.parameterKey))
         var examples = patch.parameterExamples
         var added: [JSONValue] = []
         for (key, value) in patch.addedParameters.sorted(by: { ($0.key.location, $0.key.name) < ($1.key.location, $1.key.name) }) {
-            if existing.contains(key) {
+            if present.contains(key) {
                 examples[key] = value
             } else {
                 added.append(OperationDraftConverter.parameter(name: key.name, location: key.location, example: value))
             }
         }
-        for (key, value) in examples where existing.contains(key) {
+        for (key, value) in examples {
+            if editAddedParameter(key, method: method, path: path, setExample: value) { continue }
             let paramTarget = Self.parameterTarget(method: method, path: path, parameterName: key.name, location: key.location)
             if value.isEmpty {
                 removeUpdateKey("example", target: paramTarget)
@@ -362,39 +367,76 @@ extension OverlayAuthor {
             }
         }
         if !added.isEmpty {
-            if effective["parameters"] != nil {
+            if source["parameters"] != nil {
                 setUpdate(target: target + ".parameters", value: .array(added), description: "Added parameters to \(label)")
             } else {
                 setUpdate(target: target, value: ["parameters": .array(added)], description: "Added parameters to \(label)")
             }
         }
-        for key in patch.removedParameters where existing.contains(key) {
+        for key in patch.removedParameters {
+            if editAddedParameter(key, method: method, path: path, setExample: nil) { continue }
             let paramTarget = Self.parameterTarget(method: method, path: path, parameterName: key.name, location: key.location)
             document.actions.removeAll { $0.target == paramTarget }
             setRemoval(target: paramTarget, description: "Removed \(key.location) \(key.name) from \(label)")
         }
 
+        // Body: replace the example, never object-merge it into the previous one.
         if let (media, example) = patch.body {
-            let mediaTarget = target + "['requestBody']['content']['\(Self.escape(media))']"
-            if effective["requestBody"]?["content"]?[media] != nil {
-                // Replace, don't merge: drop earlier body actions, remove the current
-                // example, then set the new one (actions apply in order).
+            let bodyUpdate: JSONValue = ["example": example]
+            let contentTarget = target + "['requestBody']['content']"
+            let mediaTarget = contentTarget + "['\(Self.escape(media))']"
+            if let sourceMedia = source["requestBody"]?["content"]?[media] {
                 document.actions.removeAll { $0.target == mediaTarget || $0.target == mediaTarget + ".example" }
-                if effective["requestBody"]?["content"]?[media]?["example"] != nil {
+                if sourceMedia["example"] != nil {
                     document.actions.append(.init(target: mediaTarget + ".example", remove: true))
                 }
-                document.actions.append(.init(target: mediaTarget, description: "Body example for \(label)",
-                                              update: ["example": example]))
+                document.actions.append(.init(target: mediaTarget, description: "Body example for \(label)", update: bodyUpdate))
+            } else if source["requestBody"]?["content"] != nil {
+                replaceUpdateKey(media, with: bodyUpdate, target: contentTarget, description: "Body example for \(label)")
             } else {
-                setUpdate(target: target,
-                          value: ["requestBody": ["content": .object(JSONObject([(key: media, value: ["example": example] as JSONValue)]))]],
-                          description: "Body example for \(label)")
+                replaceUpdateKey("requestBody", with: ["content": .object(JSONObject([(key: media, value: bodyUpdate)]))],
+                                 target: target, description: "Body example for \(label)")
             }
         }
     }
 
-    private func actionUpdate(at target: String, has key: String) -> Bool {
-        document.actions.contains { $0.target == target && !$0.isRemoval && $0.update?[key] != nil }
+    static func parameterKey(_ param: JSONValue) -> OperationPatch.ParameterKey? {
+        guard let name = param["name"]?.stringValue, let location = param["in"]?.stringValue else { return nil }
+        return .init(location: location, name: name)
+    }
+
+    /// Finds `key` among the parameters this Overlay added to the operation (an
+    /// operation update's `parameters`, or a `.parameters` array update) and sets its
+    /// example — or removes it when `setExample` is nil. False when not found.
+    private mutating func editAddedParameter(_ key: OperationPatch.ParameterKey, method: String, path: String,
+                                             setExample value: String?) -> Bool {
+        let target = Self.operationTarget(method: method, path: path)
+        for i in document.actions.indices where !document.actions[i].isRemoval {
+            let action = document.actions[i]
+            let inOperationUpdate = action.target == target
+            guard inOperationUpdate || action.target == target + ".parameters",
+                  var params = (inOperationUpdate ? action.update?["parameters"] : action.update)?.arrayValue,
+                  let j = params.firstIndex(where: { Self.parameterKey($0) == key }) else { continue }
+            if let value, var param = params[j].objectValue {
+                if value.isEmpty { param.remove("example") } else { param.set("example", .string(value)) }
+                params[j] = .object(param)
+            } else {
+                params.remove(at: j)
+            }
+            if inOperationUpdate {
+                if params.isEmpty {
+                    removeUpdateKey("parameters", target: target)
+                } else {
+                    replaceUpdateKey("parameters", with: .array(params), target: target, description: "")
+                }
+            } else if params.isEmpty {
+                document.actions.remove(at: i)
+            } else {
+                document.actions[i].update = .array(params)
+            }
+            return true
+        }
+        return false
     }
 
     /// Sets `key` in the update of the action at `target`, replacing (not merging)

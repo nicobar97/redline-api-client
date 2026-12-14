@@ -52,13 +52,9 @@ final class AppModel {
     var openTabs: [RequestTab] = []
     var activeTabId: String?
     var pendingClose: PendingClose?
-    /// Drafts not yet saved into any collection.
-    var transientDrafts: [String: ClientData.DraftRequest] = [:]
     /// Unsaved working copies of drafts that already live in a collection. Kept out
     /// of `clientData` so an unrelated `saveClientData()` never persists them.
     var draftEdits: [String: ClientData.DraftRequest] = [:]
-    var draftSaveRequest: DraftSaveRequest?
-    var pendingCloseAfterTransientSave: [String]?
 
     // MARK: In-app edits (third layer: source → Overlay → edits until saved)
 
@@ -116,6 +112,7 @@ final class AppModel {
         self.clientData = (try? store.loadClientData()) ?? ClientData()
         self.sources = (try? store.sources.listSources()) ?? []
         migrateSourceCollectionLinks()
+        migrateToUnifiedRequests()
         if let first = clientData.collections.first {
             selectCollection(first.id)
         }

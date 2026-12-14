@@ -90,7 +90,7 @@ final class OperationAuthoringTests: XCTestCase {
 
         for _ in 0..<2 {
             let (doc, _) = effective(WorkspaceSource.emptyDocument(title: "t"), author)
-            author.apply(patch, method: "get", path: "/a", effective: try op(doc, "get", "/a").raw.objectValue!)
+            author.apply(patch, method: "get", path: "/a", effective: try op(doc, "get", "/a").raw.objectValue!, source: nil)
             patch.server = .set("https://two.test")
             patch.addedParameters[.init(location: "header", name: "X-Key")] = "2"
         }
@@ -119,6 +119,54 @@ final class OperationAuthoringTests: XCTestCase {
         ],
     ]
 
+    private func sourceOp(_ method: String, _ path: String) -> JSONObject? {
+        providerSource.value(atKeyPath: ["paths", path, method])?.objectValue
+    }
+
+    func testSchemaOnlyBodySavedTwiceStaysClean() throws {
+        let source: JSONValue = [
+            "openapi": "3.1.0", "info": ["title": "P", "version": "1"],
+            "paths": ["/s": ["post": [
+                "requestBody": ["content": ["application/json": ["schema": ["type": "object"]]]],
+                "responses": ["200": ["description": "ok"]],
+            ]]],
+        ]
+        var author = emptyAuthor
+        for value in ["one", "two"] {
+            let (doc, _) = OverlayEngine.apply(author.document, to: source)
+            var patch = OperationPatch()
+            patch.body = ("application/json", ["v": .string(value)])
+            author.apply(patch, method: "post", path: "/s", effective: try op(doc, "post", "/s").raw.objectValue!,
+                         source: source.value(atKeyPath: ["paths", "/s", "post"])?.objectValue)
+        }
+        let (doc, report) = OverlayEngine.apply(author.document, to: source)
+        XCTAssertTrue(report.isClean, "\(report.orphanedActions) \(report.failedActions)")
+        XCTAssertEqual(try op(doc, "post", "/s").requestBody?.content.first?.value["example"], ["v": "two"])
+        XCTAssertNotNil(try op(doc, "post", "/s").requestBody?.content.first?.value["schema"])
+    }
+
+    func testEditingThenRemovingAnAddedProviderHeaderLeavesNoTrace() throws {
+        var author = emptyAuthor
+        let key = OperationPatch.ParameterKey(location: "header", name: "X-A")
+        for step in 0..<3 {
+            let (doc, _) = effective(providerSource, author)
+            var patch = OperationPatch()
+            switch step {
+            case 0: patch.addedParameters[key] = "1"
+            case 1: patch.parameterExamples[key] = "2"
+            default: patch.removedParameters = [key]
+            }
+            author.apply(patch, method: "get", path: "/bare", effective: try op(doc, "get", "/bare").raw.objectValue!,
+                         source: sourceOp("get", "/bare"))
+            if step == 1 {
+                let (afterEdit, report) = effective(providerSource, author)
+                XCTAssertTrue(report.isClean)
+                XCTAssertEqual(try op(afterEdit, "get", "/bare").parameters.first?.example, "2")
+            }
+        }
+        XCTAssertTrue(author.document.actions.isEmpty, "\(author.document.actions)")
+    }
+
     func testAddingHeaderToOperationWithoutParametersDoesNotOrphan() throws {
         var author = emptyAuthor
         for _ in 0..<2 {
@@ -127,7 +175,8 @@ final class OperationAuthoringTests: XCTestCase {
             patch.addedParameters[.init(location: "header", name: "X-Tenant")] = "acme"
             patch.server = .set("https://staging.test")
             patch.body = ("application/json", ["hello": "world"])
-            author.apply(patch, method: "get", path: "/bare", effective: try op(doc, "get", "/bare").raw.objectValue!)
+            author.apply(patch, method: "get", path: "/bare", effective: try op(doc, "get", "/bare").raw.objectValue!,
+                         source: sourceOp("get", "/bare"))
         }
         let (doc, report) = effective(providerSource, author)
         XCTAssertTrue(report.isClean, "\(report.orphanedActions) \(report.failedActions)")
@@ -146,7 +195,8 @@ final class OperationAuthoringTests: XCTestCase {
             patch.addedParameters[.init(location: "query", name: "q")] = value
             patch.addedParameters[.init(location: "header", name: "X-New")] = value
             patch.body = ("application/json", ["new": .string(value)])
-            author.apply(patch, method: "post", path: "/full", effective: try op(doc, "post", "/full").raw.objectValue!)
+            author.apply(patch, method: "post", path: "/full", effective: try op(doc, "post", "/full").raw.objectValue!,
+                         source: sourceOp("post", "/full"))
         }
         let (doc, report) = effective(providerSource, author)
         XCTAssertTrue(report.isClean, "\(report.orphanedActions) \(report.failedActions)")
@@ -163,7 +213,8 @@ final class OperationAuthoringTests: XCTestCase {
         var patch = OperationPatch()
         patch.removedParameters = [.init(location: "query", name: "q")]
         let (before, _) = effective(providerSource, author)
-        author.apply(patch, method: "post", path: "/full", effective: try op(before, "post", "/full").raw.objectValue!)
+        author.apply(patch, method: "post", path: "/full", effective: try op(before, "post", "/full").raw.objectValue!,
+                         source: sourceOp("post", "/full"))
         let (doc, report) = effective(providerSource, author)
         XCTAssertTrue(report.isClean, "\(report.orphanedActions) \(report.failedActions)")
         XCTAssertTrue(try op(doc, "post", "/full").parameters.isEmpty)

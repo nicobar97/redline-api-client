@@ -59,6 +59,10 @@ extension AppModel {
         var method: String?
         /// Which request-body media type the body edit targets.
         var bodyMediaType: String?
+        /// Server for this request (saved as the operation's own `servers`).
+        var server: OperationPatch.ServerChange?
+        /// Declared parameters to remove, as "<in>:<name>".
+        var removedParameters: Set<String> = []
 
         var isEmpty: Bool { self == RequestEdits() }
     }
@@ -84,7 +88,6 @@ extension AppModel {
     struct NewFolderTarget: Equatable { let collectionId: String; let folderId: String? }
     struct VariablesTarget: Identifiable, Equatable { let id: String }
     struct OverlayActionTarget: Identifiable, Equatable { let id: Int }
-    struct DraftSaveRequest: Identifiable, Equatable { let id: String }
 
     enum RenameTarget: Equatable {
         case collection(String)

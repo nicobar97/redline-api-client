@@ -36,7 +36,7 @@ struct AddMenuPopover: View {
 
             Menu {
                 Button("Empty Request") { onNewEmptyRequest() }
-                Button("OpenAPI Operation…") { onNewOperation() }
+                Button("Request…") { onNewOperation() }
             } label: {
                 Label("New Request", systemImage: "plus.rectangle.on.rectangle")
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -64,66 +64,6 @@ struct AddMenuPopover: View {
         }
         .padding(16)
         .frame(width: 360)
-    }
-}
-
-struct SaveDraftSheet: View {
-    @Environment(AppModel.self) private var model
-    let draft: ClientData.DraftRequest
-    @State private var collectionId: String
-    @State private var folderId: String?
-
-    init(draft: ClientData.DraftRequest, preferredCollectionId: String?) {
-        self.draft = draft
-        _collectionId = State(initialValue: preferredCollectionId ?? "")
-    }
-
-    private var folders: [FolderOption] {
-        model.clientData.collections.first { $0.id == collectionId }?.items.folderOptions() ?? []
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Save Request").font(.headline)
-            Text("Choose where “\(draft.name)” belongs.")
-                .foregroundStyle(.secondary)
-            if model.clientData.collections.isEmpty {
-                Text("Create a collection before saving this request.")
-                    .foregroundStyle(.secondary)
-                Button("Create My Requests Collection") {
-                    model.addCollection(name: "My Requests")
-                    collectionId = model.selectedCollectionId ?? ""
-                }
-            } else {
-                Form {
-                    Picker("Collection", selection: $collectionId) {
-                        ForEach(model.clientData.collections) { collection in
-                            Text(collection.name).tag(collection.id)
-                        }
-                    }
-                    Picker("Folder", selection: $folderId) {
-                        Text("Collection root").tag(Optional<String>.none)
-                        ForEach(folders, id: \.id) { folder in
-                            Text(folder.name).tag(Optional(folder.id))
-                        }
-                    }
-                }
-                .formStyle(.grouped)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel") { model.cancelTransientDraftSave() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Save") {
-                    model.saveTransientDraft(draft.id, toCollection: collectionId, folderId: folderId)
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!model.clientData.collections.contains(where: { $0.id == collectionId }))
-            }
-        }
-        .padding(20)
-        .frame(width: 420)
-        .onChange(of: collectionId) { _, _ in folderId = nil }
     }
 }
 

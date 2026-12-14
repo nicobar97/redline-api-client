@@ -18,30 +18,29 @@ extension AppModel {
 
     // MARK: Auth
 
-    /// Session auth for a request key; falls back to a bearer token remembered in
-    /// the Keychain, so a remembered token applies even before the Auth tab is opened.
-    func auth(forKey key: String) -> AuthProfile {
+    /// Auth is a per-request setting persisted in the Keychain (rule 8), keyed by the
+    /// request reference id. `legacyKey` is the operation id older versions keyed a
+    /// remembered bearer token by; it is read once and moved to the reference key.
+    func auth(forKey key: String, legacyKey: String? = nil) -> AuthProfile {
         if let auth = authByKey[key] { return auth }
-        if let token = secrets.read(account: SecretAccount.auth(key)), !token.isEmpty {
-            return .bearer(token: token)
+        if let stored = StoredAuth.decode(secrets.read(account: SecretAccount.auth(key))) { return stored }
+        if let legacyKey, legacyKey != key,
+           let stored = StoredAuth.decode(secrets.read(account: SecretAccount.auth(legacyKey))) {
+            return stored
         }
         return .none
     }
 
-    func setAuth(forKey key: String, _ auth: AuthProfile) {
+    /// Updates the in-memory auth; `persist` writes it to the Keychain (the editor
+    /// debounces that so typing doesn't write once per keystroke).
+    func setAuth(forKey key: String, _ auth: AuthProfile, persist: Bool = true) {
         authByKey[key] = auth
+        if persist { persistAuth(forKey: key) }
     }
 
-    func isAuthTokenRemembered(forKey key: String) -> Bool {
-        !(secrets.read(account: SecretAccount.auth(key)) ?? "").isEmpty
-    }
-
-    func rememberAuthToken(_ token: String?, forKey key: String) {
-        if let token, !token.isEmpty {
-            secrets.save(token, account: SecretAccount.auth(key))
-        } else {
-            secrets.delete(account: SecretAccount.auth(key))
-        }
+    func persistAuth(forKey key: String) {
+        guard let auth = authByKey[key] else { return }
+        secrets.save(StoredAuth.encode(auth), account: SecretAccount.auth(key))
     }
 
     // MARK: Variables
@@ -144,10 +143,20 @@ extension AppModel {
 
     // MARK: Effective inputs & preview
 
+    /// The operation as Send sees it: unsaved parameter removals already applied.
+    func sendableOperation(_ op: ApiOperation) -> ApiOperation {
+        let removed = edits(for: currentRequestKey ?? op.id).removedParameters
+        guard !removed.isEmpty else { return op }
+        var copy = op
+        copy.parameters.removeAll { removed.contains($0.id) }
+        return copy
+    }
+
     /// Session runtime values + unsaved edits (edits win for declared parameters).
     func effectiveInputs(for op: ApiOperation) -> RuntimeInputs {
         var inputs = runtime(for: op)
         let edits = edits(for: currentRequestKey ?? op.id)
+        if edits.server != nil { inputs.serverURL = currentServerRaw(for: op) }
         for (paramKey, value) in edits.parameterValues {
             let parts = paramKey.split(separator: ":", maxSplits: 1).map(String.init)
             guard parts.count == 2, !value.isEmpty else { continue }
@@ -183,6 +192,7 @@ extension AppModel {
         if includeURLEdit, let edited = edits(for: currentRequestKey ?? op.id).url {
             return RequestBuilder.substitute(edited, variables: activeVariables)
         }
+        let op = sendableOperation(op)
         let inputs = effectiveInputs(for: op)
         let serverRaw = inputs.serverURL ?? op.servers.first?["url"]?.stringValue ?? ""
         var base = RequestBuilder.resolveServerURL(serverRaw, variables: inputs.variables,
@@ -241,8 +251,9 @@ extension AppModel {
         let key = currentRequestKey ?? op.id
         let edits = edits(for: key)
         let inputs = effectiveInputs(for: op)
-        let auth = auth(forKey: op.id)
+        let auth = auth(forKey: key, legacyKey: op.id)
         let method = edits.method ?? op.method
+        let op = sendableOperation(op)
         execute(key: key, statusKey: op.id) {
             var request: URLRequest
             if let editedURL = edits.url {
@@ -306,6 +317,40 @@ private extension JSONValue {
         case .string(let s): return s
         case .number(let n): return n
         case .bool(let b): return b ? "true" : "false"
+        default: return nil
+        }
+    }
+}
+
+/// Keychain encoding of a whole auth profile. Older versions stored a bare bearer
+/// token string under the same account; that still decodes as `.bearer`. "No auth"
+/// is stored explicitly, so turning auth off isn't undone by a legacy fallback.
+enum StoredAuth {
+    static func encode(_ auth: AuthProfile) -> String {
+        let object: JSONValue
+        switch auth {
+        case .none: object = ["type": "none"]
+        case .bearer(let token): object = ["type": "bearer", "token": .string(token)]
+        case .basic(let username, let password):
+            object = ["type": "basic", "username": .string(username), "password": .string(password)]
+        case .apiKey(let header, let value):
+            object = ["type": "apiKey", "header": .string(header), "value": .string(value)]
+        }
+        return object.serialized(pretty: false)
+    }
+
+    static func decode(_ stored: String?) -> AuthProfile? {
+        guard let stored, !stored.isEmpty else { return nil }
+        guard stored.hasPrefix("{"), let value = try? JSONValue.parse(stored),
+              let type = value["type"]?.stringValue else {
+            return .bearer(token: stored)
+        }
+        let field = { (name: String) in value[name]?.stringValue ?? "" }
+        switch type {
+        case "none": return AuthProfile.none // not `.none`: that would be Optional.none
+        case "bearer": return .bearer(token: field("token"))
+        case "basic": return .basic(username: field("username"), password: field("password"))
+        case "apiKey": return .apiKey(header: field("header"), value: field("value"))
         default: return nil
         }
     }

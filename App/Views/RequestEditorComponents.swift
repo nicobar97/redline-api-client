@@ -62,8 +62,9 @@ struct HeaderListEditor: View {
 struct AuthEditor: View {
     @Environment(AppModel.self) private var model
     let authKey: String
+    /// Key older versions stored this request's token under (its operation id).
+    var legacyKey: String?
     @State private var form = AuthForm()
-    @State private var rememberToken = false
     @State private var loadedKey: String?
 
     var body: some View {
@@ -77,7 +78,6 @@ struct AuthEditor: View {
             case .bearer:
                 SecureField("Token", text: $form.token)
                     .textFieldStyle(.roundedBorder)
-                Toggle("Remember in Keychain", isOn: $rememberToken)
             case .basic:
                 TextField("Username", text: $form.username).textFieldStyle(.roundedBorder)
                 SecureField("Password", text: $form.password).textFieldStyle(.roundedBorder)
@@ -87,36 +87,34 @@ struct AuthEditor: View {
             case .none:
                 EmptyView()
             }
-            Text("Secrets are stored in the Keychain.")
+            Text("Saved with this request; secrets are stored in the Keychain.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .contentCard()
         .task(id: authKey) { load() }
         .onChange(of: form) { _, newForm in
             guard loadedKey == authKey else { return }
-            model.setAuth(forKey: authKey, newForm.profile)
+            model.setAuth(forKey: authKey, newForm.profile, persist: false)
         }
         // Keychain writes are debounced: one write after typing pauses, not one per keystroke.
-        .task(id: KeychainIntent(key: authKey, remember: rememberToken, token: form.token, kind: form.kind)) {
+        .task(id: PersistIntent(key: authKey, form: form)) {
             guard loadedKey == authKey else { return }
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
-            let keep = rememberToken && form.kind == .bearer
-            model.rememberAuthToken(keep ? form.token : nil, forKey: authKey)
+            model.persistAuth(forKey: authKey)
         }
+        // Leaving the tab mid-debounce must not lose the last keystrokes.
+        .onDisappear { if loadedKey == authKey { model.persistAuth(forKey: authKey) } }
     }
 
     private func load() {
-        form = AuthForm(model.auth(forKey: authKey))
-        rememberToken = model.isAuthTokenRemembered(forKey: authKey)
+        form = AuthForm(model.auth(forKey: authKey, legacyKey: legacyKey))
         loadedKey = authKey
     }
 
-    private struct KeychainIntent: Equatable {
+    private struct PersistIntent: Equatable {
         let key: String
-        let remember: Bool
-        let token: String
-        let kind: AuthForm.Kind
+        let form: AuthForm
     }
 }
 

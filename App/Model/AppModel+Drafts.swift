@@ -1,15 +1,103 @@
 import Foundation
 import ContractKit
 
-/// Draft requests: workspace-owned, Postman-style free-form requests (client data only).
+/// Requests created from scratch (⌘T, pasted cURL) are OpenAPI operations in the
+/// collection's source Overlay — the same thing an imported request is — so they open
+/// in the same editor and save headers, server, body and auth the same way.
 ///
-/// A draft is either *transient* (not yet saved into a collection) or *persisted*.
-/// Edits to a persisted draft go into a working copy (`draftEdits`) until saved, so
-/// closing without saving reverts exactly that draft and nothing else.
+/// `ClientData.DraftRequest` remains only for legacy drafts the migration could not
+/// convert (a method + path collision); those still open in the draft editor.
 extension AppModel {
+    // MARK: Creating requests
+
+    /// ⌘T: a new GET request in the selected collection (or "My Requests").
+    func beginEmptyRequest() {
+        guard let collectionId = collectionForNewRequests(),
+              let sourceId = ensureSource(forCollection: collectionId) else { return }
+        let path = uniquePath("/new-request", method: "GET", sourceId: sourceId)
+        let converted = OperationDraftConverter.convert(name: "New Request", method: "GET", url: path,
+                                                        headers: [:], body: nil)
+        guard let ref = addCreatedRequest(converted, name: "New Request", sourceId: sourceId) else { return }
+        updateCollection(collectionId) { $0.items.append(.request(ref)) }
+        openRequest(ref, collectionId: collectionId)
+    }
+
+    /// A pasted cURL command becomes an Overlay operation, opened in the editor.
+    func importCurl(_ command: String) throws {
+        let draft = try CurlRequestParser.parse(command)
+        guard let collectionId = collectionForNewRequests(),
+              let sourceId = ensureSource(forCollection: collectionId) else { return }
+        let converted = OperationDraftConverter.convert(name: draft.name, method: draft.method, url: draft.url,
+                                                        headers: draft.headers, body: draft.body)
+        if operationExists(method: converted.method, path: converted.path, sourceId: sourceId) {
+            let collection = clientData.collections.first { $0.id == collectionId }
+            if let ref = collection?.items.reference(method: converted.method, path: converted.path) {
+                openRequest(ref, collectionId: collectionId)
+            }
+            errorMessage = "\(converted.method) \(converted.path) already exists in this collection."
+            return
+        }
+        guard let ref = addCreatedRequest(converted, name: draft.name, sourceId: sourceId) else { return }
+        updateCollection(collectionId) { $0.items.append(.request(ref)) }
+        openRequest(ref, collectionId: collectionId)
+        statusMessage = "cURL imported as \(converted.method) \(converted.path)"
+    }
+
+    /// Writes the converted operation into the source's Overlay and stores any
+    /// Authorization header as the request's auth (Keychain). Returns the reference
+    /// to insert; the caller decides where it goes in the tree.
+    func addCreatedRequest(_ converted: OperationDraftConverter.Result, name: String,
+                           sourceId: String, refId: String = UUID().uuidString) -> ClientData.RequestReference? {
+        guard commitOverlayEdit(sourceId: sourceId, { author in
+            author.setCreatedOperation(converted.operation, method: converted.method, path: converted.path)
+        }) else { return nil }
+        if let authorization = converted.authorization {
+            setAuth(forKey: refId, AuthProfile(authorizationHeader: authorization))
+        }
+        return ClientData.RequestReference(id: refId, sourceId: sourceId, method: converted.method,
+                                           path: converted.path, displayName: name)
+    }
+
+    /// The collection new requests go into: the selected one, else the first, else a
+    /// new "My Requests" collection.
+    func collectionForNewRequests() -> String? {
+        if let id = selectedCollectionId, clientData.collections.contains(where: { $0.id == id }) { return id }
+        if let first = clientData.collections.first { return first.id }
+        return addCollection(name: "My Requests")
+    }
+
+    /// Every collection owns a source; a legacy sourceless one gets an empty source.
+    func ensureSource(forCollection collectionId: String) -> String? {
+        guard let collection = clientData.collections.first(where: { $0.id == collectionId }) else { return nil }
+        if let sourceId = collection.sourceId { return sourceId }
+        guard let sourceId = createWorkspaceSource(named: collection.name) else { return nil }
+        updateCollection(collectionId) { $0.sourceId = sourceId }
+        if selectedCollectionId == collectionId { selectCollection(collectionId) }
+        return sourceId
+    }
+
+    func operationExists(method: String, path: String, sourceId: String) -> Bool {
+        guard let (doc, _) = try? store.effectiveDocument(sourceId: sourceId) else { return false }
+        return doc.value(atKeyPath: ["paths", path, method.lowercased()]) != nil
+    }
+
+    /// `/new-request`, `/new-request-2`, … — the first that is free for `method`.
+    func uniquePath(_ base: String, method: String, sourceId: String) -> String {
+        guard let (doc, _) = try? store.effectiveDocument(sourceId: sourceId) else { return base }
+        var candidate = base
+        var n = 2
+        while doc.value(atKeyPath: ["paths", candidate, method.lowercased()]) != nil {
+            candidate = "\(base)-\(n)"
+            n += 1
+        }
+        return candidate
+    }
+
+    // MARK: Legacy drafts (only those the migration could not convert)
+
     /// The draft as the editor should show it: working copy first, then the saved one.
     func workingDraft(_ id: String) -> ClientData.DraftRequest? {
-        transientDrafts[id] ?? draftEdits[id] ?? clientData.collections.draft(withId: id)
+        draftEdits[id] ?? clientData.collections.draft(withId: id)
     }
 
     var currentDraft: ClientData.DraftRequest? {
@@ -24,25 +112,7 @@ extension AppModel {
         ensureTab(RequestTab(id: RequestKey.draft(id), kind: .draft(id), collectionId: collectionId))
     }
 
-    func beginEmptyRequest() {
-        openTransientDraft(ClientData.DraftRequest(name: "New Request"))
-    }
-
-    func openTransientDraft(_ draft: ClientData.DraftRequest) {
-        transientDrafts[draft.id] = draft
-        selectedOperationId = nil
-        selectedRequestId = nil
-        selectedDraftId = draft.id
-        ensureTab(RequestTab(id: RequestKey.draft(draft.id), kind: .draft(draft.id),
-                             collectionId: selectedCollectionId ?? ""))
-    }
-
     func updateDraft(_ id: String, _ mutate: (inout ClientData.DraftRequest) -> Void) {
-        if var draft = transientDrafts[id] {
-            mutate(&draft)
-            transientDrafts[id] = draft
-            return
-        }
         guard let saved = clientData.collections.draft(withId: id) else { return }
         var working = draftEdits[id] ?? saved
         mutate(&working)
@@ -50,42 +120,12 @@ extension AppModel {
     }
 
     func saveDraft(_ id: String) {
-        if transientDrafts[id] != nil {
-            draftSaveRequest = DraftSaveRequest(id: id)
-            return
-        }
         guard let working = draftEdits.removeValue(forKey: id) else { return }
         for index in clientData.collections.indices {
             clientData.collections[index].items = clientData.collections[index].items.updatingDraft(id) { $0 = working }
         }
         saveClientData()
         statusMessage = "Draft saved"
-    }
-
-    func saveTransientDraft(_ id: String, toCollection collectionId: String, folderId: String?) {
-        guard let draft = transientDrafts.removeValue(forKey: id),
-              clientData.collections.contains(where: { $0.id == collectionId }) else { return }
-        updateCollection(collectionId) { collection in
-            if let folderId {
-                collection.items = collection.items.inserting(.draft(draft), intoFolder: folderId)
-            } else {
-                collection.items.append(.draft(draft))
-            }
-        }
-        draftSaveRequest = nil
-        selectCollection(collectionId)
-        selectedDraftId = id
-        ensureTab(RequestTab(id: RequestKey.draft(id), kind: .draft(id), collectionId: collectionId))
-        statusMessage = "Request saved to collection"
-        if let closing = pendingCloseAfterTransientSave {
-            pendingCloseAfterTransientSave = nil
-            performClose(closing)
-        }
-    }
-
-    func cancelTransientDraftSave() {
-        draftSaveRequest = nil
-        pendingCloseAfterTransientSave = nil
     }
 
     func duplicateDraft(_ id: String, collectionId: String) {
@@ -103,5 +143,23 @@ extension AppModel {
         draftEdits.removeValue(forKey: id)
         forgetRequestState([id])
         if selectedDraftId == id { selectedDraftId = nil }
+    }
+}
+
+extension AuthProfile {
+    /// Auth from a raw `Authorization` header value (cURL import, legacy drafts).
+    init(authorizationHeader value: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespaces)
+        let parts = trimmed.split(separator: " ", maxSplits: 1).map(String.init)
+        let scheme = parts.first?.lowercased() ?? ""
+        let credential = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
+        if scheme == "bearer", !credential.isEmpty {
+            self = .bearer(token: credential)
+        } else if scheme == "basic", let data = Data(base64Encoded: credential),
+                  let decoded = String(data: data, encoding: .utf8), let colon = decoded.firstIndex(of: ":") {
+            self = .basic(username: String(decoded[..<colon]), password: String(decoded[decoded.index(after: colon)...]))
+        } else {
+            self = .apiKey(header: "Authorization", value: trimmed)
+        }
     }
 }

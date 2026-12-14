@@ -28,8 +28,9 @@ public struct ClientData: Codable, Equatable, Sendable {
         /// Names whose values live in the Keychain (account: collection.<id>.<name>).
         public var secretVariableNames: [String]
         /// The collection's OpenAPI source (product rule: a source is an attribute of
-        /// its collection; deleting the collection deletes the source). Nil only for
-        /// manually created, empty collections.
+        /// its collection; deleting the collection deletes the source). Collections
+        /// created in the app own an empty workspace source (`WorkspaceSource`); nil
+        /// only in legacy workspaces, which the app migrates on load.
         public var sourceId: String?
         /// Automatic remote polling interval in minutes; nil = manual sync only.
         public var pollIntervalMinutes: Int?

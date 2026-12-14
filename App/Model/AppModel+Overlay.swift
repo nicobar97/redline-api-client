@@ -13,7 +13,9 @@ extension AppModel {
     }
 
     /// Source-scoped commit so saves work for any collection, not just the open one.
-    func commitOverlayEdit(sourceId: String, _ mutate: (inout OverlayAuthor) -> Void) {
+    /// Returns false (and reports) when the Overlay could not be written.
+    @discardableResult
+    func commitOverlayEdit(sourceId: String, _ mutate: (inout OverlayAuthor) -> Void) -> Bool {
         var author = OverlayAuthor(document: (try? store.loadOverlay(sourceId: sourceId)) ?? .emptyCustomizations)
         mutate(&author)
         do {
@@ -22,8 +24,10 @@ extension AppModel {
                 overlay = author.document
                 refreshEffective()
             }
+            return true
         } catch {
             errorMessage = "Could not save customization: \(error)"
+            return false
         }
     }
 
@@ -49,12 +53,12 @@ extension AppModel {
     }
 
     /// Restore an operation to the provider's original: drop every Overlay action
-    /// under its target (description, summary, parameter examples, body), remove it
-    /// from the `$.paths` merge if the workspace created it, and drop unsaved edits.
+    /// under its target (description, summary, parameter examples, body) and drop
+    /// unsaved edits. A workspace-created operation has no original and is kept —
+    /// removing it is "Remove from Collection".
     func resetOperationCustomizations(_ op: ApiOperation, requestKey: String?) {
         commitOverlayEdit { author in
             author.removeActions(under: OverlayAuthor.operationTarget(method: op.method, path: op.path))
-            author.removeCreatedOperation(method: op.method, path: op.path)
         }
         if let requestKey { discardEdits(for: requestKey) }
         statusMessage = "Restored the provider's original operation"
@@ -149,15 +153,13 @@ extension AppModel {
 
     func beginNewRequest(collectionId: String?, folderId: String? = nil) {
         let requested = collectionId.flatMap { id in clientData.collections.first { $0.id == id } }
-        guard let target = (requested?.sourceId != nil ? requested : nil)
-                ?? clientData.collections.first(where: { $0.sourceId != nil }) else {
-            errorMessage = "Import an OpenAPI document before adding an operation to the Overlay."
-            return
-        }
+        guard let targetId = requested?.id ?? collectionForNewRequests(),
+              let sourceId = ensureSource(forCollection: targetId) else { return }
         pendingCreation = RequestCreation(
-            collectionId: target.id,
-            folderId: target.id == requested?.id ? folderId : nil,
-            method: "GET", path: "/new-request", summary: "New request", copyOf: nil)
+            collectionId: targetId,
+            folderId: targetId == requested?.id ? folderId : nil,
+            method: "GET", path: uniquePath("/new-request", method: "GET", sourceId: sourceId),
+            summary: "New request", copyOf: nil)
     }
 
     func beginDuplicate(op: ApiOperation, collectionId: String) {
@@ -176,15 +178,21 @@ extension AppModel {
         }
         let path = creation.path.hasPrefix("/") ? creation.path : "/" + creation.path
         let method = creation.method.uppercased()
-        commitOverlayEdit(sourceId: sourceId) { author in
+        // Never overwrite: a second GET /x would otherwise replace the first one.
+        guard !operationExists(method: method, path: path, sourceId: sourceId) else {
+            errorMessage = "\(method) \(path) already exists in this collection. Choose another path."
+            return
+        }
+        let saved = commitOverlayEdit(sourceId: sourceId) { author in
             var opObject = creation.copyOf?.raw.objectValue ?? JSONObject()
             opObject.set("summary", .string(creation.summary))
+            opObject.remove("operationId")
             if creation.copyOf == nil {
                 opObject.set("responses", ["200": ["description": "OK"]])
             }
-            author.addCreatedOperation(opObject, method: method, path: path,
-                                       description: "Created request \(method) \(path)")
+            author.setCreatedOperation(opObject, method: method, path: path)
         }
+        guard saved else { return }
         let ref = ClientData.RequestReference(sourceId: sourceId, method: method, path: path,
                                               operationId: nil, displayName: creation.summary)
         updateCollection(collection.id) { collection in
@@ -197,54 +205,5 @@ extension AppModel {
         pendingCreation = nil
         openRequest(ref, collectionId: collection.id)
         statusMessage = "Request added to the Overlay"
-    }
-}
-
-// MARK: - OverlayAuthor helpers used by the app's editing flows
-
-extension OverlayAuthor {
-    /// Workspace-created operations are merged into `$.paths`: Overlay `update` only
-    /// merges into MATCHED nodes, so targeting the absent operation directly would
-    /// be a silent no-op (orphan). `$.paths` exists, and object merge adds the entry.
-    mutating func addCreatedOperation(_ operation: JSONObject, method: String, path: String, description: String) {
-        var op = operation
-        op.set("operationId", .string("redline-\(UUID().uuidString.prefix(8))"))
-        op.set("x-redline-created", .bool(true))
-        setUpdate(target: "$.paths",
-                  value: .object(JSONObject([(path, .object(JSONObject([(method.lowercased(), .object(op))])))])),
-                  description: description)
-    }
-
-    /// Prunes one workspace-created method/path from the `$.paths` merge action,
-    /// dropping empty path items and the action itself when it becomes empty.
-    mutating func removeCreatedOperation(method: String, path: String) {
-        guard let i = document.actions.firstIndex(where: { $0.target == "$.paths" }),
-              var paths = document.actions[i].update?.objectValue,
-              var pathItem = paths[path]?.objectValue else { return }
-        pathItem.remove(method.lowercased())
-        if pathItem.isEmpty { paths.remove(path) } else { paths.set(path, .object(pathItem)) }
-        if paths.isEmpty {
-            document.actions.remove(at: i)
-        } else {
-            document.actions[i].update = .object(paths)
-        }
-    }
-
-    /// Removes every action whose target is `target` or below it.
-    mutating func removeActions(under target: String) {
-        document.actions.removeAll { $0.target.hasPrefix(target) }
-    }
-
-    /// Removes one key from the object `update` of the action at `target`,
-    /// dropping the action when nothing is left.
-    mutating func removeUpdateKey(_ key: String, target: String) {
-        guard let i = document.actions.firstIndex(where: { $0.target == target }),
-              var update = document.actions[i].update?.objectValue else { return }
-        update.remove(key)
-        if update.isEmpty {
-            document.actions.remove(at: i)
-        } else {
-            document.actions[i].update = .object(update)
-        }
     }
 }

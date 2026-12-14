@@ -65,7 +65,7 @@ struct OperationDetailView: View {
     }
 
     private var hasAuth: Bool {
-        if case .none = model.auth(forKey: operation.id) { return false }
+        if case .none = model.auth(forKey: requestKey, legacyKey: operation.id) { return false }
         return true
     }
 
@@ -181,20 +181,26 @@ struct OperationDetailView: View {
             }
             Spacer()
             Menu {
-                ForEach(Array(operation.servers.enumerated()), id: \.offset) { _, server in
-                    if let url = server["url"]?.stringValue {
-                        Button(url) {
-                            model.updateRuntime(for: operation) { $0.serverURL = url }
+                ForEach(serverChoices, id: \.self) { url in
+                    Button {
+                        setServer(url)
+                    } label: {
+                        if url == model.currentServerRaw(for: operation) {
+                            Label(url, systemImage: "checkmark")
+                        } else {
+                            Text(url)
                         }
                     }
                 }
                 Divider()
                 Button("Custom Server…") {
-                    serverDraft = model.runtime(for: operation).serverURL ?? ""
+                    serverDraft = model.currentServerRaw(for: operation) ?? ""
                     showServerPopover = true
                 }
-                Button("Use Contract Default") {
-                    model.updateRuntime(for: operation) { $0.serverURL = nil }
+                if operation.raw["servers"] != nil, !(model.projection?.servers.isEmpty ?? true) {
+                    Button("Use Collection Default") {
+                        mutateEdits { $0.server = .useDocumentDefault }
+                    }
                 }
             } label: {
                 Image(systemName: "server.rack")
@@ -202,7 +208,7 @@ struct OperationDetailView: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-            .help("Server for this request")
+            .help("Server for this request — saved with it (⌘S)")
             .popover(isPresented: $showServerPopover, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: DS.space2) {
                     Text("Server override").font(.caption.weight(.semibold))
@@ -231,8 +237,21 @@ struct OperationDetailView: View {
 
     private func applyServer() {
         let trimmed = serverDraft.trimmingCharacters(in: .whitespaces)
-        model.updateRuntime(for: operation) { $0.serverURL = trimmed.isEmpty ? nil : trimmed }
+        if !trimmed.isEmpty { setServer(trimmed) }
         showServerPopover = false
+    }
+
+    /// The request's own servers first, then the collection's.
+    private var serverChoices: [String] {
+        var seen = Set<String>()
+        return (operation.servers + (model.projection?.servers ?? []))
+            .compactMap { $0["url"]?.stringValue }
+            .filter { seen.insert($0).inserted }
+    }
+
+    private func setServer(_ url: String) {
+        let saved = operation.servers.first?["url"]?.stringValue
+        mutateEdits { $0.server = url == saved ? nil : .set(url) }
     }
 
     // MARK: Docs
@@ -524,42 +543,77 @@ struct OperationDetailView: View {
                     }
                     .font(.caption)
                 }
-                VStack(alignment: .leading, spacing: DS.space2) {
-                    TextEditor(text: bodyBinding)
-                        .font(.system(.body, design: .monospaced))
-                        .scrollContentBackground(.hidden)
-                        .writingToolsBehavior(.disabled)
-                        .frame(minHeight: 140)
-                    Text("Raw body text for \(currentMediaType). Saved as the example in the Overlay (⌘S).")
-                        .font(.caption2).foregroundStyle(.tertiary)
-                }
-                .contentCard()
+                bodyEditor
             } else {
-                Text("This operation has no request body.").font(.callout).foregroundStyle(.secondary)
+                HStack(spacing: DS.space2) {
+                    Text("Content type").font(.caption).foregroundStyle(.secondary)
+                    MonoText(currentMediaType, secondary: true)
+                    Spacer()
+                }
+                Text("No request body yet — type one to add it to this request.")
+                    .font(.caption).foregroundStyle(.secondary)
+                bodyEditor
             }
         }
+    }
+
+    private var bodyEditor: some View {
+        VStack(alignment: .leading, spacing: DS.space2) {
+            TextEditor(text: bodyBinding)
+                .font(.system(.body, design: .monospaced))
+                .scrollContentBackground(.hidden)
+                .writingToolsBehavior(.disabled)
+                .frame(minHeight: 140)
+            Text("Raw body text for \(currentMediaType). Saved as the example in the Overlay (⌘S).")
+                .font(.caption2).foregroundStyle(.tertiary)
+        }
+        .contentCard()
     }
 
     // MARK: Headers
 
     private var headersTab: some View {
         VStack(alignment: .leading, spacing: DS.sectionSpacing) {
-            HeaderListEditor(headers: extraHeadersBinding)
+            HeaderListEditor(headers: headersBinding)
+            Text("Headers are saved with the request (⌘S). Set credentials in Auth — they go to the Keychain.")
+                .font(.caption2).foregroundStyle(.tertiary)
         }
     }
 
-    private var extraHeadersBinding: Binding<[String: String]> {
+    private var declaredHeaders: [ApiParameter] {
+        operation.parameters.filter { $0.location == "header" }
+    }
+
+    /// Declared header parameters and added headers as one editable list: editing a
+    /// declared header changes its example, removing it removes the parameter.
+    private var headersBinding: Binding<[String: String]> {
         Binding {
-            edits.addedHeaders
+            var headers = edits.addedHeaders
+            for param in declaredHeaders where !edits.removedParameters.contains(param.id) {
+                headers[param.name] = edits.parameterValues[param.id] ?? param.example?.stringValue ?? ""
+            }
+            return headers
         } set: { headers in
-            mutateEdits { $0.addedHeaders = headers }
+            mutateEdits { edits in
+                let declaredNames = Set(declaredHeaders.map(\.name))
+                for param in declaredHeaders {
+                    if let value = headers[param.name] {
+                        edits.removedParameters.remove(param.id)
+                        edits.parameterValues[param.id] = value == (param.example?.stringValue ?? "") ? nil : value
+                    } else {
+                        edits.removedParameters.insert(param.id)
+                        edits.parameterValues.removeValue(forKey: param.id)
+                    }
+                }
+                edits.addedHeaders = headers.filter { !declaredNames.contains($0.key) }
+            }
         }
     }
 
     // MARK: Auth
 
     private var authTab: some View {
-        AuthEditor(authKey: operation.id)
+        AuthEditor(authKey: requestKey, legacyKey: operation.id)
     }
 
     // MARK: Responses (contract)

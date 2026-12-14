@@ -371,3 +371,86 @@ workspace showed it loading and rendering.
 - AppKit logged a "reentrant operation in its NSTableView delegate" warning once in
   the smoke run. It likely comes from the sidebar selection setter changing model
   state during List selection. Worth checking with Instruments.
+
+## 2026-12-14
+
+### Session — One request model: from-scratch requests are OpenAPI operations
+
+**Problem.** Requests created with ⌘T, pasted cURL, or living in a collection made in
+the app used a separate draft editor (`DraftEditorView`). That editor's UI didn't match
+the OpenAPI request editor. Headers, server and auth often didn't persist:
+- A server or query typed in the URL went to session-only runtime.
+- Headers added to an operation with no `parameters` produced an orphaned action.
+- Auth was kept in memory unless "Remember" was ticked, for bearer only.
+- Runtime and auth were evicted on tab close.
+
+**Decision.** Every collection owns an OpenAPI source. A collection made in the app
+gets an empty document (`WorkspaceSource`), and every request in it is an
+Overlay-created operation edited in `OperationDetailView`. Exports, sync and
+diagnostics then treat it like any imported request.
+
+**ContractKit**
+- `WorkspaceSource` is the empty OpenAPI 3.1 document, marked `x-redline-workspace`.
+- `RequestURLParts` splits a URL tolerantly: `{{host}}`, `{{baseUrl}}/x`, no scheme,
+  fragment.
+- `OperationDraftConverter` turns cURL or draft input into an operation:
+  - query and headers become parameters, the body becomes an example;
+  - the server becomes the operation's own `servers`;
+  - Authorization is returned separately for the Keychain.
+- `OverlayAuthor` gains the created-operation helpers, moved out of the app, and
+  `apply(OperationPatch)`:
+  - Created operations are owned, so the patch rewrites their object in place.
+  - Provider operations get actions chosen from the **source** operation, so a second
+    save never targets something only the first save created. For example, a body
+    with only a schema doesn't orphan `remove .example`.
+  - Servers are a primitive replace, never an array concat.
+  - Added parameters are edited or removed inside the action that added them.
+- `PathSyntax`: `{{var}}` is no longer read as a `{var}` path parameter. That bug made
+  `{{host}}` URLs throw `missingPathVariable`.
+- 112 tests pass (11 new).
+
+**App**
+- One save path (`saveRequest` → `OperationPatch`). URL edits persist the server and
+  query to the Overlay.
+  - A query value that is still what its raw `{{var}}` resolves to keeps the raw text,
+    so resolved secrets never reach `overlay.json`.
+  - A path that only differs by substituted parameter values keeps its template.
+- Headers tab: declared header parameters and added headers are one editable,
+  removable list. The Body tab can add a body to an operation that has none. The
+  server picker saves with the request.
+- Auth: the whole profile (bearer, basic or API key) is stored in the Keychain under
+  the request reference id, with a debounced write. "No auth" is stored explicitly,
+  so turning auth off isn't undone by the legacy token fallback.
+  - The old bare-token entries keyed by operation id are still read.
+  - The "Remember" toggle is gone.
+  - Closing a tab no longer evicts runtime or auth.
+- ⌘T and "New Request…" create Overlay operations with unique paths (`/new-request`,
+  `/new-request-2`, …). Creating a request never overwrites an existing method+path.
+  Transient drafts and their save-to-collection sheet are removed.
+- `AppModel+Migration` (idempotent) runs on load:
+  - backs up `workspace.json` to `workspace.pre-unified-requests.json`;
+  - gives sourceless collections an empty source;
+  - converts drafts in place, reusing the draft id;
+  - copies (doesn't move) draft auth in the Keychain;
+  - keeps any colliding draft as a draft and reports it;
+  - adopts a created operation left behind by an interrupted run.
+- `KeychainStore` honours `REDLINE_KEYCHAIN_SERVICE`, so test runs are isolated.
+
+**Verified**
+- Isolated home with a copy of the real workspace: "BA Selection" (no source, 4
+  drafts) migrated to 4 Overlay operations with their servers and query. ⌘T created
+  `GET /new-request`.
+- A headless harness compiled the real `AppModel` against ContractKit (21 checks):
+  - create, then edit URL, header, body, summary and auth;
+  - save twice, then relaunch: everything persisted with zero orphans;
+  - a provider operation with a schema-only body saved twice stays clean;
+  - a resolved secret is not written to the Overlay;
+  - turning auth off survives a relaunch even with a legacy remembered token;
+  - on the real-data copy, each migrated BA Selection request sends exactly its
+    draft's URL, including `cards?limit=10` on staging.
+- GUI editing was not driven: the screen was locked during the run.
+
+**Next**
+- The draft editor stays only for legacy drafts with a method+path collision. It can
+  be removed once none are left.
+- "Reset customizations" is a no-op for created operations. Hide it there.

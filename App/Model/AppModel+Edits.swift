@@ -19,7 +19,6 @@ extension AppModel {
         pendingEdits.removeValue(forKey: key)
         if let draftId = RequestKey.draftId(key) {
             draftEdits.removeValue(forKey: draftId)
-            transientDrafts.removeValue(forKey: draftId)
         }
     }
 
@@ -30,26 +29,66 @@ extension AppModel {
         return urlWorkspaceConflict(for: op, url: edits.url ?? "", method: edits.method) != nil
     }
 
-    /// Decompose an edited URL into contract path + query + server. The server's base
-    /// path (e.g. /api/v3) belongs to the server, NOT the contract path — stripping it
-    /// avoids doubled-prefix paths (404) when saving.
+    /// The server URL a request currently uses, unresolved: the unsaved server edit,
+    /// then a session override, then the operation's own (or inherited) server.
+    func currentServerRaw(for op: ApiOperation) -> String? {
+        switch edits(for: currentRequestKey ?? op.id).server {
+        case .set(let url): return url
+        case .useDocumentDefault: return projection?.servers.first?["url"]?.stringValue
+        case nil: return runtime(for: op).serverURL ?? op.servers.first?["url"]?.stringValue
+        }
+    }
+
+    /// Decompose an edited URL into contract path + query + server. `server` is nil
+    /// when the URL still starts with the request's current server (raw or resolved),
+    /// so `{{host}}` placeholders are never replaced by their resolved value. The
+    /// server's base path (e.g. /api/v3) belongs to the server, not the contract path.
+    /// A path that only differs by substituted parameter values keeps the template.
     func urlTarget(for op: ApiOperation, url: String) -> (path: String, query: [String: String], server: String?)? {
-        guard let comps = URLComponents(string: url) else { return nil }
-        let basePath = URLComponents(string: effectiveServerURL ?? "")?.path ?? ""
-        var path = comps.path.isEmpty ? "/" : comps.path
-        var serverBase = ""
-        if !basePath.isEmpty, path.hasPrefix(basePath) {
-            serverBase = basePath
-            path = String(path.dropFirst(basePath.count))
-            if path.isEmpty { path = "/" }
+        let text = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let raw = Self.trimmingSlashes(currentServerRaw(for: op) ?? "")
+        let resolved = Self.trimmingSlashes(RequestBuilder.resolveServerURL(raw, variables: activeVariables,
+                                                                            relativeTo: currentSource?.remoteURL) ?? raw)
+        var server: String?
+        var rest: String
+        if let match = Self.serverPrefix(of: text, candidates: [resolved, raw]) {
+            rest = String(text.dropFirst(match.count))
+        } else {
+            let parts = RequestURLParts.parse(text)
+            server = parts.server
+            rest = String(text.dropFirst(parts.server?.count ?? 0))
+            let basePath = URLComponents(string: resolved)?.path ?? ""
+            if let host = server, basePath.count > 1, rest.hasPrefix(basePath) {
+                server = host + basePath
+                rest = String(rest.dropFirst(basePath.count))
+            }
+        }
+        let parts = RequestURLParts.parse(rest.hasPrefix("/") || rest.hasPrefix("?") ? rest : "/" + rest)
+        var path = parts.path
+        let preview = previewURL(for: op, includeURLEdit: false)
+        if let match = Self.serverPrefix(of: preview, candidates: [resolved, raw]),
+           RequestURLParts.parse(String(preview.dropFirst(match.count))).path == path {
+            path = op.path
         }
         var query: [String: String] = [:]
-        for item in comps.queryItems ?? [] { query[item.name] = item.value ?? "" }
-        var server: String?
-        if let scheme = comps.scheme, let host = comps.host {
-            server = scheme + "://" + host + (comps.port.map { ":\($0)" } ?? "") + serverBase
-        }
+        for item in parts.query { query[item.name] = item.value }
         return (path, query, server)
+    }
+
+    private static func trimmingSlashes(_ s: String) -> String {
+        var s = s.trimmingCharacters(in: .whitespaces)
+        while s.hasSuffix("/") { s.removeLast() }
+        return s
+    }
+
+    /// The longest candidate `text` starts with at a URL boundary.
+    private static func serverPrefix(of text: String, candidates: [String]) -> String? {
+        candidates.filter { !$0.isEmpty }.sorted { $0.count > $1.count }.first { candidate in
+            guard text.hasPrefix(candidate) else { return false }
+            let next = text.dropFirst(candidate.count).first
+            return next == nil || next == "/" || next == "?" || next == "#"
+        }
     }
 
     /// Conflict ONLY when the target is another workspace-created operation (not in the
@@ -75,10 +114,11 @@ extension AppModel {
         }
     }
 
-    /// Save one request's edits into the Overlay. URL/method changes can create, re-target,
-    /// or rename an operation. Conflict is detected ONLY when both source and target are
-    /// workspace-created; editing against a provider operation is always allowed (you're
-    /// editing your own overlay copy). On conflict: warn and offer "Open request".
+    /// Save one request's edits into the Overlay — the same path for imported and
+    /// created requests. Header, query, server and body edits become an
+    /// `OperationPatch`; URL/method changes can re-target or rename the operation.
+    /// Conflict is detected ONLY when the target is another workspace-created
+    /// operation; on conflict: warn and offer "Open request".
     func saveRequest(key: String, operation: ApiOperation?) {
         if let draftId = RequestKey.draftId(key) {
             saveDraft(draftId)
@@ -87,15 +127,24 @@ extension AppModel {
         guard var op = operation, let edits = pendingEdits[key] else { return }
         let sourceId = clientData.collections.reference(withId: key)?.reference.sourceId ?? selectedSourceId ?? ""
 
-        // Phase 1: decompose the URL edit (server/query → runtime; path/method → retarget).
+        // Phase 1: decompose the URL edit (server/query → Overlay; path/method → retarget).
         let urlParts = edits.url.flatMap { urlTarget(for: op, url: $0) }
         let targetMethod = edits.method ?? op.method
         let targetPath = urlParts?.path ?? op.path
-        if let query = urlParts?.query, !query.isEmpty {
-            updateRuntime(for: op) { $0.queryParameters.merge(query) { _, new in new } }
+        var patch = patch(from: edits, of: op)
+        if let server = urlParts?.server, patch.server == nil {
+            patch.server = .set(server)
         }
-        if let server = urlParts?.server, server != effectiveServerURL {
-            updateRuntime(for: op) { $0.serverURL = server }
+        // The URL bar shows values with {{variables}} resolved. A query value that is
+        // still what its raw value resolves to keeps the raw text, so a resolved
+        // secret is never written into the Overlay (rule 8).
+        let runtimeQuery = runtime(for: op).queryParameters
+        for (name, value) in urlParts?.query ?? [:] {
+            let declared = op.parameters.first { $0.location == "query" && $0.name == name }?.example?.stringValue
+            let raw = edits.parameterValues["query:\(name)"] ?? edits.addedQuery[name] ?? runtimeQuery[name] ?? declared
+            let toSave = raw.flatMap { RequestBuilder.substitute($0, variables: activeVariables) == value ? $0 : nil } ?? value
+            if toSave == declared { continue }
+            patch.addedParameters[.init(location: "query", name: name)] = toSave
         }
 
         // Phase 2: method/path change → move the request.
@@ -107,38 +156,68 @@ extension AppModel {
             op = move(op, toMethod: targetMethod, path: targetPath, refId: key, sourceId: sourceId)
         }
 
-        // Phase 3: params, description, summary, body.
-        writeEdits(edits, of: op, sourceId: sourceId)
+        // Phase 3: everything else, against the (possibly moved) operation.
+        let effective = op.raw.objectValue ?? JSONObject()
+        let source = snapshotValue(sourceId: sourceId)?
+            .value(atKeyPath: ["paths", op.path, op.method.lowercased()])?.objectValue
+        let saved = commitOverlayEdit(sourceId: sourceId) { author in
+            author.apply(patch, method: op.method, path: op.path, effective: effective, source: source)
+        }
+        guard saved else { return }
         pendingEdits.removeValue(forKey: key)
+        if patch.server != nil { updateRuntime(for: op) { $0.serverURL = nil } }
         statusMessage = "Saved to Overlay"
+    }
+
+    private func patch(from edits: RequestEdits, of op: ApiOperation) -> OperationPatch {
+        var patch = OperationPatch()
+        patch.summary = edits.summary
+        patch.description = edits.description
+        patch.server = edits.server
+        for (paramKey, value) in edits.parameterValues {
+            let parts = paramKey.split(separator: ":", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { continue }
+            patch.parameterExamples[.init(location: parts[0], name: parts[1])] = value
+        }
+        for (name, value) in edits.addedQuery { patch.addedParameters[.init(location: "query", name: name)] = value }
+        for (name, value) in edits.addedHeaders { patch.addedParameters[.init(location: "header", name: name)] = value }
+        for paramKey in edits.removedParameters {
+            let parts = paramKey.split(separator: ":", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { continue }
+            patch.removedParameters.insert(.init(location: parts[0], name: parts[1]))
+        }
+        if let body = edits.body {
+            let media = edits.bodyMediaType ?? op.requestBody?.content.first?.mediaType ?? "application/json"
+            patch.body = (media, (try? JSONValue.parse(body)) ?? .string(body))
+        }
+        return patch
     }
 
     /// Moves a request to another method/path: creates the target in the Overlay when
     /// the provider source lacks it, re-attaches the reference, and prunes the old
-    /// Overlay footprint (unsaved edits carry forward via `writeEdits`).
+    /// Overlay footprint (unsaved edits carry forward in the patch).
     private func move(_ op: ApiOperation, toMethod method: String, path: String,
                       refId: String, sourceId: String) -> ApiOperation {
         let oldWasCreated = isCreatedOperation(op, sourceId: sourceId)
-        if !sourceDeclares(method: method, path: path, sourceId: sourceId) {
-            commitOverlayEdit(sourceId: sourceId) { author in
-                author.addCreatedOperation(op.raw.objectValue ?? JSONObject(), method: method, path: path,
-                                           description: "Moved \(op.id) → \(method) \(path)")
+        let saved = commitOverlayEdit(sourceId: sourceId) { author in
+            if !sourceDeclares(method: method, path: path, sourceId: sourceId) {
+                var moved = author.createdOperation(method: op.method, path: op.path) ?? op.raw.objectValue ?? JSONObject()
+                if !oldWasCreated { moved.remove("operationId") } // provider ids must stay unique
+                author.setCreatedOperation(moved, method: method, path: path)
             }
-        }
-
-        for index in clientData.collections.indices {
-            clientData.collections[index].items = clientData.collections[index].items
-                .retargetingReference(refId, toPath: path, method: method)
-        }
-        saveClientData()
-
-        commitOverlayEdit(sourceId: sourceId) { author in
             if oldWasCreated {
                 author.removeCreatedOperation(method: op.method, path: op.path)
             } else {
                 author.removeActions(under: OverlayAuthor.operationTarget(method: op.method, path: op.path))
             }
         }
+        guard saved else { return op }
+
+        for index in clientData.collections.indices {
+            clientData.collections[index].items = clientData.collections[index].items
+                .retargetingReference(refId, toPath: path, method: method)
+        }
+        saveClientData()
 
         refreshEffective()
         let moved = operation(method: method, path: path) ?? op
@@ -149,44 +228,5 @@ extension AppModel {
                                  collectionId: tab.collectionId))
         }
         return moved
-    }
-
-    private func writeEdits(_ edits: RequestEdits, of op: ApiOperation, sourceId: String) {
-        let target = OverlayAuthor.operationTarget(method: op.method, path: op.path)
-        commitOverlayEdit(sourceId: sourceId) { author in
-            var update = JSONObject()
-            if let description = edits.description { update.set("description", .string(description)) }
-            if let summary = edits.summary { update.set("summary", .string(summary)) }
-            if !update.isEmpty {
-                author.setUpdate(target: target, value: .object(update), description: "Edited \(op.id)")
-            }
-            for (paramKey, value) in edits.parameterValues {
-                let parts = paramKey.split(separator: ":", maxSplits: 1).map(String.init)
-                guard parts.count == 2 else { continue }
-                let paramTarget = OverlayAuthor.parameterTarget(method: op.method, path: op.path,
-                                                                parameterName: parts[1], location: parts[0])
-                if value.isEmpty {
-                    // Clearing restores the provider's example.
-                    author.removeUpdateKey("example", target: paramTarget)
-                } else {
-                    author.setUpdate(target: paramTarget, value: ["example": .string(value)],
-                                     description: "Example for \(paramKey) of \(op.id)")
-                }
-            }
-            // New query/header parameters append via Overlay array concatenation.
-            for (location, added) in [("query", edits.addedQuery), ("header", edits.addedHeaders)] where !added.isEmpty {
-                let params: [JSONValue] = added.sorted { $0.key < $1.key }.map { name, value in
-                    ["name": .string(name), "in": .string(location), "schema": ["type": "string"], "example": .string(value)]
-                }
-                author.setUpdate(target: target + ".parameters", value: .array(params),
-                                 description: "Added \(location) parameters to \(op.id)")
-            }
-            if let body = edits.body {
-                let media = edits.bodyMediaType ?? op.requestBody?.content.first?.mediaType ?? "application/json"
-                let exampleValue = (try? JSONValue.parse(body)) ?? .string(body)
-                author.setUpdate(target: target + "['requestBody']['content']['\(media)']",
-                                 value: ["example": exampleValue], description: "Body example for \(op.id)")
-            }
-        }
     }
 }

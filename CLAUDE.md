@@ -115,9 +115,16 @@ How to apply:
 ## Conventions
 
 - SwiftUI state: views read the model via `@Environment(AppModel.self)`; editors that
-  hold `@State` are `.id`-ed by their request key; per-request maps in the model are
-  evicted when the tab closes; never do disk/Keychain/parse work in `body` (use the
-  model's caches or `.task(id:)`).
+  hold `@State` are `.id`-ed by their request key; closing a tab evicts its unsaved
+  edits, last response and in-flight send, but NOT runtime values or auth (those are
+  request settings; auth persists in the Keychain keyed by the reference id); never do
+  disk/Keychain/parse work in `body` (use the model's caches or `.task(id:)`).
+- **One request model.** Every request — imported, ⌘T, cURL, duplicated — is an
+  OpenAPI operation edited in `OperationDetailView` and saved via
+  `OverlayAuthor.apply(OperationPatch)`. Collections created in the app own an empty
+  OpenAPI source (`WorkspaceSource`); their requests are Overlay-created operations.
+  Legacy `DraftRequest`s are migrated on load (`AppModel+Migration`); only drafts
+  whose method + path collide stay drafts.
 - Engine code lives in ContractKit; App code must not reimplement spec logic.
 - Errors are surfaced as diagnostics/reports, not swallowed; unsupported JSONPath syntax
   must produce an explicit diagnostic, never a silent no-op or wrong match.

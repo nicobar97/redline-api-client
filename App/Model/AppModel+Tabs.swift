@@ -76,7 +76,7 @@ extension AppModel {
     func isDirty(_ key: String) -> Bool {
         if pendingEdits[key] != nil { return true }
         guard let draftId = RequestKey.draftId(key) else { return false }
-        return transientDrafts[draftId] != nil || draftEdits[draftId] != nil
+        return draftEdits[draftId] != nil
     }
 
     var activeIsDirty: Bool {
@@ -133,14 +133,6 @@ extension AppModel {
         case .all: ids = openTabs.map(\.id)
         }
         if shouldSave {
-            // A transient draft needs a destination first: save everything else, ask
-            // where the draft goes, and finish closing once it is saved.
-            if let transientKey = ids.first(where: { RequestKey.draftId($0).map { transientDrafts[$0] != nil } ?? false }) {
-                for id in ids where id != transientKey { save(key: id) }
-                pendingCloseAfterTransientSave = ids
-                draftSaveRequest = RequestKey.draftId(transientKey).map(DraftSaveRequest.init)
-                return
-            }
             for id in ids { save(key: id) }
         } else {
             // Discard only the closing tabs' in-memory edits; other dirty tabs keep theirs.
@@ -149,15 +141,14 @@ extension AppModel {
         performClose(ids)
     }
 
-    /// Closes tabs and releases everything held for them: unsaved edits, the last
-    /// response (bodies can be large), in-flight sends, and session runtime/auth
-    /// values once no other open tab uses the same operation.
+    /// Closes tabs and releases what only the open tab needs: unsaved edits, the last
+    /// response (bodies can be large) and in-flight sends. Runtime values and auth are
+    /// request settings, not tab state: they survive closing and reopening.
     func performClose(_ ids: [String]) {
         guard !ids.isEmpty else { return }
         let closing = Set(ids)
         let closingActive = activeTabId.map(closing.contains) ?? false
         let closedIndex = openTabs.firstIndex { $0.id == activeTabId } ?? 0
-        let closedTabs = openTabs.filter { closing.contains($0.id) }
         let remaining = openTabs.filter { !closing.contains($0.id) }
         openTabs = remaining
 
@@ -165,16 +156,7 @@ extension AppModel {
             discardEdits(for: id)
             cancelExecution(for: id)
             executionByRequest.removeValue(forKey: id)
-            if let draftId = RequestKey.draftId(id) {
-                if draftSaveRequest?.id == draftId { draftSaveRequest = nil }
-                if selectedDraftId == draftId { selectedDraftId = nil }
-                authByKey.removeValue(forKey: id)
-            }
-        }
-        let stillOpenOperations = Set(remaining.compactMap(\.operationId))
-        for operationId in closedTabs.compactMap(\.operationId) where !stillOpenOperations.contains(operationId) {
-            runtimeByOperation.removeValue(forKey: operationId)
-            authByKey.removeValue(forKey: operationId)
+            if let draftId = RequestKey.draftId(id), selectedDraftId == draftId { selectedDraftId = nil }
         }
 
         guard closingActive else { return }
