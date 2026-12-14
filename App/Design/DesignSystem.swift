@@ -144,7 +144,7 @@ struct GlassTabBar<Tab: Hashable & Identifiable>: View {
                 ForEach(tabs) { tab in
                     let selected = tab == selection
                     Button {
-                        withAnimation(.smooth(duration: 0.25)) { selection = tab }
+                        withMotion { selection = tab }
                     } label: {
                         Text(title(tab))
                             .font(.callout.weight(selected ? .semibold : .regular))
@@ -400,5 +400,34 @@ enum Pasteboard {
     @MainActor static func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+// MARK: - Motion
+
+/// `withAnimation` at the user's animation speed (Settings ▸ Appearance ▸
+/// Animations): with "Off" or the system's Reduce Motion, the change just happens.
+@discardableResult
+func withMotion<Result>(_ body: () throws -> Result) rethrows -> Result {
+    let speed = MotionSpeed.current
+    return try withAnimation(speed.animation(reduceMotion: MotionSpeed.systemReducesMotion), body)
+}
+
+extension View {
+    /// `.animation(_:value:)` at the user's animation speed, so insertions and
+    /// removals driven by `value` play their transitions (or don't, when off).
+    func motion<V: Equatable>(value: V) -> some View {
+        modifier(MotionModifier(value: value))
+    }
+}
+
+private struct MotionModifier<V: Equatable>: ViewModifier {
+    @AppStorage(PreferenceKey.motion) private var motion = MotionSpeed.standard.rawValue
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let value: V
+
+    func body(content: Content) -> some View {
+        let speed = MotionSpeed(rawValue: motion) ?? .standard
+        content.animation(speed.animation(reduceMotion: reduceMotion), value: value)
     }
 }

@@ -115,6 +115,7 @@ struct OperationDetailView: View {
             }
             if model.isExecutingCurrent {
                 ProgressView().controlSize(.small)
+                    .transition(.scale.combined(with: .opacity))
             }
             editBar
             Button {
@@ -128,6 +129,7 @@ struct OperationDetailView: View {
         .padding(.horizontal, DS.gutter)
         .padding(.top, DS.space3)
         .padding(.bottom, DS.space2)
+        .motion(value: model.isExecutingCurrent)
     }
 
     /// Request action bar: duplicate, copy, remove.

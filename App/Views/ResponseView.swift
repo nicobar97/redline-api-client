@@ -24,6 +24,7 @@ struct ResponseView: View {
                 }
                 if showHeaders {
                     headerList(result)
+                        .transition(.opacity)
                 }
                 ScrollView {
                     if let rendered, rendered.runId == run?.id {
@@ -31,10 +32,14 @@ struct ResponseView: View {
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(DS.gutter)
+                            .transition(.opacity)
                     } else {
                         ProgressView().controlSize(.small).padding(DS.gutter)
+                            .transition(.opacity)
                     }
                 }
+                // The body fades in when it has rendered, instead of popping.
+                .motion(value: rendered?.runId)
             } else {
                 ContentUnavailableView("Send a request to see the response",
                                        systemImage: "arrow.down.doc")
@@ -63,8 +68,12 @@ struct ResponseView: View {
             if let result {
                 Badge(result.statusCode == 0 ? "ERROR" : "\(result.statusCode)",
                       DS.statusColor(result.statusCode), prominent: true)
+                    .contentTransition(.numericText())
+                    .motion(value: result.statusCode)
                 Text("\((result.duration * 1000).formatted(.number.precision(.fractionLength(0)))) ms")
                     .font(.caption).foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+                    .motion(value: result.duration)
                 Text(Int64(result.body.count), format: .byteCount(style: .file))
                     .font(.caption).foregroundStyle(.secondary)
                 if let language = rendered?.language {
@@ -92,7 +101,7 @@ struct ResponseView: View {
                 .buttonStyle(.borderless)
                 .help("Copy body")
                 .accessibilityLabel("Copy body")
-                Button(showHeaders ? "Hide Headers" : "Headers") { showHeaders.toggle() }
+                Button(showHeaders ? "Hide Headers" : "Headers") { withMotion { showHeaders.toggle() } }
                     .font(.caption)
                     .buttonStyle(.borderless)
             } else {

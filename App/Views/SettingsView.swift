@@ -134,9 +134,19 @@ struct AppearanceSettings: View {
     @AppStorage(PreferenceKey.prettyResponses) private var pretty = true
     @AppStorage(PreferenceKey.collectionBar) private var collectionBar = CollectionBarMode.multiple.rawValue
     @AppStorage(PreferenceKey.tabPreview) private var tabPreview = true
+    @AppStorage(PreferenceKey.motion) private var motion = MotionSpeed.standard.rawValue
     @AppStorage(PreferenceKey.tabPreviewDelay) private var tabPreviewDelay = TabPreviewDelay.standard.rawValue
 
     private var barMode: CollectionBarMode { CollectionBarMode(rawValue: collectionBar) ?? .multiple }
+
+    private var motionExplanation: String {
+        let pace = switch MotionSpeed(rawValue: motion) ?? .standard {
+        case .off: "Tabs, the preview card and responses change instantly."
+        case .faster: "Tabs, the preview card and responses animate in 0.1 s."
+        case .fast: "Tabs, the preview card and responses animate in 0.2 s."
+        }
+        return pace + " With Reduce Motion on (System Settings ▸ Accessibility), nothing slides or moves."
+    }
 
     var body: some View {
         Form {
@@ -172,6 +182,23 @@ struct AppearanceSettings: View {
                 }
             } footer: {
                 Text("Applies to controls, selection and highlights across the app.")
+            }
+            Section {
+                MotionSketch(speed: MotionSpeed(rawValue: motion) ?? .standard)
+                LabeledContent("Animations") {
+                    Picker("Animations", selection: $motion) {
+                        ForEach(MotionSpeed.allCases) { speed in
+                            Text(speed.label).tag(speed.rawValue)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                }
+            } header: {
+                Text("Motion")
+            } footer: {
+                Text(motionExplanation)
             }
             Section {
                 TabsSketch(collectionBar: barMode, preview: tabPreview)
@@ -273,8 +300,8 @@ private struct TabsSketch: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.primary.opacity(0.1)))
         .frame(maxWidth: .infinity)
         .padding(.vertical, 4)
-        .animation(.snappy(duration: 0.25), value: collectionBar)
-        .animation(.snappy(duration: 0.25), value: preview)
+        .motion(value: collectionBar)
+        .motion(value: preview)
         .accessibilityHidden(true)
     }
 
@@ -325,6 +352,116 @@ private struct TabsSketch: View {
         }
         .padding(7)
         .frame(width: 150, alignment: .leading)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Color.primary.opacity(0.1)))
+        .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
+    }
+}
+
+/// A looping drawing of the tab bar that plays at the chosen Animations speed: the
+/// pointer moves from tab to tab with the preview card gliding under it, and a tab
+/// opens and closes. With "Off" (or Reduce Motion) the same steps happen instantly.
+private struct MotionSketch: View {
+    @Environment(\.accent) private var accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let speed: MotionSpeed
+    @State private var step = 0
+    @Namespace private var selection
+
+    private let tabs = [("GET", "/payments"), ("POST", "/payments"), ("GET", "/pets/{id}")]
+    private var hovered: Int { step % 3 }
+    private var showsNewTab: Bool { (step / 3) % 2 == 1 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                ForEach(tabs.indices, id: \.self) { index in
+                    tab(tabs[index].0, tabs[index].1, active: index == 0)
+                        .overlay(alignment: .bottomTrailing) {
+                            if index == hovered {
+                                Image(systemName: "cursorarrow")
+                                    .font(.system(size: 11))
+                                    .offset(x: -6, y: 9)
+                                    .matchedGeometryEffect(id: "pointer", in: selection)
+                            }
+                        }
+                }
+                if showsNewTab {
+                    tab("PUT", "/pets", active: false, width: 52)
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                }
+            }
+            ZStack(alignment: .topLeading) {
+                VStack(alignment: .leading, spacing: 5) {
+                    line(width: 200)
+                    line(width: 260)
+                }
+                .padding(.top, 8)
+                card(tabs[hovered])
+                    .offset(x: CGFloat(hovered) * 76 + 18)
+            }
+        }
+        .padding(10)
+        .frame(width: 330, height: 92, alignment: .topLeading)
+        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.primary.opacity(0.1)))
+        .overlay(alignment: .bottomTrailing) {
+            Text(speed == .off ? "Off" : "\(speed.duration.formatted()) s")
+                .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                .foregroundStyle(accent)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(accent.opacity(0.14), in: Capsule())
+                .contentTransition(.numericText())
+                .motion(value: speed)
+                .padding(8)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+        .accessibilityHidden(true)
+        // Restarts when the speed changes, so the new pace shows straight away.
+        .task(id: speed) {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(900))
+                guard !Task.isCancelled else { return }
+                withAnimation(speed.animation(reduceMotion: reduceMotion)) { step += 1 }
+            }
+        }
+    }
+
+    private func line(width: CGFloat) -> some View {
+        Capsule().fill(Color.primary.opacity(0.06)).frame(width: width, height: 5)
+    }
+
+    private func tab(_ method: String, _ path: String, active: Bool, width: CGFloat = 72) -> some View {
+        HStack(spacing: 3) {
+            Text(method)
+                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                .foregroundStyle(DS.methodColor(method))
+            Text(path)
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundStyle(active ? .primary : .secondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .frame(width: width, alignment: .leading)
+        .background(Color.primary.opacity(active ? 0.1 : 0.04), in: Capsule())
+    }
+
+    private func card(_ tab: (String, String)) -> some View {
+        HStack(spacing: 4) {
+            Text(tab.0)
+                .font(.system(size: 7, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .background(DS.methodColor(tab.0), in: Capsule())
+            Text(tab.1)
+                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+        }
+        .padding(6)
+        .frame(width: 110, alignment: .leading)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Color.primary.opacity(0.1)))
         .shadow(color: .black.opacity(0.15), radius: 4, y: 2)

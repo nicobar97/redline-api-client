@@ -14,14 +14,20 @@ final class TabPreviewPanel {
     private var resignObserver: NSObjectProtocol?
     private(set) var owner: String?
     private var hiddenAt = Date.distantPast
+    /// Bumped by every show and hide: a fade-out only orders the panel out if
+    /// nothing has shown it since.
+    private var generation = 0
 
     /// Moving straight from one previewed tab to the next shows the next at once,
     /// as tooltips do.
     var isWarm: Bool { owner != nil || Date().timeIntervalSince(hiddenAt) < 0.4 }
 
     /// Shows `content` under `anchor` (a rect in screen coordinates) in `window`.
+    /// A fresh card fades in while sliding 4 pt down from the tab; a card already
+    /// showing (or still fading out) glides to the new tab instead.
     func show<Content: View>(_ content: Content, below anchor: NSRect, in window: NSWindow, owner: String) {
         let panel = self.panel ?? makePanel()
+        generation += 1
         host?.rootView = AnyView(content)
         let size = host?.fittingSize ?? NSSize(width: 300, height: 80)
         var origin = NSPoint(x: anchor.minX, y: anchor.minY - size.height - 6)
@@ -29,15 +35,40 @@ final class TabPreviewPanel {
             origin.x = min(max(origin.x, screen.minX + 4), screen.maxX - size.width - 4)
             if origin.y < screen.minY { origin.y = anchor.maxY + 6 }
         }
-        panel.setFrame(NSRect(origin: origin, size: size), display: true)
-        if parent !== window {
+        let frame = NSRect(origin: origin, size: size)
+        // Settings ▸ Appearance ▸ Animations sets the pace; "Off" shows it at once.
+        // Reduce Motion keeps the fade but drops the slide and the glide.
+        let speed = MotionSpeed.current
+        let reduceMotion = MotionSpeed.systemReducesMotion
+        let onScreen = panel.isVisible && parent === window
+        if !onScreen {
             parent?.removeChildWindow(panel)
+            panel.alphaValue = 0
+            panel.setFrame(reduceMotion || speed == .off ? frame : frame.offsetBy(dx: 0, dy: 4),
+                           display: true)
             window.addChildWindow(panel, ordered: .above)
             parent = window
             observeParent(window)
+            panel.orderFront(nil)
         }
         self.owner = owner
-        panel.orderFront(nil)
+        guard speed != .off else {
+            panel.setFrame(frame, display: true)
+            panel.alphaValue = 1
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            // Fast: 0.14 s in, 0.16 s glide; Faster: half that.
+            context.duration = speed.duration * (onScreen ? 0.8 : 0.7)
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            context.allowsImplicitAnimation = true
+            if onScreen && reduceMotion {
+                panel.setFrame(frame, display: true)
+            } else {
+                panel.animator().setFrame(frame, display: true)
+            }
+            panel.animator().alphaValue = 1
+        }
     }
 
     func hide(owner: String) {
@@ -45,13 +76,26 @@ final class TabPreviewPanel {
         hideNow()
     }
 
-    func hideNow() {
+    /// Fades out. A `show` before the fade ends keeps the card and moves it.
+    func hideNow(animated: Bool = true) {
         guard let panel, owner != nil else { return }
-        parent?.removeChildWindow(panel)
-        panel.orderOut(nil)
-        parent = nil
         owner = nil
         hiddenAt = Date()
+        generation += 1
+        let current = generation
+        let finish = { [weak self] in
+            guard let self, self.generation == current else { return }
+            self.parent?.removeChildWindow(panel)
+            panel.orderOut(nil)
+            self.parent = nil
+        }
+        let speed = MotionSpeed.current
+        guard animated, speed != .off else { finish(); return }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = speed.duration / 2
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            panel.animator().alphaValue = 0
+        }, completionHandler: { MainActor.assumeIsolated { finish() } })
     }
 
     private func makePanel() -> NSPanel {
@@ -102,7 +146,7 @@ final class TabPreviewPanel {
         resignObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification, object: window, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.hideNow() }
+            MainActor.assumeIsolated { self?.hideNow(animated: false) }
         }
     }
 }

@@ -283,24 +283,30 @@ private struct StatusToast: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if let message = model.statusMessage {
-            HStack(spacing: DS.space2) {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.secondary)
-                Text(message).font(.callout)
-                Button { model.statusMessage = nil } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain).foregroundStyle(.secondary)
-                    .accessibilityLabel("Dismiss")
-            }
-            .padding(.horizontal, DS.space4)
-            .padding(.vertical, DS.space2)
-            .glassPanel()
-            .padding(.bottom, DS.space4)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
-            .task(id: message) {
-                try? await Task.sleep(for: .seconds(6))
-                if !Task.isCancelled, model.statusMessage == message { model.statusMessage = nil }
-            }
+        // The container stays so the toast's own insertion and removal animate.
+        VStack {
+            if let message = model.statusMessage { toast(message) }
+        }
+        .motion(value: model.statusMessage)
+    }
+
+    private func toast(_ message: String) -> some View {
+        HStack(spacing: DS.space2) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.secondary)
+            Text(message).font(.callout)
+            Button { model.statusMessage = nil } label: { Image(systemName: "xmark.circle.fill") }
+                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .accessibilityLabel("Dismiss")
+        }
+        .padding(.horizontal, DS.space4)
+        .padding(.vertical, DS.space2)
+        .glassPanel()
+        .padding(.bottom, DS.space4)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .task(id: message) {
+            try? await Task.sleep(for: .seconds(6))
+            if !Task.isCancelled, model.statusMessage == message { model.statusMessage = nil }
         }
     }
 }

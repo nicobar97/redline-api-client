@@ -222,7 +222,7 @@ private struct DisclosureChevron: View {
 
     var body: some View {
         Button {
-            withAnimation(.snappy(duration: 0.2)) { toggle() }
+            withMotion { toggle() }
         } label: {
             Image(systemName: "chevron.right")
                 .font(.caption2.weight(.semibold))

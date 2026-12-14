@@ -1308,3 +1308,34 @@ Remaining costs:
   one is showing, or one hid less than 0.4 s ago).
 - App build succeeds. Not tried in the GUI: the glass look of the panel and the
   feel of the warm hand-off are unverified.
+
+### Animations: an app-wide speed setting, and fast motion where things appear
+
+- User asks: a fast, nice animation for the tab preview card, a look for other
+  places that could use quick animations, and a setting to choose the speed (Off,
+  Faster, Fast) with a designed Appearance section.
+- `MotionSpeed` (Preferences): off / faster (0.1 s) / fast (0.2 s, default),
+  stored at `redline.motion`. Every animation in the app goes through it:
+  `withMotion { }` instead of `withAnimation`, and `.motion(value:)` instead of
+  `.animation(_:value:)`. "Off", or the system's Reduce Motion, means no animation.
+- Preview card (`TabPreviewPanel`): fades in while sliding 4 pt from the tab,
+  glides to the next tab during a warm hand-off, and fades out. A show during
+  the fade-out cancels it (generation counter). Durations scale with the speed
+  (Fast 0.14 s in / 0.16 s glide / 0.1 s out, Faster half that); Off shows and
+  hides at once; Reduce Motion keeps the fade and drops the slide.
+- New motion: tabs scale in/out on open and close while the others make room;
+  the unsaved dot scales in; the status toast slides up and fades (its
+  transition existed but nothing animated it); the Send spinner; the response
+  body fades in when it has rendered; the headers list fades; the status code
+  and duration roll (`numericText`).
+- Routed through the setting: tab scroll and reorder, sidebar expand, the glass
+  tab bar pill, the Settings tabs sketch.
+- Settings ▸ Appearance ▸ Motion: a looping sketch of the tab bar that plays at
+  the chosen speed (pointer moving across tabs, preview card following, a tab
+  opening and closing), a speed badge, an Off / Faster / Fast segmented control,
+  and a footer.
+- Skipped on purpose: the collection and tab bars appearing (they come with a
+  content switch, and animating the column would animate the editor too);
+  query cards while typing (distracting); the Sync spin (it means "working").
+- App build succeeds. Not tried in the GUI: the feel of each animation and the
+  sketch's layout are unverified.

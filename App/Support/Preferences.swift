@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import SwiftUI
 
 /// Every `UserDefaults` key the app uses, so `@AppStorage` call sites and model
 /// reads can never drift apart through a typo.
@@ -14,6 +15,49 @@ enum PreferenceKey {
     static let collectionBar = "redline.collectionBar"
     static let tabPreview = "redline.tabPreview"
     static let tabPreviewDelay = "redline.tabPreviewDelay"
+    static let motion = "redline.motion"
+}
+
+/// How fast the interface animates (Settings ▸ Appearance ▸ Animations). Every
+/// animation in the app takes its duration from here, so "Off" really means off.
+enum MotionSpeed: String, CaseIterable, Identifiable {
+    case off, faster, fast
+    static let standard = MotionSpeed.fast
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .off: "Off"
+        case .faster: "Faster"
+        case .fast: "Fast"
+        }
+    }
+
+    /// Seconds for a typical transition; 0 when off.
+    var duration: Double {
+        switch self {
+        case .off: 0
+        case .faster: 0.1
+        case .fast: 0.2
+        }
+    }
+
+    /// The animation to use, or nil (no animation) when off or when the system's
+    /// Reduce Motion is on.
+    func animation(reduceMotion: Bool = false) -> Animation? {
+        guard self != .off, !reduceMotion else { return nil }
+        return .snappy(duration: duration)
+    }
+
+    /// The stored choice, for code outside a view (AppKit panels, `withMotion`).
+    static var current: MotionSpeed {
+        UserDefaults.standard.string(forKey: PreferenceKey.motion).flatMap(MotionSpeed.init) ?? .standard
+    }
+
+    /// Whether macOS asks apps to reduce motion (System Settings ▸ Accessibility).
+    static var systemReducesMotion: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
 }
 
 /// How long the pointer rests on a request tab before its preview opens

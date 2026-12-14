@@ -12,19 +12,23 @@ struct OpenTabsBar: View {
     var filtered = false
 
     var body: some View {
+        let tabs = model.visibleTabs(filtered: filtered)
         HStack(spacing: DS.space2) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     GlassGroup {
                         HStack(spacing: DS.space1) {
-                            let tabs = model.visibleTabs(filtered: filtered)
                             ForEach(tabs) { tab in
                                 TabChip(tab: tab)
                                     .sharedTabWidth(count: tabs.count, min: 140, max: 280)
                                     .reorderable(id: tab.id, dragging: $dragging) { model.moveTab($0, onto: $1) }
                                     .id(tab.id)
+                                    .transition(.scale(scale: 0.85).combined(with: .opacity))
                             }
                         }
+                        // Opening and closing tabs scale them in and out while the
+                        // others make room (at the Animations speed in Settings).
+                        .motion(value: tabs.map(\.id))
                         // Room for the glass edge and shadow inside the clip.
                         .padding(.horizontal, DS.space1)
                         .padding(.vertical, 3)
@@ -32,7 +36,7 @@ struct OpenTabsBar: View {
                 }
                 .onChange(of: model.activeTabId) { _, id in
                     guard let id else { return }
-                    withAnimation(.snappy) { proxy.scrollTo(id) }
+                    withMotion { proxy.scrollTo(id) }
                 }
             }
             Menu {
@@ -92,8 +96,9 @@ private struct TabChip: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if isDirty { UnsavedDot() }
+                    if isDirty { UnsavedDot().transition(.scale.combined(with: .opacity)) }
                 }
+                .motion(value: isDirty)
             }
             .buttonStyle(.plain)
             // With the preview off, the tooltip is what shows the full path.
@@ -349,7 +354,7 @@ private struct ReorderDrop: DropDelegate {
 
     func dropEntered(info: DropInfo) {
         guard let dragging, dragging != targetId else { return }
-        withAnimation(.snappy(duration: 0.2)) { move(dragging, targetId) }
+        withMotion { move(dragging, targetId) }
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
