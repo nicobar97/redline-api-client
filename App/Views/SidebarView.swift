@@ -42,6 +42,8 @@ private struct SidebarList: View {
     let searchText: String
     @State private var renameText = ""
     @State private var newFolderName = ""
+    /// The List's AppKit table, for exact scrolling (see `reveal`).
+    @State private var table = SidebarTable()
 
     private var selection: Binding<String?> {
         Binding {
@@ -85,7 +87,7 @@ private struct SidebarList: View {
                     Text("Collections")
                         // SwiftUI's List is an AppKit outline view on macOS: turn off its
                         // highlight so the selected row shows the glass bubble instead.
-                        .background(NativeHighlightRemover())
+                        .background(NativeHighlightRemover { table.view = $0 })
                         .contextMenu {
                             Button("Expand All") { model.setAllExpanded(true) }
                             Button("Collapse All") { model.setAllExpanded(false) }
@@ -94,13 +96,14 @@ private struct SidebarList: View {
             }
             .listStyle(.sidebar)
             // Selecting from elsewhere (the tab bar, a breadcrumb, a shortcut) scrolls
-            // the sidebar just enough to show the selection. A row that's already
-            // visible doesn't move (anchor nil = the minimum scroll).
+            // the sidebar just enough to show the selection, with a little margin.
+            // A row that's already visible doesn't move.
             .onChange(of: selection.wrappedValue) { _, tag in
                 guard let tag,
                       let target = model.clientData.collections.sidebarScrollTarget(
                         for: tag, searchText: searchText, isExpanded: model.isExpanded) else { return }
-                withMotion { proxy.scrollTo(target, anchor: nil) }
+                // After this update, so the table has every row the List now shows.
+                DispatchQueue.main.async { reveal(target, proxy: proxy, animated: true) }
             }
         }
         .onChange(of: model.uiRename) { _, target in
@@ -165,6 +168,42 @@ private struct SidebarList: View {
         }
         .sheet(item: $model.uiVariables) { target in
             CollectionVariablesSheet(collectionId: target.id)
+        }
+    }
+
+    /// Scrolls the AppKit table itself: SwiftUI's `scrollTo` places rows that
+    /// were never drawn by estimated heights, so a long jump (top to the very
+    /// bottom) stopped short of the row. The table's own row rects are exact;
+    /// once the animation ends the position is checked again, in case rows that
+    /// came into view changed height.
+    private func reveal(_ target: String, proxy: ScrollViewProxy, animated: Bool) {
+        let rows = model.clientData.collections.sidebarRows(searchText: searchText, isExpanded: model.isExpanded)
+        guard let index = rows.firstIndex(where: { $0.id == target }) else { return }
+        // The table has the section header (and nothing else) before the rows.
+        guard let tableView = table.view, let scrollView = tableView.enclosingScrollView,
+              case let extra = tableView.numberOfRows - rows.count, (0...2).contains(extra) else {
+            withMotion { proxy.scrollTo(target, anchor: nil) }
+            return
+        }
+        let clip = scrollView.contentView
+        guard let y = SidebarScrollGeometry.originY(
+            row: tableView.rect(ofRow: index + extra), bounds: clip.bounds,
+            topInset: scrollView.contentInsets.top, bottomInset: scrollView.contentInsets.bottom,
+            documentHeight: scrollView.documentView?.frame.height ?? tableView.frame.height) else { return }
+        let origin = NSPoint(x: clip.bounds.minX, y: y)
+        let speed = MotionSpeed.current
+        guard animated, speed != .off, !MotionSpeed.systemReducesMotion else {
+            clip.setBoundsOrigin(origin)
+            scrollView.reflectScrolledClipView(clip)
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = speed.duration * 1.5
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            clip.animator().setBoundsOrigin(origin)
+        } completionHandler: {
+            scrollView.reflectScrolledClipView(clip)
+            reveal(target, proxy: proxy, animated: false)
         }
     }
 
@@ -557,10 +596,18 @@ private struct SelectionBubble: View {
 /// drawing changes. If no outline view is found (a future SwiftUI), the native
 /// highlight simply stays.
 private struct NativeHighlightRemover: NSViewRepresentable {
+    /// Hands over the List's table (the sidebar scrolls it directly).
+    var found: (NSTableView) -> Void = { _ in }
+
     func makeNSView(context: Context) -> Finder { Finder() }
-    func updateNSView(_ view: Finder, context: Context) { view.apply() }
+    func updateNSView(_ view: Finder, context: Context) {
+        view.found = found
+        view.apply()
+    }
 
     final class Finder: NSView {
+        var found: (NSTableView) -> Void = { _ in }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             apply()
@@ -570,12 +617,19 @@ private struct NativeHighlightRemover: NSViewRepresentable {
             DispatchQueue.main.async { [weak self] in
                 var view = self?.superview
                 while let current = view, !(current is NSTableView) { view = current.superview }
-                if let table = view as? NSTableView, table.selectionHighlightStyle != .none {
+                guard let table = view as? NSTableView else { return }
+                if table.selectionHighlightStyle != .none {
                     table.selectionHighlightStyle = .none
                 }
+                self?.found(table)
             }
         }
     }
+}
+
+/// A weak handle on the sidebar List's AppKit table.
+private final class SidebarTable {
+    weak var view: NSTableView?
 }
 
 /// Workspace-owned draft request row.
