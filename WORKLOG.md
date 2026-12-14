@@ -1099,3 +1099,22 @@ Remaining costs:
   signed. Since the script rewrites every historical item, the next release fixes
   the link for all versions in the feed. Checked on a copy of the live appcast:
   every item gets it, `xmllint` passes.
+
+### A request body can be removed
+
+- User report: a body added to a request (a GET, say) couldn't be unset.
+- Cause: `OperationPatch` could only set a body; clearing the editor saved `""` as
+  the example, and the request kept sending a body (`httpBody` was set even when
+  empty), so a GET kept failing.
+- Engine: `OperationPatch.removesBody`. On a created operation it drops
+  `requestBody`; on a provider operation it removes only the Overlay's body actions
+  (`removeActions(under: …['requestBody'])` + the `requestBody` key of the operation
+  update), so a body the provider declares comes back as the contract has it, and
+  one the Overlay added disappears without a trace. 4 new ContractKit tests (143 pass).
+- App: a cleared (blank) body edit saves as `removesBody` and sends no body, instead
+  of falling back to the saved one. `RequestBuilder` and the edited-URL composer
+  never set an empty `httpBody`. The Body tab has a **Remove Body** button and says
+  what saving will do (remove, or restore the contract's body);
+  `sourceDeclaresBody` tells the two apart from the cached snapshot.
+- Harness: 10 new checks (GET body set, sent, saved, cleared, removed with no Overlay
+  trace; provider body restored). All pass. App build succeeds.

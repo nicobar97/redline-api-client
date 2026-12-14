@@ -34,7 +34,7 @@ enum RequestComposer {
         for (name, value) in inputs.headers.sorted(by: { $0.key < $1.key }) {
             request.setValue(RequestBuilder.substitute(value, variables: inputs.variables), forHTTPHeaderField: name)
         }
-        if let body = inputs.body {
+        if let body = inputs.body, !body.isEmpty {
             request.httpBody = Data(RequestBuilder.substitute(body, variables: inputs.variables).utf8)
         }
         RequestBuilder.applyAuth(auth, to: &request, variables: inputs.variables)

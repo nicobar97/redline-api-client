@@ -179,7 +179,7 @@ public enum RequestBuilder {
 
         applyAuth(auth, to: &request, variables: inputs.variables)
 
-        if let body = inputs.body {
+        if let body = inputs.body, !body.isEmpty {
             request.httpBody = Data(substitute(body, variables: inputs.variables).utf8)
         }
         return request

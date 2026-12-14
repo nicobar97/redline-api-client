@@ -187,8 +187,13 @@ extension AppModel {
             patch.removedParameters.insert(.init(location: parts[0], name: parts[1]))
         }
         if let body = edits.body {
-            let media = edits.bodyMediaType ?? op.requestBody?.content.first?.mediaType ?? "application/json"
-            patch.body = (media, (try? JSONValue.parse(body)) ?? .string(body))
+            if body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                // A cleared body unsets it (the contract's own body, if any, comes back).
+                patch.removesBody = true
+            } else {
+                let media = edits.bodyMediaType ?? op.requestBody?.content.first?.mediaType ?? "application/json"
+                patch.body = (media, (try? JSONValue.parse(body)) ?? .string(body))
+            }
         }
         return patch
     }

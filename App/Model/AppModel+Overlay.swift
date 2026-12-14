@@ -52,6 +52,12 @@ extension AppModel {
         snapshotValue(sourceId: sourceId)?.value(atKeyPath: ["paths", path, method.lowercased()]) != nil
     }
 
+    /// True when the provider's own document gives the operation a request body
+    /// (so removing the body restores that one instead of leaving none).
+    func sourceDeclaresBody(_ op: ApiOperation, sourceId: String) -> Bool {
+        snapshotValue(sourceId: sourceId)?.value(atKeyPath: ["paths", op.path, op.method.lowercased(), "requestBody"]) != nil
+    }
+
     /// Restore an operation to the provider's original: drop every Overlay action
     /// under its target (description, summary, parameter examples, body) and drop
     /// unsaved edits. A workspace-created operation has no original and is kept —

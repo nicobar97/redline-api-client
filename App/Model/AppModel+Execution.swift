@@ -202,7 +202,8 @@ extension AppModel {
         for (name, value) in edits.addedHeaders { inputs.headers[name] = value }
         let media = edits.bodyMediaType ?? op.requestBody?.content.first?.mediaType
         if let body = edits.body {
-            inputs.body = body
+            // A cleared body sends none, rather than falling back to the contract's.
+            inputs.body = body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : body
         } else if inputs.body == nil {
             inputs.body = media.flatMap { defaultBody(for: op, mediaType: $0) }
         }

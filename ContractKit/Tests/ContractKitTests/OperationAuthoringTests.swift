@@ -219,4 +219,82 @@ final class OperationAuthoringTests: XCTestCase {
         XCTAssertTrue(report.isClean, "\(report.orphanedActions) \(report.failedActions)")
         XCTAssertTrue(try op(doc, "post", "/full").parameters.isEmpty)
     }
+
+    // MARK: Removing a body
+
+    func testRemovingABodyAddedToAProviderGetLeavesNoTrace() throws {
+        var author = emptyAuthor
+        let (before, _) = effective(providerSource, author)
+        var add = OperationPatch()
+        add.body = ("application/json", ["q": "hello"])
+        author.apply(add, method: "get", path: "/bare", effective: try op(before, "get", "/bare").raw.objectValue!,
+                     source: sourceOp("get", "/bare"))
+        let (withBody, _) = effective(providerSource, author)
+        XCTAssertEqual(try op(withBody, "get", "/bare").requestBody?.content.first?.value["example"], ["q": "hello"])
+
+        var remove = OperationPatch()
+        remove.removesBody = true
+        author.apply(remove, method: "get", path: "/bare", effective: try op(withBody, "get", "/bare").raw.objectValue!,
+                     source: sourceOp("get", "/bare"))
+        let (doc, report) = effective(providerSource, author)
+        XCTAssertTrue(report.isClean, "\(report.orphanedActions) \(report.failedActions)")
+        XCTAssertNil(try op(doc, "get", "/bare").requestBody)
+        XCTAssertTrue(author.document.actions.isEmpty, "\(author.document.actions)")
+    }
+
+    func testRemovingKeepsOtherEditsOnTheOperation() throws {
+        var author = emptyAuthor
+        let (before, _) = effective(providerSource, author)
+        var add = OperationPatch()
+        add.server = .set("https://staging.test")
+        add.body = ("application/json", ["q": "hello"])
+        author.apply(add, method: "get", path: "/bare", effective: try op(before, "get", "/bare").raw.objectValue!,
+                     source: sourceOp("get", "/bare"))
+        let (withBody, _) = effective(providerSource, author)
+        var remove = OperationPatch()
+        remove.removesBody = true
+        author.apply(remove, method: "get", path: "/bare", effective: try op(withBody, "get", "/bare").raw.objectValue!,
+                     source: sourceOp("get", "/bare"))
+        let (doc, report) = effective(providerSource, author)
+        XCTAssertTrue(report.isClean, "\(report.orphanedActions) \(report.failedActions)")
+        let operation = try op(doc, "get", "/bare")
+        XCTAssertNil(operation.requestBody)
+        XCTAssertEqual(operation.servers.map { $0["url"]?.stringValue }, ["https://staging.test"])
+    }
+
+    func testRemovingAProviderBodyRestoresTheContractsOwn() throws {
+        var author = emptyAuthor
+        let (original, _) = effective(providerSource, author)
+        let contractBody = try op(original, "post", "/full").raw["requestBody"]
+        var edit = OperationPatch()
+        edit.body = ("application/json", ["mine": true])
+        author.apply(edit, method: "post", path: "/full", effective: try op(original, "post", "/full").raw.objectValue!,
+                     source: sourceOp("post", "/full"))
+        let (edited, _) = effective(providerSource, author)
+        var remove = OperationPatch()
+        remove.removesBody = true
+        author.apply(remove, method: "post", path: "/full", effective: try op(edited, "post", "/full").raw.objectValue!,
+                     source: sourceOp("post", "/full"))
+        let (doc, report) = effective(providerSource, author)
+        XCTAssertTrue(report.isClean, "\(report.orphanedActions) \(report.failedActions)")
+        XCTAssertNotNil(contractBody)
+        XCTAssertEqual(try op(doc, "post", "/full").raw["requestBody"], contractBody)
+        XCTAssertTrue(author.document.actions.isEmpty, "\(author.document.actions)")
+    }
+
+    func testRemovingTheBodyOfACreatedOperation() throws {
+        let source = WorkspaceSource.emptyDocument(title: "Mine")
+        let converted = OperationDraftConverter.convert(name: "Search", method: "get", url: "https://api.test/search",
+                                                        headers: [:], body: #"{"q":"x"}"#)
+        var author = emptyAuthor
+        author.setCreatedOperation(converted.operation, method: converted.method, path: converted.path)
+        let (withBody, _) = effective(source, author)
+        XCTAssertNotNil(try op(withBody, "get", "/search").requestBody)
+        var remove = OperationPatch()
+        remove.removesBody = true
+        author.apply(remove, method: "get", path: "/search", effective: try op(withBody, "get", "/search").raw.objectValue!, source: nil)
+        let (doc, report) = effective(source, author)
+        XCTAssertTrue(report.isClean)
+        XCTAssertNil(try op(doc, "get", "/search").requestBody)
+    }
 }

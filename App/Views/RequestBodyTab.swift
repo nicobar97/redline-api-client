@@ -58,6 +58,12 @@ struct RequestBodyTab: View {
                 Text("No request body yet — type one to add it to this request.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+            } else if edits.body?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
+                Text(providerDeclaresBody
+                     ? "No body will be sent. Saving (⌘S) restores the contract's own body."
+                     : "No body will be sent. Saving (⌘S) removes the body from this request.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: DS.space2) {
                 VariableTextEditor(text: text)
@@ -124,6 +130,11 @@ struct RequestBodyTab: View {
                 .fixedSize()
                 .help("The schema allows several shapes (oneOf/anyOf): fill the body with one of them")
             }
+            if canRemoveBody {
+                Button("Remove Body", systemImage: "trash") { text.wrappedValue = "" }
+                    .help(providerDeclaresBody ? "Send no body; saving restores the contract's body"
+                                               : "Remove the body from this request (save with ⌘S)")
+            }
             if hasFillOptions { fillMenu }
         }
         .font(.callout)
@@ -156,6 +167,15 @@ struct RequestBodyTab: View {
         }
         .fixedSize()
         .help("Fill the body from the spec's examples or schema")
+    }
+
+    private var providerDeclaresBody: Bool {
+        model.selectedSourceId.map { model.sourceDeclaresBody(operation, sourceId: $0) } ?? false
+    }
+
+    /// A body is there to remove: typed, saved, or the contract's.
+    private var canRemoveBody: Bool {
+        !text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var hasFillOptions: Bool {

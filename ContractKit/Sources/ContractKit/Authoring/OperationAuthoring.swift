@@ -185,6 +185,10 @@ public struct OperationPatch: Equatable, Sendable {
     }
     private var bodyMediaType: String?
     private var bodyExample: JSONValue?
+    /// Unset the body: a body this request owns (created operation, or one the
+    /// Overlay added) goes away; on a body the provider declares, only the Overlay's
+    /// changes go, so the contract's own body comes back. Wins over `body`.
+    public var removesBody = false
 
     public init() {}
 
@@ -321,7 +325,9 @@ extension OverlayAuthor {
         }
         if parameters.isEmpty { op.remove("parameters") } else { op.set("parameters", .array(parameters)) }
 
-        if let (media, example) = patch.body {
+        if patch.removesBody {
+            op.remove("requestBody")
+        } else if let (media, example) = patch.body {
             var requestBody = op["requestBody"]?.objectValue ?? JSONObject()
             var content = requestBody["content"]?.objectValue ?? JSONObject()
             var mediaObject = content[media]?.objectValue ?? JSONObject()
@@ -394,8 +400,12 @@ extension OverlayAuthor {
             setRemoval(target: paramTarget, description: "Removed \(key.location) \(key.name) from \(label)")
         }
 
-        // Body: replace the example, never object-merge it into the previous one.
-        if let (media, example) = patch.body {
+        // Body removal: drop what the Overlay did to the body, never the provider's.
+        if patch.removesBody {
+            removeActions(under: target + "['requestBody']")
+            removeUpdateKey("requestBody", target: target)
+        } else if let (media, example) = patch.body {
+            // Body: replace the example, never object-merge it into the previous one.
             let bodyUpdate: JSONValue = ["example": example]
             let contentTarget = target + "['requestBody']['content']"
             let mediaTarget = contentTarget + "['\(Self.escape(media))']"
