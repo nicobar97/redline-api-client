@@ -1200,3 +1200,21 @@ Remaining costs:
   preview; removed both (and the divider). It keeps the method and path, the summary,
   an unsaved URL, and "Unsaved changes". `RequestRun.finishedAt` went with it.
 - Hover delay 600 → 200 ms (user's choice). App build succeeds.
+
+### Settings ▸ Appearance ▸ Tabs: hover preview options, collection bar redesigned
+
+- User request: make the tab preview configurable (on/off, delay 200 / 300 / 600 ms)
+  in Appearance, and redesign the collection bar setting ("ugly, not designed").
+- New prefs `redline.tabPreview` (default on) and `redline.tabPreviewDelay`
+  (`TabPreviewDelay`, default 200 ms). `TabChip` reads both; turning the preview off
+  closes an open one and brings back the plain tooltip with the full path (the
+  tooltip is empty while the preview is on, so the two never stack).
+- Appearance gets a "Tabs" section: a small sketch of the tab area that follows the
+  settings (collection bar row when it would show, the tabs, the hover card over a
+  faint editor, animated), then Collection bar as a segmented control with short
+  labels (Always / With 2+ collections / Never), "Preview on hover" switch, and
+  "Preview delay" segmented (disabled when off). The footer explains the current
+  choice (`CollectionBarMode.explanation`) instead of a fixed paragraph. Pretty-print
+  moved under a "Responses" header, as a switch.
+- Checked by rendering the pane offscreen, light and dark, on and off. App build
+  succeeds, harness passes. Not tried in the GUI.

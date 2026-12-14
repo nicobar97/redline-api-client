@@ -133,6 +133,10 @@ struct AppearanceSettings: View {
     @AppStorage(PreferenceKey.accent) private var accent = AppAccent.standard.rawValue
     @AppStorage(PreferenceKey.prettyResponses) private var pretty = true
     @AppStorage(PreferenceKey.collectionBar) private var collectionBar = CollectionBarMode.multiple.rawValue
+    @AppStorage(PreferenceKey.tabPreview) private var tabPreview = true
+    @AppStorage(PreferenceKey.tabPreviewDelay) private var tabPreviewDelay = TabPreviewDelay.standard.rawValue
+
+    private var barMode: CollectionBarMode { CollectionBarMode(rawValue: collectionBar) ?? .multiple }
 
     var body: some View {
         Form {
@@ -170,22 +174,160 @@ struct AppearanceSettings: View {
                 Text("Applies to controls, selection and highlights across the app.")
             }
             Section {
-                Picker("Collection bar", selection: $collectionBar) {
-                    ForEach(CollectionBarMode.allCases) { mode in
-                        Text(mode.label).tag(mode.rawValue)
+                TabsSketch(collectionBar: barMode, preview: tabPreview)
+                LabeledContent("Collection bar") {
+                    Picker("Collection bar", selection: $collectionBar) {
+                        ForEach(CollectionBarMode.allCases) { mode in
+                            Text(mode.label).tag(mode.rawValue)
+                        }
                     }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
                 }
-                .pickerStyle(.radioGroup)
+                Toggle("Preview on hover", isOn: $tabPreview)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                LabeledContent("Preview delay") {
+                    Picker("Preview delay", selection: $tabPreviewDelay) {
+                        ForEach(TabPreviewDelay.allCases) { delay in
+                            Text(delay.label).tag(delay.rawValue)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                }
+                .disabled(!tabPreview)
+            } header: {
+                Text("Tabs")
             } footer: {
-                Text("A bar above the request tabs with All and each collection that has open requests. Pick a collection to see only its tabs.")
+                Text(barMode.explanation + (barMode == .off ? "" : " Pick a collection there to see only its tabs.")
+                     + (tabPreview ? " Rest the pointer on a tab to see its full path and summary." : ""))
             }
             Section {
                 Toggle("Pretty-print JSON responses", isOn: $pretty)
+                    .toggleStyle(.switch)
                     .controlSize(.mini)
+            } header: {
+                Text("Responses")
             }
         }
         .formStyle(.grouped)
         .frame(minWidth: 520)
+    }
+}
+
+/// A small drawing of the tab area that follows the Tabs settings: the collection
+/// bar (when it would show), the request tabs, and the hover preview.
+private struct TabsSketch: View {
+    @Environment(\.accent) private var accent
+    let collectionBar: CollectionBarMode
+    let preview: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if collectionBar != .off {
+                HStack(spacing: 4) {
+                    pill("All", active: false)
+                    pill("Payments", active: true)
+                    pill("Pets", active: false)
+                    if collectionBar == .multiple {
+                        Text("2 collections open")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.tertiary)
+                            .padding(.leading, 4)
+                    }
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            HStack(spacing: 4) {
+                tab("GET", "/payments", active: true)
+                tab("POST", "/payments", active: false)
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "cursorarrow")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.primary)
+                            .offset(x: -6, y: 9)
+                            .opacity(preview ? 1 : 0)
+                    }
+                tab("GET", "/pets/{id}", active: false)
+            }
+            // The request editor below, with the preview card floating over it.
+            ZStack(alignment: .topLeading) {
+                VStack(alignment: .leading, spacing: 5) {
+                    line(width: 200)
+                    line(width: 260)
+                    line(width: 140)
+                }
+                .padding(.top, 8)
+                previewCard
+                    .padding(.leading, 70)
+                    .opacity(preview ? 1 : 0)
+                    .scaleEffect(preview ? 1 : 0.92, anchor: .topLeading)
+            }
+        }
+        .padding(10)
+        .frame(width: 330, height: 104, alignment: .topLeading)
+        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.primary.opacity(0.1)))
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+        .animation(.snappy(duration: 0.25), value: collectionBar)
+        .animation(.snappy(duration: 0.25), value: preview)
+        .accessibilityHidden(true)
+    }
+
+    private func line(width: CGFloat) -> some View {
+        Capsule().fill(Color.primary.opacity(0.06)).frame(width: width, height: 5)
+    }
+
+    private func pill(_ title: String, active: Bool) -> some View {
+        Text(title)
+            .font(.system(size: 9, weight: active ? .semibold : .regular))
+            .foregroundStyle(active ? accent : .secondary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(active ? accent.opacity(0.16) : Color.primary.opacity(0.05), in: Capsule())
+    }
+
+    private func tab(_ method: String, _ path: String, active: Bool) -> some View {
+        HStack(spacing: 3) {
+            Text(method)
+                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                .foregroundStyle(DS.methodColor(method))
+            Text(path)
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundStyle(active ? .primary : .secondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .frame(width: 96, alignment: .leading)
+        .background(Color.primary.opacity(active ? 0.1 : 0.04), in: Capsule())
+    }
+
+    private var previewCard: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Text("POST")
+                    .font(.system(size: 7, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(DS.methodColor("POST"), in: Capsule())
+                Text("/payments")
+                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+            }
+            Text("Create a payment")
+                .font(.system(size: 9))
+                .foregroundStyle(.secondary)
+        }
+        .padding(7)
+        .frame(width: 150, alignment: .leading)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Color.primary.opacity(0.1)))
+        .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
     }
 }
 

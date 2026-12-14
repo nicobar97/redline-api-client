@@ -58,6 +58,8 @@ struct OpenTabsBar: View {
 private struct TabChip: View {
     @Environment(AppModel.self) private var model
     let tab: AppModel.RequestTab
+    @AppStorage(PreferenceKey.tabPreview) private var previewEnabled = true
+    @AppStorage(PreferenceKey.tabPreviewDelay) private var previewDelay = TabPreviewDelay.standard.rawValue
     @State private var hovering = false
     @State private var showsPreview = false
 
@@ -90,7 +92,9 @@ private struct TabChip: View {
                 }
             }
             .buttonStyle(.plain)
-            .help("\(method) \(model.tabLabel(tab))" + (model.tabTitle(tab) == model.tabLabel(tab) ? "" : " · \(model.tabTitle(tab))"))
+            // With the preview off, the tooltip is what shows the full path.
+            .help(previewEnabled ? "" : "\(method) \(model.tabLabel(tab))"
+                  + (model.tabTitle(tab) == model.tabLabel(tab) ? "" : " · \(model.tabTitle(tab))"))
             Button {
                 model.requestCloseTab(tab.id)
             } label: {
@@ -110,14 +114,16 @@ private struct TabChip: View {
         // The whole bubble selects the tab, not just its label; the close button
         // inside still wins for its own area.
         .onTapGesture { showsPreview = false; model.activateTab(tab) }
-        // Hover a moment for a preview card: the full path, summary, collection and
-        // last response, readable even when the tab is narrow.
+        // Hover a moment for a preview card: the full path and summary, readable
+        // even when the tab is narrow. On/off and the delay are in Settings.
         .onHover { hovering = $0; if !$0 { showsPreview = false } }
         .task(id: hovering) {
-            guard hovering else { return }
-            try? await Task.sleep(for: .milliseconds(200))
-            if !Task.isCancelled, hovering { showsPreview = true }
+            guard hovering, previewEnabled else { return }
+            try? await Task.sleep(for: .milliseconds(TabPreviewDelay(rawValue: previewDelay)?.rawValue
+                                                     ?? TabPreviewDelay.standard.rawValue))
+            if !Task.isCancelled, hovering, previewEnabled { showsPreview = true }
         }
+        .onChange(of: previewEnabled) { _, on in if !on { showsPreview = false } }
         .popover(isPresented: $showsPreview, arrowEdge: .bottom) {
             TabPreview(tab: tab)
         }
