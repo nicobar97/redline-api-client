@@ -1,8 +1,9 @@
 import SwiftUI
+import AppKit
 
 /// Lightweight, dependency-free syntax highlighting for the formats an API client
-/// actually shows: JSON, YAML, XML/HTML. Renders an AttributedString with semantic
-/// colors so light/dark mode both stay correct.
+/// actually shows: JSON, YAML, XML/HTML. Renders an AttributedString in the palette
+/// of Xcode's Default theme, with separate light and dark values.
 enum SyntaxLanguage: String {
     case json = "JSON"
     case yaml = "YAML"
@@ -28,66 +29,85 @@ enum SyntaxHighlighter {
     static func highlight(_ text: String, language: SyntaxLanguage, fontSize: CGFloat = 11) -> AttributedString {
         var attributed = AttributedString(text)
         attributed.font = .system(size: fontSize, design: .monospaced)
+        let bold = Font.system(size: fontSize, weight: .semibold, design: .monospaced)
         switch language {
-        case .json: highlightJSON(text, into: &attributed)
-        case .yaml: highlightYAML(text, into: &attributed)
+        case .json: highlightJSON(text, into: &attributed, bold: bold)
+        case .yaml: highlightYAML(text, into: &attributed, bold: bold)
         case .xml: highlightXML(text, into: &attributed)
         case .plain: break
         }
         return attributed
     }
 
-    // MARK: Palette (semantic, adapts to appearance)
+    // MARK: Palette (Xcode's Default theme, light / dark)
 
-    static let keyColor = Color.purple
-    static let stringColor = Color.green
-    static let numberColor = Color.orange
-    static let literalColor = Color.blue
-    static let tagColor = Color.blue
-    static let commentColor = Color.secondary
+    /// Object keys and YAML keys (Xcode: "Other Properties").
+    static let keyColor = dynamic(light: 0x326D74, dark: 0x67B7A4)
+    static let stringColor = dynamic(light: 0xC41A16, dark: 0xFC6A5D)
+    static let numberColor = dynamic(light: 0x1C00CF, dark: 0xD0BF69)
+    /// `true`, `false`, `null` (Xcode: "Keywords", bold).
+    static let literalColor = dynamic(light: 0x9B2393, dark: 0xFC5FA3)
+    static let tagColor = dynamic(light: 0x0B4F79, dark: 0x5DD8FF)
+    static let attributeColor = dynamic(light: 0x815F03, dark: 0xBF8555)
+    static let commentColor = dynamic(light: 0x5D6C79, dark: 0x6C7986)
     static let punctuationColor = Color.secondary
 
-    private static func paint(_ attributed: inout AttributedString, _ range: Range<String.Index>, _ color: Color) {
+    private static func dynamic(light: UInt32, dark: UInt32) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            let hex = isDark ? dark : light
+            return NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+                           green: CGFloat((hex >> 8) & 0xFF) / 255,
+                           blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+        })
+    }
+
+    private static func paint(_ attributed: inout AttributedString, _ range: Range<String.Index>, _ color: Color,
+                              bold: Font? = nil) {
         guard let lower = AttributedString.Index(range.lowerBound, within: attributed),
               let upper = AttributedString.Index(range.upperBound, within: attributed) else { return }
         attributed[lower..<upper].foregroundColor = color
+        if let bold { attributed[lower..<upper].font = bold }
     }
 
     // MARK: JSON
 
-    private static func highlightJSON(_ text: String, into attributed: inout AttributedString) {
-        let scalars = Array(text.unicodeScalars)
+    private static func highlightJSON(_ text: String, into attributed: inout AttributedString, bold: Font) {
+        // UTF-16 code units, so offsets match `String.Index(utf16Offset:)` even with
+        // emoji (scalars would shift every color after one). JSON's syntax is ASCII.
+        let scalars = Array(text.utf16)
         var i = 0
         func index(_ offset: Int) -> String.Index {
             String.Index(utf16Offset: offset, in: text)
         }
+        func ch(_ c: Character) -> UInt16 { UInt16(c.asciiValue!) }
         while i < scalars.count {
             let c = scalars[i]
-            if c == "\"" {
+            if c == ch("\"") {
                 let start = i
                 i += 1
                 while i < scalars.count {
-                    if scalars[i] == "\\" { i += 2; continue }
-                    if scalars[i] == "\"" { i += 1; break }
+                    if scalars[i] == ch("\\") { i += 2; continue }
+                    if scalars[i] == ch("\"") { i += 1; break }
                     i += 1
                 }
                 // Key if the next non-space character is a colon.
                 var j = i
-                while j < scalars.count, scalars[j] == " " || scalars[j] == "\t" || scalars[j] == "\n" || scalars[j] == "\r" { j += 1 }
-                let isKey = j < scalars.count && scalars[j] == ":"
+                while j < scalars.count, scalars[j] == ch(" ") || scalars[j] == ch("\t") || scalars[j] == ch("\n") || scalars[j] == ch("\r") { j += 1 }
+                let isKey = j < scalars.count && scalars[j] == ch(":")
                 paint(&attributed, index(start)..<index(min(i, scalars.count)), isKey ? keyColor : stringColor)
-            } else if c == "-" || (c >= "0" && c <= "9") {
+            } else if c == ch("-") || (c >= ch("0") && c <= ch("9")) {
                 let start = i
                 while i < scalars.count, isNumberScalar(scalars[i]) { i += 1 }
                 paint(&attributed, index(start)..<index(i), numberColor)
-            } else if c == "t" || c == "f" || c == "n" {
+            } else if c == ch("t") || c == ch("f") || c == ch("n") {
                 let start = i
-                while i < scalars.count, scalars[i] >= "a" && scalars[i] <= "z" { i += 1 }
-                let word = String(String.UnicodeScalarView(scalars[start..<i]))
+                while i < scalars.count, scalars[i] >= ch("a") && scalars[i] <= ch("z") { i += 1 }
+                let word = String(decoding: scalars[start..<i], as: UTF16.self)
                 if word == "true" || word == "false" || word == "null" {
-                    paint(&attributed, index(start)..<index(i), literalColor)
+                    paint(&attributed, index(start)..<index(i), literalColor, bold: bold)
                 }
-            } else if c == "{" || c == "}" || c == "[" || c == "]" || c == ":" || c == "," {
+            } else if c == ch("{") || c == ch("}") || c == ch("[") || c == ch("]") || c == ch(":") || c == ch(",") {
                 paint(&attributed, index(i)..<index(i + 1), punctuationColor)
                 i += 1
             } else {
@@ -96,13 +116,13 @@ enum SyntaxHighlighter {
         }
     }
 
-    private static func isNumberScalar(_ s: Unicode.Scalar) -> Bool {
-        (s >= "0" && s <= "9") || s == "." || s == "e" || s == "E" || s == "+" || s == "-"
+    private static func isNumberScalar(_ s: UInt16) -> Bool {
+        (s >= 0x30 && s <= 0x39) || s == 0x2E || s == 0x65 || s == 0x45 || s == 0x2B || s == 0x2D
     }
 
     // MARK: YAML (line-oriented)
 
-    private static func highlightYAML(_ text: String, into attributed: inout AttributedString) {
+    private static func highlightYAML(_ text: String, into attributed: inout AttributedString, bold: Font) {
         var offset = 0
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             let lineStart = offset
@@ -136,22 +156,21 @@ enum SyntaxHighlighter {
                 let value = String(lineText.dropFirst(valueStart)).trimmingCharacters(in: .whitespaces)
                 if !value.isEmpty, !value.hasPrefix("#") {
                     let vStart = lineStart + valueStart + (String(lineText.dropFirst(valueStart)).prefix(while: { $0 == " " }).count)
-                    let color: Color? = yamlScalarColor(value)
-                    if let color {
-                        paint(&attributed,
-                              text.index(text.startIndex, offsetBy: vStart)..<text.index(text.startIndex, offsetBy: lineStart + line.count),
-                              color)
-                    }
+                    let (color, isBold) = yamlScalarColor(value)
+                    paint(&attributed,
+                          text.index(text.startIndex, offsetBy: vStart)..<text.index(text.startIndex, offsetBy: lineStart + line.count),
+                          color, bold: isBold ? bold : nil)
                 }
             }
         }
     }
 
-    private static func yamlScalarColor(_ value: String) -> Color? {
-        if value.hasPrefix("\"") || value.hasPrefix("'") { return stringColor }
-        if value == "true" || value == "false" || value == "null" || value == "~" { return literalColor }
-        if Double(value) != nil { return numberColor }
-        return nil
+    /// Every scalar gets a color, as in Xcode: unquoted text is a string too.
+    private static func yamlScalarColor(_ value: String) -> (Color, bold: Bool) {
+        if value == "true" || value == "false" || value == "null" || value == "~" { return (literalColor, true) }
+        if Double(value) != nil { return (numberColor, false) }
+        if value.hasPrefix("|") || value.hasPrefix(">") || value.hasPrefix("&") || value.hasPrefix("*") { return (punctuationColor, false) }
+        return (stringColor, false)
     }
 
     // MARK: XML / HTML
@@ -186,7 +205,7 @@ enum SyntaxHighlighter {
                             nameStart = prev
                         } else { break }
                     }
-                    paint(&attributed, nameStart..<eq.lowerBound, keyColor)
+                    paint(&attributed, nameStart..<eq.lowerBound, attributeColor)
                 }
                 paint(&attributed, quote.lowerBound..<endQuote.upperBound, stringColor)
                 innerCursor = endQuote.upperBound

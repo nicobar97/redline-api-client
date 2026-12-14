@@ -953,3 +953,16 @@ Remaining costs:
 
 - User request: wider collection pills. The name's maximum width goes from 180 to
   300 pt before it's cut in the middle.
+
+### Syntax highlighting: Xcode palette
+
+- User request: richer, more macOS-like syntax colors.
+- `SyntaxHighlighter` uses Xcode's Default theme palette, as dynamic light/dark
+  `NSColor`s: keys teal, strings red, numbers blue/yellow, `true`/`false`/`null`
+  pink and semibold, XML tags and attribute names in their own colors, comments
+  gray, punctuation secondary. YAML: unquoted scalars are strings; `|`, `>`, `&`,
+  `*` are punctuation.
+- Fix: the JSON scan indexed UTF-16 offsets through `String` characters, so text
+  after an emoji was colored at the wrong place. It now scans `Array(text.utf16)`.
+- The Body tab's raw schema view is highlighted too.
+- Light/dark snapshots checked, including emoji alignment.

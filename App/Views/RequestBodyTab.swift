@@ -313,7 +313,8 @@ struct RequestBodyTab: View {
             Group {
                 if showRawSchema {
                     ScrollView {
-                        MonoText((resolver?.resolve(schema) ?? schema).serialized())
+                        Text(SyntaxHighlighter.highlight((resolver?.resolve(schema) ?? schema).serialized(), language: .json))
+                            .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(maxHeight: 260)
