@@ -9,7 +9,6 @@ struct OperationDetailView: View {
     let operation: ApiOperation
     @State private var tab = EditorTab.documentation
     @State private var showServerPopover = false
-    @State private var selectedMedia = ""
     @State private var serverDraft = ""
     @State private var newQueryName = ""
     @State private var newQueryValue = ""
@@ -49,7 +48,7 @@ struct OperationDetailView: View {
                         switch tab {
                         case .documentation: documentationTab
                         case .parameters: parametersTab
-                        case .body: bodyTab
+                        case .body: RequestBodyTab(operation: operation, requestKey: requestKey)
                         case .headers: headersTab
                         case .auth: authTab
                         case .responses: responsesTab
@@ -75,7 +74,6 @@ struct OperationDetailView: View {
             scroll.scrollTo(edge: .top)
             tab = .documentation
             showServerPopover = false
-            selectedMedia = ""
             serverDraft = ""
             newQueryName = ""
             newQueryValue = ""
@@ -440,16 +438,6 @@ struct OperationDetailView: View {
         model.mutateEdits(for: requestKey, mutate)
     }
 
-    private var committedBody: String {
-        if let example = operation.requestBody?.content.first(where: { $0.mediaType == currentMediaType })?.value["example"] {
-            return example.serialized()
-        }
-        if let schema = currentMediaSchema {
-            return SchemaExample.generate(schema, resolver: model.projection?.resolver).serialized()
-        }
-        return ""
-    }
-
     private var descriptionBinding: Binding<String> {
         Binding {
             edits.description ?? operation.description ?? ""
@@ -463,14 +451,6 @@ struct OperationDetailView: View {
             edits.summary ?? operation.summary ?? ""
         } set: { newValue in
             mutateEdits { $0.summary = newValue == (operation.summary ?? "") ? nil : newValue }
-        }
-    }
-
-    private var bodyBinding: Binding<String> {
-        Binding {
-            edits.body ?? committedBody
-        } set: { newValue in
-            mutateEdits { $0.body = newValue == committedBody ? nil : newValue }
         }
     }
 
@@ -503,85 +483,6 @@ struct OperationDetailView: View {
         } set: { newValue in
             mutateEdits { $0.addedQuery[name] = newValue.isEmpty ? nil : newValue }
         }
-    }
-
-    // MARK: Body
-
-    private var mediaTypes: [String] {
-        operation.requestBody?.content.map(\.mediaType) ?? []
-    }
-
-    private var currentMediaType: String {
-        if mediaTypes.contains(selectedMedia) { return selectedMedia }
-        return edits.bodyMediaType ?? mediaTypes.first ?? "application/json"
-    }
-
-    private var currentMediaSchema: JSONValue? {
-        operation.requestBody?.content.first(where: { $0.mediaType == currentMediaType })?.value["schema"]
-    }
-
-    private var bodyTab: some View {
-        VStack(alignment: .leading, spacing: DS.sectionSpacing) {
-            if let body = operation.requestBody {
-                if let desc = body.description {
-                    Text(desc).font(.caption).foregroundStyle(.secondary)
-                }
-                HStack(spacing: DS.space2) {
-                    Text("Content type").font(.caption).foregroundStyle(.secondary)
-                    if mediaTypes.count > 1 {
-                        Picker("", selection: Binding(get: { currentMediaType }, set: { newValue in
-                            selectedMedia = newValue
-                            mutateEdits { $0.bodyMediaType = newValue }
-                        })) {
-                            ForEach(mediaTypes, id: \.self) { Text($0).tag($0) }
-                        }
-                        .labelsHidden()
-                        .fixedSize()
-                    } else {
-                        MonoText(currentMediaType, secondary: true)
-                    }
-                    if body.required { Badge("required", .red) }
-                    Spacer()
-                    Button("Insert skeleton") {
-                        if let schema = currentMediaSchema {
-                            let skeleton = SchemaExample.generate(schema, resolver: model.projection?.resolver).serialized()
-                            mutateEdits { $0.body = skeleton; $0.bodyMediaType = currentMediaType }
-                        }
-                    }
-                    .font(.caption)
-                    .help("Prefill a JSON skeleton generated from the schema")
-                }
-                if let schema = currentMediaSchema {
-                    DisclosureGroup("Schema") {
-                        ScrollView {
-                            MonoText(schema.serialized())
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .frame(maxHeight: 180)
-                    }
-                    .font(.caption)
-                }
-                bodyEditor
-            } else {
-                HStack(spacing: DS.space2) {
-                    Text("Content type").font(.caption).foregroundStyle(.secondary)
-                    MonoText(currentMediaType, secondary: true)
-                    Spacer()
-                }
-                Text("No request body yet — type one to add it to this request.")
-                    .font(.caption).foregroundStyle(.secondary)
-                bodyEditor
-            }
-        }
-    }
-
-    private var bodyEditor: some View {
-        VStack(alignment: .leading, spacing: DS.space2) {
-            VariableTextEditor(text: bodyBinding)
-            Text("Raw body text for \(currentMediaType). Saved as the example in the Overlay (⌘S).")
-                .font(.caption2).foregroundStyle(.tertiary)
-        }
-        .contentCard()
     }
 
     // MARK: Headers
@@ -655,58 +556,5 @@ struct OperationDetailView: View {
                 .contentCard()
             }
         }
-    }
-}
-
-/// One Value field per parameter, prefilled from the effective example.
-/// Edits stay in memory (third layer) until ⌘S / Save writes them to the Overlay
-/// as `example`. Clearing the field restores the provider's value on save.
-private struct ParameterCard: View {
-    @Environment(AppModel.self) private var model
-    let operation: ApiOperation
-    let param: ApiParameter
-
-    private var requestKey: String { model.currentRequestKey ?? operation.id }
-    private var paramKey: String { "\(param.location):\(param.name)" }
-    private var committed: String { param.example?.stringValue ?? "" }
-
-    private var value: Binding<String> {
-        Binding {
-            model.edits(for: requestKey).parameterValues[paramKey] ?? committed
-        } set: { newValue in
-            model.mutateEdits(for: requestKey) {
-                $0.parameterValues[paramKey] = newValue == committed ? nil : newValue
-            }
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: DS.space2) {
-            HStack(spacing: DS.space2) {
-                MonoText(param.name, size: 12).fontWeight(.semibold)
-                Badge(param.location, .secondary)
-                if param.required { Badge("required", .red) }
-                if value.wrappedValue != committed { Badge("unsaved", .accentColor) }
-                Spacer()
-            }
-            if let desc = param.description {
-                Text(desc).font(.caption).foregroundStyle(.secondary)
-            }
-            HStack(spacing: DS.space2) {
-                Text("Value").font(.caption).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
-                VariableTextField(placeholder, text: value)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(.caption, design: .monospaced))
-            }
-            if let schema = param.schema {
-                MonoText(schema.serialized(pretty: false), size: 10, secondary: true)
-            }
-        }
-        .contentCard()
-    }
-
-    private var placeholder: String {
-        if let def = param.schema?["default"] { return "default: \(def.serialized(pretty: false))" }
-        return param.location == "path" ? "required" : "optional"
     }
 }

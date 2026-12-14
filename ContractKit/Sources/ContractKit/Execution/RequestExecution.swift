@@ -215,7 +215,7 @@ public enum RequestBuilder {
     /// A parameter value as text. Arrays of scalars become comma-separated (the
     /// `simple` / non-exploded `form` style); `queryParameterItems` splits them again
     /// for exploded query arrays. Objects have no single text form.
-    static func stringify(_ value: JSONValue) -> String? {
+    public static func stringify(_ value: JSONValue) -> String? {
         switch value {
         case .string(let s): return s
         case .number(let n): return n

@@ -123,6 +123,12 @@ final class RefSchemaExampleTests: XCTestCase {
         XCTAssertEqual(SchemaExample.generate(["type": ["null", "integer"]]), .number("0"))
     }
 
+    func testFormEncoded() {
+        let value: JSONValue = ["name": "a b&c", "tags": ["x", "y"], "n": 1, "empty": nil]
+        XCTAssertEqual(SchemaExample.formEncoded(value), "name=a%20b%26c&tags=x&tags=y&n=1&empty=")
+        XCTAssertNil(SchemaExample.formEncoded("text"))
+    }
+
     func testWideSchemaIsBounded() {
         // 300 properties each referencing a 300-property object: the node budget caps it.
         var wide = JSONObject()
@@ -209,6 +215,19 @@ final class ParameterHintsTests: XCTestCase {
         XCTAssertEqual(ParameterHints.suggestions(for: arrayEnum).map(\.value), ["A", "B"])
     }
 
+    func testProblemWithTypedValue() {
+        let enumParam = param(["type": "string", "enum": ["SIMPLE", "FULL"]])
+        XCTAssertNil(ParameterHints.problem(with: "FULL", for: enumParam))
+        XCTAssertEqual(ParameterHints.problem(with: "full", for: enumParam), "must be one of \"SIMPLE\", \"FULL\"")
+        XCTAssertNil(ParameterHints.problem(with: "{{mode}}", for: enumParam), "variables are checked after substitution")
+        XCTAssertEqual(ParameterHints.problem(with: "1.5", for: param(["type": "integer"])), "expected an integer")
+        XCTAssertEqual(ParameterHints.problem(with: "0", for: param(["type": "integer", "minimum": 1])), "must be ≥ 1")
+        XCTAssertEqual(ParameterHints.problem(with: "yes", for: param(["type": "boolean"])), "expected true or false")
+        let arrayEnum = param(["type": "array", "items": ["type": "string", "enum": ["A", "B"]]])
+        XCTAssertNil(ParameterHints.problem(with: "A, B", for: arrayEnum))
+        XCTAssertEqual(ParameterHints.problem(with: "A,C", for: arrayEnum), "C: must be one of \"A\", \"B\"")
+    }
+
     func testSummary() {
         XCTAssertEqual(ParameterHints.summary(of: param(["type": "integer", "minimum": 1, "maximum": 100])), "integer · 1…100")
         XCTAssertEqual(ParameterHints.summary(of: param(["type": "string", "format": "date-time"])), "string · date-time")
@@ -217,6 +236,10 @@ final class ParameterHintsTests: XCTestCase {
         XCTAssertEqual(ParameterHints.summary(of: param(["type": "array", "items": ["type": "string"]],
                                                         raw: ["explode": false])),
                        "array of string · comma-separated")
+        XCTAssertEqual(ParameterHints.summary(of: param(["type": "string", "enum": ["a", "b", "c"]])),
+                       "string · one of 3 values")
+        XCTAssertEqual(ParameterHints.summary(of: param(["type": "array", "items": ["type": "string", "enum": ["a", "b"]]])),
+                       "array of string · repeated (name=a&name=b) · one of 2 values")
     }
 }
 

@@ -230,3 +230,38 @@ extension AppModel {
         return moved
     }
 }
+
+// MARK: - Request bodies from the contract
+
+extension AppModel {
+    /// The body a request starts with (and sends while untouched) for a media type:
+    /// the media type's `example`, else its first named `examples` value, else a
+    /// skeleton generated from the schema. Encoded for the media type
+    /// (form-urlencoded as `key=value&…`, everything else as JSON / text).
+    func defaultBody(for op: ApiOperation, mediaType: String) -> String? {
+        guard let media = op.requestBody?.content.first(where: { $0.mediaType == mediaType })?.value else { return nil }
+        let resolver = projection?.resolver
+        let value: JSONValue
+        if let example = media["example"] {
+            value = example
+        } else if let named = media["examples"]?.objectValue?.entries.first?.value,
+                  let example = (resolver?.resolve(named) ?? named)["value"] {
+            value = example
+        } else if let schema = media["schema"] {
+            value = SchemaExample.generate(schema, resolver: resolver)
+        } else {
+            return nil
+        }
+        return Self.encodeBody(value, mediaType: mediaType)
+    }
+
+    static func encodeBody(_ value: JSONValue, mediaType: String) -> String {
+        if mediaType.lowercased().hasPrefix("application/x-www-form-urlencoded"),
+           let form = SchemaExample.formEncoded(value) {
+            return form
+        }
+        if case .string(let text) = value, !mediaType.lowercased().contains("json") { return text }
+        return value.serialized()
+    }
+}
+

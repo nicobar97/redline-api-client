@@ -204,12 +204,7 @@ extension AppModel {
         if let body = edits.body {
             inputs.body = body
         } else if inputs.body == nil {
-            let mediaValue = op.requestBody?.content.first(where: { $0.mediaType == media })?.value
-            if let example = mediaValue?["example"] {
-                inputs.body = example.serialized()
-            } else if let schema = mediaValue?["schema"] {
-                inputs.body = SchemaExample.generate(schema, resolver: projection?.resolver).serialized()
-            }
+            inputs.body = media.flatMap { defaultBody(for: op, mediaType: $0) }
         }
         if let media { inputs.contentType = media }
         inputs.variables = activeVariables.merging(inputs.variables) { _, runtime in runtime }

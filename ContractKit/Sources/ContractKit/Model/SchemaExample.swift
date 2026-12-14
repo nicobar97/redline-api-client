@@ -28,6 +28,25 @@ public enum SchemaExample {
         return generator.value(schema, depth: 0, trail: [])
     }
 
+    /// `value` as an `application/x-www-form-urlencoded` body: top-level object
+    /// members as `key=value` pairs, arrays as repeated keys, nested objects as JSON
+    /// text. Nil when `value` is not an object.
+    public static func formEncoded(_ value: JSONValue) -> String? {
+        guard let object = value.objectValue else { return nil }
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&=+")
+        func encode(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text }
+        var pairs: [String] = []
+        for (key, member) in object.entries {
+            let values: [JSONValue] = member.arrayValue ?? [member]
+            for item in values {
+                let text = RequestBuilder.stringify(item) ?? (item.isNull ? "" : item.serialized(pretty: false))
+                pairs.append("\(encode(key))=\(encode(text))")
+            }
+        }
+        return pairs.joined(separator: "&")
+    }
+
     /// Kept for call sites without a document: no `$ref` resolution.
     public static func generate(_ schema: JSONValue, depth: Int) -> JSONValue {
         generate(schema)

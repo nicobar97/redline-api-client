@@ -346,6 +346,41 @@ public enum ParameterHints {
         return result
     }
 
+    /// Why `value` (as typed in the editor) doesn't fit `param`'s schema, or nil. Text
+    /// with `{{variables}}` isn't checked: it is only known after substitution. Array
+    /// parameters check each comma-separated part against the item schema.
+    public static func problem(with value: String, for param: ApiParameter, resolver: SchemaResolver? = nil) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, !trimmed.contains("{{"), let raw = param.schema else { return nil }
+        let schema = resolver?.resolve(raw) ?? raw
+        if schema["type"]?.stringValue == "array" {
+            let items = schema["items"].map { resolver?.resolve($0) ?? $0 } ?? [:]
+            for part in trimmed.split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces) }) {
+                if let problem = scalarProblem(part, items) { return "\(part): \(problem)" }
+            }
+            return nil
+        }
+        return scalarProblem(trimmed, schema)
+    }
+
+    static func scalarProblem(_ text: String, _ schema: JSONValue) -> String? {
+        let value: JSONValue
+        switch schema["type"]?.stringValue {
+        case "integer":
+            guard Int(text) != nil else { return "expected an integer" }
+            value = .number(text)
+        case "number":
+            guard Double(text) != nil else { return "expected a number" }
+            value = .number(text)
+        case "boolean":
+            guard text == "true" || text == "false" else { return "expected true or false" }
+            value = .bool(text == "true")
+        default:
+            value = .string(text)
+        }
+        return SchemaValidator.validate(value, against: schema).first?.message
+    }
+
     /// A one-line description of a parameter schema, e.g. `string · date-time`,
     /// `integer · 1…100`, `array of string · comma-separated`.
     public static func summary(of param: ApiParameter, resolver: SchemaResolver? = nil) -> String? {
@@ -380,6 +415,10 @@ public enum ParameterHints {
         default: break
         }
         if let pattern = schema["pattern"]?.stringValue { parts.append("pattern \(pattern)") }
+        let itemSchema = schema["items"].map { resolver?.resolve($0) ?? $0 }
+        if let options = (schema["enum"] ?? itemSchema?["enum"])?.arrayValue, !options.isEmpty {
+            parts.append(options.count == 1 ? "1 value" : "one of \(options.count) values")
+        }
         if schema["deprecated"]?.boolValue == true || param.raw["deprecated"]?.boolValue == true { parts.append("deprecated") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }

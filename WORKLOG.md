@@ -742,3 +742,37 @@ Remaining costs:
 - `.textInputSuggestions` is no longer used. It also cost about 6 ms to build per
   field.
 - Build succeeds. Not tried in the GUI: the machine was in use.
+
+### Params and Body built from the contract
+
+- User request: use the OpenAPI data in Params and Body (suggest enum values, apply the
+  body schema, support `oneOf`) so requests are easier to build.
+- Params (`ParameterCard.swift`, replaces the private card in `OperationDetailView`):
+  - a menu next to each value with the spec's values: enum values, `default`,
+    `example`, true/false for booleans, with a checkmark on the current one and
+    "Use Spec Value";
+  - a one-line summary under the field (`ParameterHints.summary`): type, format,
+    bounds, pattern, array serialization, and "one of N values";
+  - an orange warning when the typed value doesn't fit (`ParameterHints.problem`):
+    not in the enum, not an integer/number/boolean, out of bounds. `{{…}}` values
+    aren't checked. Array values are checked item by item.
+- Body (`RequestBodyTab.swift`, replaces the body helpers in `OperationDetailView`):
+  - content-type picker when the spec offers several;
+  - variant picker for a top-level `oneOf`/`anyOf` (labels from the discriminator
+    mapping, `title`, or the `$ref` name); picking one fills that shape;
+  - Fill menu: the spec's `example` / named `examples`, all fields, required fields
+    only, reset to the spec body, format JSON;
+  - filling over typed text asks first;
+  - live check 250 ms after typing stops, with variables substituted first:
+    "Not valid JSON", the schema problems (path + message, first 8), or "Matches the
+    schema". Form-urlencoded bodies are checked for missing/unknown fields only;
+  - the schema as a property tree (required, read-only, type, format, enum,
+    default, bounds, description), nested objects expandable, the selected variant's
+    fields for a `oneOf`; recursive schemas stay finite. Raw JSON behind a toggle.
+- The untouched body (and the Send fallback) is `AppModel.defaultBody`: media
+  `example`, else the first named example, else the schema skeleton, encoded for the
+  media type (`key=value&…` for form-urlencoded via `SchemaExample.formEncoded`).
+- Requests without a declared body still get an editor to type one.
+- Tests: 139 pass (enum summary checks added). Harness passes. Real data: 35/35 bodies
+  generate and validate with 0 issues; perf unchanged (keystroke ~11 ms, request
+  switch ~97 ms). Offscreen snapshots checked for layout; not tried in the GUI.
