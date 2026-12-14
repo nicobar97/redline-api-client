@@ -821,3 +821,20 @@ Remaining costs:
   one-line hint).
 - Light and dark snapshots checked offscreen. Perf unchanged (keystroke ~10 ms,
   request switch ~94 ms, collection switch ~163 ms). Build succeeds.
+
+### Collection home in tabs; environment name in the toolbar
+
+- User request: tabs in the collection home instead of one long page.
+- The header (name, contract, quick actions) stays on top, then a segmented picker
+  as in the request editor: Overview (health tiles + endpoints), Source (source, base
+  URL, automatic sync, Danger Zone), Authorization, Variables.
+- Variables are edited in place in their tab. `CollectionVariablesEditor` is shared
+  with the sidebar's Edit Variables sheet. The tab doesn't scroll: the editor's list
+  fills it. The Variables quick action is gone, since the tab replaces it.
+- Switching collections returns to Overview at the top. Only the visible tab is
+  built.
+- User request: show the environment's name in the toolbar. The menu label is now
+  title + icon (`.labelStyle(.titleAndIcon)`, `.fixedSize()`), so its capsule fits the
+  name. Names over 24 characters are cut; the tooltip has the full name.
+- Build succeeds. Overview snapshot checked offscreen. Per the user, small design
+  changes skip the perf measurement.

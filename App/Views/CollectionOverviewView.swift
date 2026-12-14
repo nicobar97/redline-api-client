@@ -1,18 +1,32 @@
 import SwiftUI
 import ContractKit
 
-/// The collection's home: what it is, quick actions, its health at a glance, its
-/// endpoints by folder, and its settings (source, base URL, polling, auth,
-/// variables) in grouped sections. The source is an attribute of the collection, so
-/// its contract info and sync settings live here too.
+/// The collection's home. The header (name, contract, quick actions) stays on top;
+/// below it, tabs as in the request editor:
+/// - Overview: health at a glance and the endpoints by folder;
+/// - Source: the source, base URL, automatic sync, and deleting the collection;
+/// - Authorization: the auth requests inherit;
+/// - Variables: the collection's `{{variables}}`, edited in place.
+/// The source is an attribute of the collection, so its settings live here too.
 struct CollectionOverviewView: View {
     @Environment(AppModel.self) private var model
     let collection: ClientData.Collection
-    @State private var showVariables = false
+    @State private var tab = HomeTab.overview
     @State private var confirmDelete = false
     @State private var expandedFolders: Set<String> = []
     @State private var showAllFolders = false
     @State private var scroll = ScrollPosition(edge: .top)
+
+    enum HomeTab: String, CaseIterable, Identifiable {
+        case overview = "Overview"
+        case source = "Source"
+        case authorization = "Authorization"
+        case variables = "Variables"
+        var id: String { rawValue }
+    }
+
+    /// Content column width: readable lines on a wide window.
+    private static let contentWidth: CGFloat = 760
 
     private var source: SourceStore.SourceRecord? {
         model.source(withId: collection.sourceId)
@@ -24,32 +38,53 @@ struct CollectionOverviewView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: DS.space5) {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: DS.space4) {
                 header
-                HealthSummary(collection: collection, source: source, snapshotInfo: snapshotInfo)
-                EndpointsSummary(collection: collection, expanded: $expandedFolders, showAll: $showAllFolders)
-                settings
+                Picker("Section", selection: $tab) {
+                    ForEach(HomeTab.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
             .padding(.horizontal, DS.space5)
-            .padding(.vertical, DS.space5)
-            .frame(maxWidth: 760, alignment: .leading)
+            .padding(.top, DS.space5)
+            .padding(.bottom, DS.space3)
+            .frame(maxWidth: Self.contentWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
+
+            Divider()
+
+            Group {
+                switch tab {
+                case .overview:
+                    scrolling {
+                        HealthSummary(collection: collection, source: source, snapshotInfo: snapshotInfo)
+                        EndpointsSummary(collection: collection, expanded: $expandedFolders, showAll: $showAllFolders)
+                    }
+                case .source:
+                    scrolling { sourceTab }
+                case .authorization:
+                    scrolling {
+                        AuthEditor(collectionId: collection.id)
+                    }
+                case .variables:
+                    variablesTab
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .scrollPosition($scroll)
-        // The view is reused across collections (see ContentView): start each one at
-        // the top with its dialogs closed and its folders collapsed.
+        // The view is reused across collections (see ContentView): start each one on
+        // Overview, at the top, with its dialogs closed and its folders collapsed.
         .onChange(of: collection.id) { _, _ in
+            tab = .overview
             scroll.scrollTo(edge: .top)
-            showVariables = false
             confirmDelete = false
             expandedFolders = []
             showAllFolders = false
         }
-        .sheet(isPresented: $showVariables) {
-            CollectionVariablesSheet(collectionId: collection.id)
-        }
+        .onChange(of: tab) { _, _ in scroll.scrollTo(edge: .top) }
         .confirmationDialog("Delete “\(collection.name)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete Collection and Source", role: .destructive) {
                 model.deleteCollection(collection.id)
@@ -58,6 +93,18 @@ struct CollectionOverviewView: View {
         } message: {
             Text("This cannot be undone.")
         }
+    }
+
+    /// A tab's content: a scrolling column of sections.
+    private func scrolling<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: DS.space5, content: content)
+                .padding(.horizontal, DS.space5)
+                .padding(.vertical, DS.space4)
+                .frame(maxWidth: Self.contentWidth, alignment: .leading)
+                .frame(maxWidth: .infinity)
+        }
+        .scrollPosition($scroll)
     }
 
     // MARK: Header
@@ -123,11 +170,6 @@ struct CollectionOverviewView: View {
                 }
                 .disabled(model.isSyncing)
             }
-            Button {
-                showVariables = true
-            } label: {
-                Label("Variables", systemImage: "curlybraces")
-            }
             environmentMenu
             if let source {
                 ExportMenu(model: model, sourceId: source.id)
@@ -159,9 +201,9 @@ struct CollectionOverviewView: View {
         .help("Active environment for {{variables}}")
     }
 
-    // MARK: Settings
+    // MARK: Tabs
 
-    @ViewBuilder private var settings: some View {
+    @ViewBuilder private var sourceTab: some View {
         if let source {
             GroupedSection("Source") {
                 if let remote = source.remoteURL {
@@ -221,17 +263,10 @@ struct CollectionOverviewView: View {
             }
         }
 
-        VStack(alignment: .leading, spacing: DS.space2) {
-            Text("Authorization").sectionHeader()
-            AuthEditor(collectionId: collection.id)
-        }
-
-        GroupedSection("Variables", footer: "Use {{name}} in any field. A value from the active environment overrides the collection's.") {
-            SettingsRow("Collection variables") {
-                let count = collection.variables.count + collection.secretVariableNames.count
-                Text(count == 1 ? "1 variable" : "\(count) variables").foregroundStyle(.secondary)
-                Button("Edit…") { showVariables = true }
-            }
+        if source == nil {
+            Text("This collection has no OpenAPI source yet. One is created with its first request.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
 
         GroupedSection("Danger Zone",
@@ -240,6 +275,22 @@ struct CollectionOverviewView: View {
                 Button("Delete Collection…", role: .destructive) { confirmDelete = true }
             }
         }
+    }
+
+    /// Not scrolling: the editor's list fills the tab and scrolls itself.
+    private var variablesTab: some View {
+        VStack(alignment: .leading, spacing: DS.space3) {
+            Text("Use {{name}} in URLs, headers, bodies and auth; type {{ to pick one. A value from the active environment overrides the collection's. Secrets are stored in the Keychain.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            CollectionVariablesEditor(collectionId: collection.id)
+                .frame(maxHeight: .infinity)
+        }
+        .padding(.horizontal, DS.space5)
+        .padding(.vertical, DS.space4)
+        .frame(maxWidth: Self.contentWidth, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity)
     }
 }
 

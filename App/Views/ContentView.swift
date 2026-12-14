@@ -167,6 +167,12 @@ private struct DetailColumn: View {
 private struct MainToolbar: ToolbarContent {
     @Environment(AppModel.self) private var model
 
+    /// The environment's name for the toolbar, at most 24 characters.
+    static func shortName(_ name: String?) -> String {
+        guard let name, !name.isEmpty else { return "No Environment" }
+        return name.count > 24 ? String(name.prefix(23)) + "…" : name
+    }
+
     var body: some ToolbarContent {
         ToolbarItemGroup {
             Menu {
@@ -184,9 +190,13 @@ private struct MainToolbar: ToolbarContent {
                 Divider()
                 SettingsLink { Text("Manage Environments…") }
             } label: {
-                Label("Environment", systemImage: "slider.horizontal.3")
+                // The name is shown, so the item's glass capsule grows or shrinks
+                // with it. Very long names are cut; the tooltip has the full one.
+                Label(Self.shortName(model.activeEnvironment?.name), systemImage: "slider.horizontal.3")
+                    .labelStyle(.titleAndIcon)
             }
-            .help("Active environment for {{variables}}")
+            .fixedSize()
+            .help("Active environment for {{variables}}: \(model.activeEnvironment?.name ?? "none")")
 
             Button {
                 Task { await model.syncCurrentSource() }

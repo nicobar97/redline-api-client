@@ -25,19 +25,30 @@ struct CollectionVariablesSheet: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            VariablesEditor(
-                items: items,
-                onSet: { name, value, secret in
-                    model.setCollectionVariable(collectionId, name: name, value: value, secret: secret)
-                },
-                onRemove: { name in model.removeCollectionVariable(collectionId, name: name) })
+            CollectionVariablesEditor(collectionId: collectionId)
         }
         .padding(DS.sheetPadding)
         .frame(width: 720)
     }
+}
+
+/// A collection's variables, editable in place (the home's Variables tab and the
+/// sidebar's Edit Variables sheet).
+struct CollectionVariablesEditor: View {
+    @Environment(AppModel.self) private var model
+    let collectionId: String
+
+    var body: some View {
+        VariablesEditor(
+            items: items,
+            onSet: { name, value, secret in
+                model.setCollectionVariable(collectionId, name: name, value: value, secret: secret)
+            },
+            onRemove: { name in model.removeCollectionVariable(collectionId, name: name) })
+    }
 
     private var items: [VariableItem] {
-        guard let collection else { return [] }
+        guard let collection = model.clientData.collections.first(where: { $0.id == collectionId }) else { return [] }
         let resolved = model.collectionVariables(collectionId)
         return (collection.variables.map { VariableItem(name: $0.key, value: $0.value, isSecret: false) }
             + collection.secretVariableNames.map { VariableItem(name: $0, value: resolved[$0] ?? "", isSecret: true) })
