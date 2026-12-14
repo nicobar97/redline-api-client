@@ -1158,3 +1158,16 @@ Remaining costs:
   don't match, it still stays hidden.
 - App build succeeds. Not tried in the GUI (completion in a SecureField's field
   editor is expected to work, untested).
+
+### Hover a request tab to preview it
+
+- User request: with many tabs open, hovering one should show what request it is.
+- `TabChip` opens a popover after 600 ms of hover (closed on leave, on click, and when
+  the tab list changes). `TabPreview` shows the method and full path, the summary when
+  it differs, a draft's URL or an unsaved URL edit, the collection, the last response
+  (status, time, size, how long ago; or the error; or "Not sent yet") and "Unsaved
+  changes".
+- `RequestRun` records `finishedAt` for the "how long ago".
+- App build succeeds. Offscreen snapshots can't render the glass pill and clipped the
+  card, so the layout is only checked in parts; not tried in the GUI (whether the
+  popover takes focus from the editor is untested).

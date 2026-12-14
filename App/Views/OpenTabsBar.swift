@@ -58,6 +58,8 @@ struct OpenTabsBar: View {
 private struct TabChip: View {
     @Environment(AppModel.self) private var model
     let tab: AppModel.RequestTab
+    @State private var hovering = false
+    @State private var showsPreview = false
 
     private var isActive: Bool { model.activeTabId == tab.id }
     /// Operation tabs with unsaved Overlay edits count too (previously only drafts did).
@@ -107,7 +109,20 @@ private struct TabChip: View {
         .contentShape(Capsule())
         // The whole bubble selects the tab, not just its label; the close button
         // inside still wins for its own area.
-        .onTapGesture { model.activateTab(tab) }
+        .onTapGesture { showsPreview = false; model.activateTab(tab) }
+        // Hover a moment for a preview card: the full path, summary, collection and
+        // last response, readable even when the tab is narrow.
+        .onHover { hovering = $0; if !$0 { showsPreview = false } }
+        .task(id: hovering) {
+            guard hovering else { return }
+            try? await Task.sleep(for: .milliseconds(600))
+            if !Task.isCancelled, hovering { showsPreview = true }
+        }
+        .popover(isPresented: $showsPreview, arrowEdge: .bottom) {
+            TabPreview(tab: tab)
+        }
+        // Dragging reorders the tabs: the card would hang over the moving chips.
+        .onChange(of: model.openTabs.map(\.id)) { _, _ in showsPreview = false; hovering = false }
         .contextMenu {
             Button("Close") { model.requestCloseTab(tab.id) }
             Button("Close Others") { model.requestCloseOthers(tab.id) }
@@ -117,6 +132,89 @@ private struct TabChip: View {
                 Button("Save") { model.save(key: tab.id) }
             }
         }
+    }
+}
+
+/// The card shown while hovering a request tab. Read only on hover, so the tab bar
+/// itself never observes responses or edits.
+private struct TabPreview: View {
+    @Environment(AppModel.self) private var model
+    let tab: AppModel.RequestTab
+
+    var body: some View {
+        let method = model.tabMethod(tab)
+        let label = model.tabLabel(tab)
+        let title = model.tabTitle(tab)
+        VStack(alignment: .leading, spacing: DS.space2) {
+            HStack(alignment: .firstTextBaseline, spacing: DS.space2) {
+                MethodPill(method: method, compact: true)
+                Text(label)
+                    .font(.system(.callout, design: .monospaced).weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if title != label {
+                Text(title)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let url = draftURL {
+                Text(url)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+            }
+            Divider()
+            if let collection {
+                Label(collection, systemImage: "shippingbox")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let run = model.executionByRequest[tab.id] {
+                lastResponse(run)
+            } else {
+                Label("Not sent yet", systemImage: "paperplane")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if model.isDirty(tab.id) {
+                Label("Unsaved changes", systemImage: "circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.tint)
+            }
+        }
+        .padding(DS.space3)
+        .frame(width: 300, alignment: .leading)
+    }
+
+    private var collection: String? {
+        model.clientData.collections.first { $0.id == tab.collectionId }?.name
+    }
+
+    /// A draft's URL, or an operation's unsaved URL edit: what Send would call.
+    private var draftURL: String? {
+        if case .draft(let id) = tab.kind { return model.workingDraft(id)?.url }
+        return model.edits(for: tab.id).url
+    }
+
+    @ViewBuilder
+    private func lastResponse(_ run: AppModel.RequestRun) -> some View {
+        let result = run.result
+        HStack(spacing: DS.space2) {
+            if let error = result.error {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+            } else {
+                Badge("\(result.statusCode)", DS.statusColor(result.statusCode))
+                Text("\(Int(result.duration * 1000)) ms · \(ByteCountFormatter.string(fromByteCount: Int64(result.body.count), countStyle: .file))")
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Text(run.finishedAt, format: .relative(presentation: .named))
+                .foregroundStyle(.tertiary)
+        }
+        .font(.caption)
     }
 }
 

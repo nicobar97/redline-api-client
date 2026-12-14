@@ -84,6 +84,8 @@ extension AppModel {
     struct RequestRun: Identifiable {
         let id = UUID()
         let result: ExecutionResult
+        /// When the response arrived (the tab preview says how long ago).
+        let finishedAt = Date()
     }
 
     struct FolderRef: Equatable { let collectionId: String; let folderId: String; let name: String }
