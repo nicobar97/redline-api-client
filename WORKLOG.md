@@ -1589,3 +1589,6 @@ Remaining costs:
   sent yet" where the status goes) and each tab says what it will show, with
   a Send button.
 - Harness: 5 geometry checks; app build succeeds. Not tried in the GUI.
+- Follow-up (user: the empty state floated left): the response content area
+  aligns top-leading for code, so the empty states ("No Response Yet" etc.
+  and "Not Sent") take the full area and center.

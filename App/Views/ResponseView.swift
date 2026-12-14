@@ -263,6 +263,8 @@ struct ResponseView: View {
                 .glassButton(prominent: true)
                 .disabled(!model.canSendCurrent)
         }
+        // The content area aligns top-leading (for code); the empty state centers.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .transition(.opacity)
         .motion(value: side)
         .motion(value: tab)
@@ -362,6 +364,7 @@ struct ResponseView: View {
             } description: {
                 Text(run.result.error ?? "The request couldn't be built.")
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
