@@ -21,3 +21,6 @@ Package.pins
 
 # release artifacts (attached to GitHub releases, not committed)
 dist/
+
+scripts/notes/
+notes/
