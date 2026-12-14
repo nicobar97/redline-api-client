@@ -22,6 +22,10 @@ enum DS {
 
     /// Horizontal gutter for detail content.
     static let gutter: CGFloat = space4
+    /// Narrowest the detail column gets; the request editor's six-tab picker needs
+    /// ~580 pt. The column states this floor itself because the editor's
+    /// `VSplitView` reports a minimum about 300 pt wider than its content needs.
+    static let detailMinWidth: CGFloat = 600
     /// Vertical rhythm between sections.
     static let sectionSpacing: CGFloat = space4
 

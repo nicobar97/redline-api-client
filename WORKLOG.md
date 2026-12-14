@@ -574,3 +574,25 @@ line breaks.
   open closes it: a click within 0.3 s of the popover's own outside-click dismissal
   doesn't reopen it.
 - Build succeeds. GUI check left to the user, because the machine was in use.
+
+### Window at minimum size: content no longer wider than the window
+
+- Reported with a screenshot from a Retina laptop: at the smallest window size the
+  content was clipped on both sides. The sidebar lost its left edge ("quests"), and
+  the editor's Send button went past the right edge.
+- Measured offscreen by hosting the real views in a window that was never shown.
+  With a request open, the content needed about 1180 pt, but the root
+  `.frame(minWidth: 1000, minHeight: 650)` told the window 1000 was enough. A
+  flexible frame reports its own minimum and ignores its child's, so the oversized
+  content was centred and clipped.
+- Cause: the editor's `VSplitView` reports a minimum width about 300 pt wider than its
+  panes need. Plain texts gave 300, panes with a 200 pt minimum gave 500. On top of
+  that, the six-tab picker needs about 578 pt.
+- Fix:
+  - The detail column states its own floor, `DS.detailMinWidth` = 600, which caps
+    the `VSplitView`'s inflated minimum.
+  - The root min frame is gone. The window uses `.windowResizability(.contentMinSize)`
+    and `.defaultSize(1280×820)`, so its minimum is the real content minimum:
+    sidebar width + 600, 900 pt with the default sidebar.
+- Probe after the fix: the content minimum is 900 pt, and the render at that width
+  shows the sidebar's left edge and the Send button.

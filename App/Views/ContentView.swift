@@ -25,6 +25,7 @@ struct ContentView: View {
                 }
                 detailContent
             }
+            .frame(minWidth: DS.detailMinWidth, maxWidth: .infinity)
         }
         .confirmationDialog(
             "Unsaved changes",

@@ -27,10 +27,13 @@ struct RedlineApp: App {
             ContentView()
                 .environment(model)
                 .background(CloseTabShortcut(model: model).frame(width: 0, height: 0))
-                .frame(minWidth: 1000, minHeight: 650)
                 .preferredColorScheme(colorScheme)
                 .tint(tint)
         }
+        // The minimum comes from the content (sidebar + detail column floor), so
+        // the window can never get narrower than what it shows.
+        .defaultSize(width: 1280, height: 820)
+        .windowResizability(.contentMinSize)
         Settings {
             SettingsView()
                 .environment(model)
