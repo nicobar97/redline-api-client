@@ -143,7 +143,10 @@ PREFIX="https://github.com/$REPO/releases/download/$TAG/"
   --release-notes-url-prefix "$PREFIX" "$WORK"
 
 # Sparkle applies the new release prefix to historical entries too. Pin every
-# update, delta, and notes link to the tag that actually owns that asset.
+# update, delta, and notes link to the tag that actually owns that asset. Each
+# item also gets a full release notes link, the GitHub releases page: Sparkle's
+# "Version History" button opens it, and without one it falls back to the signed
+# notes file, which the browser downloads instead of showing.
 python3 - "$WORK/appcast.xml" "$REPO" <<'PY'
 from pathlib import Path
 import sys, xml.etree.ElementTree as ET
@@ -161,6 +164,14 @@ for item in root.iter('item'):
     notes = item.find(f'{ns}releaseNotesLink')
     if notes is not None and notes.text:
         notes.text = f'{base}/{tag}/{Path(notes.text).name}'
+    history = item.find(f'{ns}fullReleaseNotesLink')
+    if history is None:
+        history = ET.Element(f'{ns}fullReleaseNotesLink')
+        children = list(item)
+        at = children.index(notes) + 1 if notes is not None else len(children)
+        item.insert(at, history)
+        history.tail = notes.tail if notes is not None else None
+    history.text = f'https://github.com/{repo}/releases'
     for enclosure in item.iter('enclosure'):
         url = enclosure.get('url')
         if url:

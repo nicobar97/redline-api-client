@@ -1086,3 +1086,16 @@ Remaining costs:
   `scripts/release.sh` would have stopped at "Could not update the README release
   paragraph". It now updates only the project's version settings and commits only
   the project file.
+
+### Sparkle "Version History" opens the releases page
+
+- User report: the update window's Version History link downloaded a file instead
+  of opening the release page.
+- Cause: the appcast had no `sparkle:fullReleaseNotesLink`, so Sparkle fell back to
+  `releaseNotesLink`, the signed `Redline-<version>.md` asset, which GitHub serves
+  as a download.
+- `scripts/release.sh` now adds `fullReleaseNotesLink` =
+  `https://github.com/<repo>/releases` to every appcast item, before the feed is
+  signed. Since the script rewrites every historical item, the next release fixes
+  the link for all versions in the feed. Checked on a copy of the live appcast:
+  every item gets it, `xmllint` passes.
