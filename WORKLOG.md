@@ -1118,3 +1118,23 @@ Remaining costs:
   `sourceDeclaresBody` tells the two apart from the cached snapshot.
 - Harness: 10 new checks (GET body set, sent, saved, cleared, removed with no Overlay
   trace; provider body restored). All pass. App build succeeds.
+
+### GET requests can send a body
+
+- User request: allow a request body on GET APIs.
+- URLSession refuses it on Apple platforms: a GET with `httpBody` (or a body
+  stream) fails with -1103 "resource exceeds maximum size". An empty GET body, HEAD
+  with a body and DELETE with a body all go through. Checked with a probe.
+- `CurlTransport` (ContractKit): `RequestExecutor.execute` routes a GET with a
+  non-empty body to `/usr/bin/curl`; everything else stays on URLSession.
+  - Nothing secret on the command line (`ps` shows it): URL, method, headers and
+    options go in a curl config file, the body in another, both 0600 in a 0700 temp
+    folder removed when the request ends. `--disable` ignores `~/.curlrc`.
+  - Follows redirects, decompresses, honors the request timeout; headers come from
+    the last block of the dump (redirects, `100 Continue`); the status from
+    `%{http_code}`; no declared Content-Type means none is sent.
+  - Cancellation terminates curl; common exit codes become plain errors.
+  - Not covered: curl ignores the system proxy settings.
+- 6 ContractKit tests (149 pass). Live check against httpbin: method GET, body and
+  quoted headers intact, bad host error, cancel after 0.8 s, no temp files left.
+  App build succeeds.

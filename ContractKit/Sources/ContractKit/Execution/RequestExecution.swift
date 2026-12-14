@@ -269,6 +269,10 @@ public enum RequestExecutor {
                 error: "HTTP is disabled in Settings → Workspace"
             )
         }
+        // URLSession refuses a GET with a body; curl sends it.
+        if CurlTransport.isNeeded(for: request) {
+            return await CurlTransport.execute(request)
+        }
         do {
             let (data, response) = try await session.data(for: request)
             let http = response as? HTTPURLResponse
