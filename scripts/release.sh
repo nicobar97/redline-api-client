@@ -15,7 +15,6 @@ NOTES_INPUT="${2:-}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 PROJECT="Redline.xcodeproj/project.pbxproj"
-README="README.md"
 DIST="$ROOT/dist"
 TAG="v$VERSION"
 BRANCH="$(git branch --show-current)"
@@ -48,7 +47,7 @@ COMMITTED=0
 cleanup() {
   result=$?
   if [[ $result -ne 0 && $TRACKED_UPDATED -eq 1 && $COMMITTED -eq 0 ]]; then
-    git restore -- "$PROJECT" "$README"
+    git restore -- "$PROJECT"
     echo "Restored generated version edits; release artifacts are in $WORK" >&2
   fi
   exit "$result"
@@ -99,10 +98,12 @@ cat >> "$WORK/github-notes.md" <<'EOF'
 Download the DMG, open it, and drag Redline to Applications. Requires macOS 15 or later. This build is signed with an Apple Development certificate but is not notarized; macOS may require Control-click → Open on first launch.
 EOF
 
-BUILD_NUMBER="$(python3 - "$VERSION" "$PROJECT" "$README" "$REPO" <<'PY'
+# The README names no version (it links to the latest release), so only the
+# project's version settings change.
+BUILD_NUMBER="$(python3 - "$VERSION" "$PROJECT" <<'PY'
 from pathlib import Path
 import re, sys
-version, project_path, readme_path, repo = sys.argv[1:]
+version, project_path = sys.argv[1:]
 project = Path(project_path)
 source = project.read_text()
 builds = re.findall(r'CURRENT_PROJECT_VERSION = (\d+);', source)
@@ -112,18 +113,7 @@ if len(builds) != 2 or len(set(builds)) != 1 or len(marketing) != 2 or len(set(m
 build = int(builds[0]) + 1
 source = re.sub(r'CURRENT_PROJECT_VERSION = \d+;', f'CURRENT_PROJECT_VERSION = {build};', source)
 source = re.sub(r'MARKETING_VERSION = [^;]+;', f'MARKETING_VERSION = {version};', source)
-readme = Path(readme_path)
-text = readme.read_text()
-pattern = r'Redline is early software\..*?(?=\n\n## Download)'
-replacement = (f'Redline is early software. Version **{version}** is the current release. '
-              f'See the [release notes](https://github.com/{repo}/releases/tag/v{version}) '
-              'for changes. Expect rough edges and back up important workspace data '
-              'before using Redline in production workflows.')
-text, count = re.subn(pattern, replacement, text, count=1, flags=re.S)
-if count != 1:
-    raise SystemExit('Could not update the README release paragraph.')
 project.write_text(source)
-readme.write_text(text)
 print(build)
 PY
 )"
@@ -181,7 +171,7 @@ PY
 xmllint --noout "$WORK/appcast.xml"
 
 git diff --check
-git add "$PROJECT" "$README"
+git add "$PROJECT"
 git commit -m "Prepare Redline $VERSION release"
 COMMITTED=1
 git tag -a "$TAG" -m "Redline $VERSION"

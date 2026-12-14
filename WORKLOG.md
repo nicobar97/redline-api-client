@@ -1079,3 +1079,10 @@ Remaining costs:
 - Harness: 8 new checks (order, active tab, filter, collection order, round trip,
   stale tabs dropped, missing active tab, no file). All pass. App build succeeds.
   Not yet tried by quitting the real app.
+
+### Release script: no README version edit
+
+- The README no longer names a version (it links to the latest release), so
+  `scripts/release.sh` would have stopped at "Could not update the README release
+  paragraph". It now updates only the project's version settings and commits only
+  the project file.
