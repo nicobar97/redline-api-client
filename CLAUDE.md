@@ -18,7 +18,14 @@ project; the load-bearing constraints are restated here.
   lossless JSON/YAML model, JSONPath, Overlay engine, projection, snapshot store,
   workspace persistence, reconciliation, remote sync, request building/execution, export.
   Tests: `ContractKit/Tests/ContractKitTests` (fixtures in `Fixtures/`).
-- `App/` — SwiftUI macOS app sources (thin layer over ContractKit).
+- `App/` — SwiftUI macOS app sources (thin layer over ContractKit):
+  - `Model/` — `AppModel` (`@Observable`, all stored state in `AppModel.swift`, behavior
+    split into `AppModel+<Feature>.swift`), shared value types, `CollectionTree` (pure
+    tree ops over collection items).
+  - `Support/` — injectable services: `SecretStoring` (Keychain + cache), preferences
+    (`PreferenceKey`), `SaveLocationPicking`, `RequestComposer`/`CurlFormatter`, cURL
+    parser, Sparkle updater, release catalog.
+  - `Views/`, `Design/` — SwiftUI views and the design system.
 - `Redline.xcodeproj` — app project; references `ContractKit` as a local package.
 - `WORKLOG.md` — **append an entry for every meaningful unit of work** (user requirement).
 - `UX_TODO.md` — usability / UI-UX / missing-feature backlog from hands-on audits.
@@ -55,6 +62,7 @@ cd ContractKit && swift test
 # App build
 xcodebuild -project Redline.xcodeproj -scheme Redline \
   -configuration Debug -destination 'platform=macOS' build
+# Without the signing certificate: add CODE_SIGNING_ALLOWED=NO
 ```
 
 Toolchain notes for this machine:
@@ -106,6 +114,10 @@ How to apply:
 
 ## Conventions
 
+- SwiftUI state: views read the model via `@Environment(AppModel.self)`; editors that
+  hold `@State` are `.id`-ed by their request key; per-request maps in the model are
+  evicted when the tab closes; never do disk/Keychain/parse work in `body` (use the
+  model's caches or `.task(id:)`).
 - Engine code lives in ContractKit; App code must not reimplement spec logic.
 - Errors are surfaced as diagnostics/reports, not swallowed; unsupported JSONPath syntax
   must produce an explicit diagnostic, never a silent no-op or wrong match.

@@ -277,3 +277,97 @@ reconciliation (deletion/rename/conflict), request building.
   Sparkle update feed.
 - Remote import/sync now uses the same preferences and reports actionable settings
   guidance when either policy is disabled.
+
+### Session — UI leak/refresh audit, SwiftUI 2026 idioms, SOLID pass
+
+Code review of every App source, followed by fixes. Engine: 101/101 tests pass
+(2 new). The app builds with zero warnings. A smoke launch against a copy of the
+workspace showed it loading and rendering.
+
+**Memory / resource leaks fixed**
+- Per-request maps were never evicted, including response bodies and session secrets
+  (`executionByRequest`, `runtimeByOperation`, `authByKey`, `pendingEdits`).
+  `performClose` now releases them. Removing or deleting a request, draft, folder or
+  collection closes its tabs. `resetWorkspace` clears all session state.
+- Sends are tracked per request key and are cancellable. A newer send cancels the
+  older one, and closing a tab cancels its in-flight send. Tasks hold the model weakly.
+- The poll `Timer` became a weak `Task` loop. Timers stall during menu and modal
+  tracking.
+- The ⌘W key monitor is scoped to its own window (⌘W in Settings closed a request
+  tab) and matches by character, not keyCode.
+
+**Refresh / stale-state bugs fixed**
+- Editors reused `@State` across requests: tab, media type, half-typed parameter and
+  server fields leaked from request A to B. Editors are now `.id`-ed by request key.
+- `AuthEditor` always started at "None". It could also write A's fields under B's key.
+  It now loads from the model per key and debounces Keychain writes. A token
+  remembered in the Keychain now applies on Send before the Auth tab is ever opened.
+- Draft name and URL committed only on Enter, so ⌘↩ sent a stale URL. They now
+  bind live.
+- Edits to persisted drafts mutated `clientData`, so any unrelated save persisted
+  them. Discarding reloaded the whole workspace from disk and reverted *other* dirty
+  drafts. Drafts now use working copies (`draftEdits`).
+- `isExecuting` was global, so concurrent sends cleared each other's spinner. It is
+  now a set per request.
+- Tab dirty dots ignored unsaved Overlay edits on operation tabs. Tab-menu Save only
+  handled drafts.
+- `HeaderListEditor` keyed rows by offset and read `headers[index]` inside the
+  binding (possible out-of-range crash). Rows are now keyed by name.
+- Diagnostics ▸ Fix opened a second sheet on the same parent, which can't present.
+  The fix sheet is now stacked on the Diagnostics sheet.
+- Draft-save, variables and fix sheets use `sheet(item:)`, so they never present
+  empty.
+- Moving a folder into its own descendant, or dropping on a missing collection,
+  lost the item. That is now guarded.
+- `cURL` escaped only the body, so a `'` in a URL or header broke the command.
+
+**Render-path performance (keystroke stalls)**
+- `AppModel` is now `@Observable`: views re-render only for the properties they read.
+  - `@StateObject` → `@State`, and `@EnvironmentObject` → `@Environment(AppModel.self)`.
+  - Commands read the model directly.
+  - `GitHubReleaseCatalog` is migrated as well.
+- Keychain reads happened on every URL preview. They now go through
+  `CachedSecretStore`, which is read-through and invalidated on write.
+- Source snapshots are parsed once (`snapshotCache`, keyed by immutable hash). Before,
+  they were re-parsed per conflict check and per Fix-sheet keystroke.
+  `CollectionOverviewView` read the store in `body`.
+- The response body was parsed up to 3× and re-highlighted on every model change.
+  It is now rendered once per (response, pretty) off the main thread.
+- Sidebar rows look up operations in an id index, not a linear scan.
+
+**Architecture / clean code**
+- `App/` is reorganised into `Model/`, `Support/`, `Views/` and `Design/`.
+  - `AppModel` is split by feature into `AppModel+{Import,Collections,Tabs,Drafts,
+    Edits,Overlay,Execution,Sync,Export}.swift`.
+  - All stored state stays in `AppModel.swift`.
+- Dependencies are injected behind protocols.
+  - `SecretStoring` covers the Keychain and its cache.
+  - `SaveLocationPicking` keeps `NSSavePanel` out of the model.
+  - `AppPreferences` and `PreferenceKey` centralise the `redline.*` keys.
+  - `SecretAccount` centralises Keychain account names.
+- `CollectionTree.swift` replaces six folder-rebuild helpers. They copied fields by
+  hand and would have silently dropped any new `Collection` field.
+- `RequestBuilder.applyAuth` (ContractKit) is the only place auth headers are
+  built. The edited-URL path skipped `{{var}}` substitution on credentials.
+- `RequestComposer` builds edited-URL and draft requests. `CurlFormatter` formats
+  cURL commands.
+- Menu commands no longer go through `NotificationCenter`. The add menu and sidebar
+  expansion are model state.
+- Sparkle starts at launch (scheduled checks never ran before), and the app menu has
+  Check for Updates…
+- Dead code removed:
+  - the unused `PasteImportSheet`
+  - five unused overlay setters
+  - two export wrappers
+  - an unused `isCustomized`
+  - the duplicate `folderOptions`
+
+**Notes / next**
+- Swift 5 language mode is kept, as before. With these changes the app compiles
+  warning-free, so a Swift 6 strict-concurrency switch is now a small step.
+- Session runtime values (server override, undeclared path vars, non-remembered auth)
+  are now released when the last tab for that operation closes. This is intended:
+  they are session-only client data.
+- AppKit logged a "reentrant operation in its NSTableView delegate" warning once in
+  the smoke run. It likely comes from the sidebar selection setter changing model
+  state during List selection. Worth checking with Instruments.
