@@ -14,6 +14,9 @@ struct OperationDetailView: View {
     @State private var newQueryValue = ""
     @State private var scroll = ScrollPosition(edge: .top)
     @FocusState private var urlFocused: Bool
+    /// The description shows rendered (Markdown) until clicked, then its source.
+    @State private var editingDescription = false
+    @FocusState private var descriptionFocused: Bool
 
     enum EditorTab: String, CaseIterable, Identifiable {
         case documentation = "Docs"
@@ -75,6 +78,7 @@ struct OperationDetailView: View {
             serverDraft = ""
             newQueryName = ""
             newQueryValue = ""
+            editingDescription = false
         }
         // A new empty request (⌘T) opens with the URL field focused, so ⌘V of a URL
         // or a cURL command goes straight in.
@@ -292,19 +296,11 @@ struct OperationDetailView: View {
             }
             VStack(alignment: .leading, spacing: DS.space2) {
                 Text("Description").sectionHeader()
-                VStack(alignment: .leading, spacing: DS.space2) {
-                    TextEditor(text: descriptionBinding)
-                        .font(.body)
-                        .scrollContentBackground(.hidden)
-                        .writingToolsBehavior(.disabled)
-                        .frame(minHeight: 96)
-                    HStack {
-                        Spacer()
-                        Text("Edits stay in the app until you save (⌘S).")
-                            .font(.caption2).foregroundStyle(.tertiary)
-                    }
+                if editingDescription {
+                    descriptionEditor
+                } else {
+                    descriptionPreview
                 }
-                .contentCard()
             }
             HStack(spacing: DS.space4) {
                 if let opId = operation.operationId {
@@ -330,6 +326,63 @@ struct OperationDetailView: View {
             }
             .font(.caption)
         }
+    }
+
+    /// The source, as Markdown. Leaving the field (or Done, or Esc) shows it rendered.
+    private var descriptionEditor: some View {
+        VStack(alignment: .leading, spacing: DS.space2) {
+            TextEditor(text: descriptionBinding)
+                .font(.system(.body, design: .monospaced))
+                .scrollContentBackground(.hidden)
+                .writingToolsBehavior(.disabled)
+                .frame(minHeight: 96)
+                .focused($descriptionFocused)
+                .onKeyPress(.escape) {
+                    editingDescription = false
+                    return .handled
+                }
+            HStack {
+                Text("Markdown").font(.caption2).foregroundStyle(.tertiary)
+                Spacer()
+                Text("Edits stay in the app until you save (⌘S).")
+                    .font(.caption2).foregroundStyle(.tertiary)
+                Button("Done") { editingDescription = false }
+                    .controlSize(.small)
+            }
+        }
+        .contentCard()
+        .onAppear { descriptionFocused = true }
+        .onChange(of: descriptionFocused) { _, focused in
+            if !focused { editingDescription = false }
+        }
+    }
+
+    /// Rendered like documentation; a click opens the source.
+    private var descriptionPreview: some View {
+        let text = descriptionBinding.wrappedValue
+        return Group {
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text("Add a description (Markdown)…")
+                    .font(.callout)
+                    .foregroundStyle(.tertiary)
+            } else {
+                MarkdownText(source: text, selectable: false, prominent: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentCard()
+        .overlay(alignment: .topTrailing) {
+            Image(systemName: "pencil")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .padding(DS.space2)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { editingDescription = true }
+        .pointerStyle(.link)
+        .help("Click to edit the description (Markdown)")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { editingDescription = true }
     }
 
     // MARK: Params

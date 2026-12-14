@@ -62,12 +62,8 @@ struct FolderOverviewView: View {
                 Spacer(minLength: 0)
             }
             if let description = tagDescription {
-                Text(description)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                // OpenAPI descriptions are CommonMark: headings, lists, links…
+                MarkdownText(source: description, collapsedHeight: 72)
             }
             quickActions
         }

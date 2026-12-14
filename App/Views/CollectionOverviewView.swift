@@ -128,12 +128,8 @@ struct CollectionOverviewView: View {
             }
             if let description = model.projection?.document["info"]?["description"]?.stringValue,
                !description.isEmpty {
-                Text(description)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                // OpenAPI descriptions are CommonMark: headings, lists, links…
+                MarkdownText(source: description, collapsedHeight: 72)
             }
             quickActions
         }

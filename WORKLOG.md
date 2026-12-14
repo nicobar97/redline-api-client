@@ -1592,3 +1592,24 @@ Remaining costs:
 - Follow-up (user: the empty state floated left): the response content area
   aligns top-leading for code, so the empty states ("No Response Yet" etc.
   and "Not Sent") take the full area and center.
+
+### Markdown descriptions
+
+- User: OpenAPI descriptions use Markdown a lot (PokéAPI's `info.description`
+  has headings and links) and the overview showed it raw, cut at 3 lines.
+- `MarkdownBlock` (App/Model, pure, cached per text): headings (ATX and
+  setext), paragraphs, bullet and numbered lists, quotes, fenced code, pipe
+  tables (as monospaced code) and rules. Inline syntax (bold, italic, code,
+  links) goes through `AttributedString(markdown:)`, inline only.
+- `MarkdownText` view: renders the blocks; with `collapsedHeight` a long text
+  shows its start fading out with Show More / Show Less (measured with
+  `onGeometryChange`, so short texts get no button). Links use the app accent.
+- Used for the collection overview (`info.description`) and the folder
+  overview (tag description), replacing the 3-line `Text`.
+- Docs tab: the request's description shows rendered; a click opens the
+  Markdown source editor (monospaced, focused); leaving the field, Done or Esc
+  shows it rendered again. Empty: "Add a description (Markdown)…". Resets per
+  request with the editor's other state.
+- Harness: 4 parser checks (PokéAPI's description, every block kind, edge
+  cases). App build succeeds. Checked rendering in captured windows (PokéAPI
+  overview and Docs); the click-to-edit switch is not tried in the GUI.
