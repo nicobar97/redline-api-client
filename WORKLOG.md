@@ -1047,3 +1047,17 @@ Remaining costs:
   Tabs" first, then "Show Overview".
 - Harness: 9 new checks, all pass. App build succeeds. Dragging itself not tried in
   the GUI.
+
+### README for the community, with screenshots
+
+- User request: an open-source README, best practice, no version references.
+- Rewritten: tagline and badges (license, platform, SwiftUI, latest release), hero
+  screenshot, why Redline, features grouped (import, requests, organize, variables,
+  sync, export), install with the Gatekeeper note, three-step quick start, keyboard
+  shortcuts (checked against `RedlineCommands`), data and privacy, build from source,
+  project layout, contributing, security, license. The release script moved out of
+  the README; contributors are pointed to RELEASING.md.
+- Screenshots in `docs/screenshots/` (request with response, collection home),
+  captured from the real `ContentView` in an on-screen window that never becomes key
+  (probe `SHOW` mode, a demo workspace importing Petstore and APIs.guru by URL, one
+  real send). Dark only for now; the user will replace them later.
