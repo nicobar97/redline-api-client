@@ -855,3 +855,17 @@ Remaining costs:
   - Overlay: the customizations as an Overlay 1.2.0 document, with a note when there
     are none.
   The Export menu is no longer in the header; the toolbar and File menu keep theirs.
+
+### Sidebar: soft glass-style bubbles in the rows
+
+- User request: a more Liquid Glass, bubble-styled sidebar without overdoing it.
+- The sidebar and its selection stay native: on macOS 26 they already are Liquid Glass.
+  Inside the rows:
+  - methods are tinted capsules (`MethodBubble`) instead of colored text;
+  - collections show their icon on a small accent-tinted tile, and the name in medium
+    weight;
+  - folder counts are small capsules (`CountBubble`).
+- On a selected row (`backgroundProminence == .increased`) the bubbles turn white
+  on a translucent white fill, so blue-on-blue never happens.
+- Checked with an offscreen mock of the rows (the real `List` doesn't render
+  offscreen), light and dark. Build succeeds.

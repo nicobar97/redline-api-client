@@ -192,6 +192,40 @@ struct MonoText: View {
 
 /// Solid method-colored pill with white text. `selectable` adds a dropdown chevron;
 /// `compact` is the smaller variant shown beside the editable URL.
+/// A sidebar-sized method bubble: the method's color as a soft tint behind its
+/// name. On a selected (prominent) row it turns white so it stays readable.
+struct MethodBubble: View {
+    let method: String
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        let color = DS.methodColor(method)
+        let selected = prominence == .increased
+        Text(method.uppercased())
+            .font(.system(size: 9, weight: .bold, design: .monospaced))
+            .foregroundStyle(selected ? Color.white : color)
+            .padding(.horizontal, 5)
+            .padding(.vertical, DS.space0)
+            .background(selected ? Color.white.opacity(0.22) : color.opacity(0.14), in: Capsule())
+    }
+}
+
+/// A count in a small capsule (folder sizes in the sidebar).
+struct CountBubble: View {
+    let count: Int
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        Text("\(count)")
+            .font(.caption2.monospacedDigit())
+            .foregroundStyle(prominence == .increased ? Color.white : Color.secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(prominence == .increased ? AnyShapeStyle(Color.white.opacity(0.22)) : AnyShapeStyle(.quaternary),
+                        in: Capsule())
+    }
+}
+
 struct MethodPill: View {
     let method: String
     var selectable = false

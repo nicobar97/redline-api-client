@@ -268,9 +268,8 @@ private struct CollectionRows: View {
                 DisclosureChevron(isExpanded: isExpanded, size: 12, label: collection.name) {
                     model.setExpanded(collection.id, !model.isExpanded(collection.id))
                 }
-                Image(systemName: "shippingbox")
-                    .foregroundStyle(.secondary)
-                Text(collection.name).lineLimit(1)
+                CollectionIconTile()
+                Text(collection.name).fontWeight(.medium).lineLimit(1)
                 if source?.remoteURL != nil {
                     Image(systemName: "antenna.radiowaves.left.and.right")
                         .font(.caption2).foregroundStyle(.secondary)
@@ -375,7 +374,7 @@ private struct FolderRows: View {
                 Image(systemName: "folder").foregroundStyle(.secondary).font(.caption)
                 Text(folder.name).font(.callout).lineLimit(1)
                 Spacer()
-                Text("\(folder.items.count)").font(.caption2).foregroundStyle(.tertiary)
+                CountBubble(count: folder.items.count)
             }
             .padding(.vertical, 1)
             .padding(.leading, CGFloat(depth) * DS.space3)
@@ -405,6 +404,21 @@ private struct FolderRows: View {
     }
 }
 
+/// The collection's icon on a small accent-tinted tile (white on a selected row).
+private struct CollectionIconTile: View {
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        let selected = prominence == .increased
+        Image(systemName: "shippingbox.fill")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(selected ? Color.white : Color.accentColor)
+            .frame(width: 20, height: 20)
+            .background(selected ? Color.white.opacity(0.22) : Color.accentColor.opacity(0.15),
+                        in: RoundedRectangle(cornerRadius: DS.cornerSmall))
+    }
+}
+
 /// Workspace-owned draft request row.
 private struct DraftRow: View {
     @Environment(AppModel.self) private var model
@@ -418,10 +432,8 @@ private struct DraftRow: View {
 
     var body: some View {
         HStack(spacing: DS.space2) {
-            Text(shown.method.uppercased())
-                .font(.system(.caption2, design: .monospaced).weight(.bold))
-                .foregroundStyle(DS.methodColor(shown.method))
-                .frame(width: 44, alignment: .leading)
+            MethodBubble(method: shown.method)
+                .frame(width: 50, alignment: .leading)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: DS.space1) {
                     Image(systemName: "square.and.pencil").font(.caption2).foregroundStyle(.secondary)
@@ -469,10 +481,8 @@ private struct RequestRow: View {
     var body: some View {
         let operation = operation
         HStack(spacing: DS.space2) {
-            Text(reference.method.uppercased())
-                .font(.system(.caption2, design: .monospaced).weight(.bold))
-                .foregroundStyle(DS.methodColor(reference.method))
-                .frame(width: 44, alignment: .leading)
+            MethodBubble(method: reference.method)
+                .frame(width: 50, alignment: .leading)
             VStack(alignment: .leading, spacing: 1) {
                 Text(reference.path)
                     .font(.system(.caption, design: .monospaced))
