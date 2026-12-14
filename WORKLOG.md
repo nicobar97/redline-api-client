@@ -1029,3 +1029,21 @@ Remaining costs:
   never resizes the window. Environments fills the pane instead of its own 720 × 440.
 - The selected tab is still stored in `PreferenceKey.settingsTab` (the Shortcuts
   menu command opens that tab). Panes unchanged. Build succeeds.
+
+### Drag to reorder tabs; close a collection's tabs from the collection bar
+
+- User request: drag tabs in both bars to reorder them; right-click a collection
+  chip to close all its tabs.
+- `View.reorderable(id:dragging:move:)`: `onDrag` + a `DropDelegate`, Safari-style
+  live reordering (the other chips make room as the dragged one passes, animated).
+  Each bar keeps its own `dragging` state, so chips only move among their siblings.
+  The payload is an app-private type, `dev.redline.app.tab` (declared in Info.plist,
+  `.ownProcess`), so a tab dropped on a text field inserts nothing.
+- Model: `moveTab(_:onto:)` moves within `openTabs` (in a filtered bar the other
+  collections' tabs keep their order); `moveTabCollection(_:onto:)` stores
+  `tabCollectionOrder`. `tabCollections` follows it, then the rest in sidebar order;
+  a reopened collection keeps its dragged place, a new one goes last. "All" stays first.
+- Context menus: "All" closes every tab; a collection chip offers "Close All n
+  Tabs" first, then "Show Overview".
+- Harness: 9 new checks, all pass. App build succeeds. Dragging itself not tried in
+  the GUI.

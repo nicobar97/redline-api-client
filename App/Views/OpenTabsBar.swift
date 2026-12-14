@@ -1,11 +1,13 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import ContractKit
 
 /// Scrollable bar of open requests above the editor. Tabs close individually,
 /// via context menu (Close / Close Others / Close All), or the trailing menu.
-/// Tabs with unsaved edits prompt before closing.
+/// Tabs with unsaved edits prompt before closing. Drag a tab to reorder.
 struct OpenTabsBar: View {
     @Environment(AppModel.self) private var model
+    @State private var dragging: String?
     /// Show only the collection picked in the collection bar (when it's visible).
     var filtered = false
 
@@ -19,6 +21,7 @@ struct OpenTabsBar: View {
                             ForEach(tabs) { tab in
                                 TabChip(tab: tab)
                                     .sharedTabWidth(count: tabs.count, min: 140, max: 280)
+                                    .reorderable(id: tab.id, dragging: $dragging) { model.moveTab($0, onto: $1) }
                                     .id(tab.id)
                             }
                         }
@@ -119,9 +122,11 @@ private struct TabChip: View {
 
 /// Above the request tabs: "All", then each collection with open tabs. Picking one
 /// shows only its tabs and returns to the one last used there. When it shows is a
-/// setting (Settings ▸ Appearance ▸ Collection bar).
+/// setting (Settings ▸ Appearance ▸ Collection bar). Drag a collection to reorder;
+/// right-click to close its tabs.
 struct CollectionTabsBar: View {
     @Environment(AppModel.self) private var model
+    @State private var dragging: String?
 
     var body: some View {
         let collections = model.tabCollections
@@ -137,6 +142,11 @@ struct CollectionTabsBar: View {
                         model.showTabs(ofCollection: nil)
                     }
                     .sharedTabWidth(count: collections.count + 1, min: 120, max: 320)
+                    .contextMenu {
+                        Button(model.openTabs.count == 1 ? "Close Tab" : "Close All \(model.openTabs.count) Tabs") {
+                            model.requestCloseAll()
+                        }
+                    }
                     ForEach(collections, id: \.collection.id) { item in
                         CollectionChip(title: item.collection.name, systemImage: "shippingbox.fill",
                                        count: item.count, isActive: active == item.collection.id) {
@@ -145,11 +155,14 @@ struct CollectionTabsBar: View {
                         .sharedTabWidth(count: collections.count + 1, min: 120, max: 320)
                         .help(item.collection.name)
                         .contextMenu {
-                            Button("Show Overview") { model.selectCollection(item.collection.id) }
-                            Divider()
-                            Button(item.count == 1 ? "Close Tab" : "Close \(item.count) Tabs") {
+                            Button(item.count == 1 ? "Close Tab" : "Close All \(item.count) Tabs") {
                                 model.requestCloseTabs(inCollection: item.collection.id)
                             }
+                            Divider()
+                            Button("Show Overview") { model.selectCollection(item.collection.id) }
+                        }
+                        .reorderable(id: item.collection.id, dragging: $dragging) {
+                            model.moveTabCollection($0, onto: $1)
                         }
                     }
                 }
@@ -205,5 +218,53 @@ extension View {
             let share = (length - gaps) / CGFloat(Swift.max(count, 1))
             return Swift.min(Swift.max(share, minimum), maximum)
         }
+    }
+}
+
+// MARK: - Drag to reorder
+
+extension UTType {
+    /// A tab or collection chip dragged within its own bar (declared in Info.plist).
+    static let redlineTab = UTType(exportedAs: "dev.redline.app.tab")
+}
+
+extension View {
+    /// Drag to reorder a chip within its bar, Safari-style: the other chips make room
+    /// as it passes over them. `dragging` is the bar's own state, so a chip only moves
+    /// among its siblings; the payload is private to the app, so dropping a tab on a
+    /// text field inserts nothing.
+    func reorderable(id: String, dragging: Binding<String?>,
+                     move: @escaping (_ id: String, _ targetId: String) -> Void) -> some View {
+        onDrag {
+            dragging.wrappedValue = id
+            let provider = NSItemProvider()
+            provider.registerDataRepresentation(forTypeIdentifier: UTType.redlineTab.identifier,
+                                                visibility: .ownProcess) { done in
+                done(Data(id.utf8), nil)
+                return nil
+            }
+            return provider
+        }
+        .onDrop(of: [.redlineTab], delegate: ReorderDrop(targetId: id, dragging: dragging, move: move))
+    }
+}
+
+private struct ReorderDrop: DropDelegate {
+    let targetId: String
+    @Binding var dragging: String?
+    let move: (String, String) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool { dragging != nil }
+
+    func dropEntered(info: DropInfo) {
+        guard let dragging, dragging != targetId else { return }
+        withAnimation(.snappy(duration: 0.2)) { move(dragging, targetId) }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragging = nil
+        return true
     }
 }

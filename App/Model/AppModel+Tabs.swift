@@ -196,13 +196,42 @@ extension AppModel {
 
     // MARK: Collection bar
 
-    /// Collections with open tabs, in sidebar order, with how many tabs each has.
+    /// Collections with open tabs, with how many tabs each has: in the order the user
+    /// dragged them to, then the others in sidebar order.
     var tabCollections: [(collection: ClientData.Collection, count: Int)] {
         var counts: [String: Int] = [:]
         for tab in openTabs { counts[tab.collectionId, default: 0] += 1 }
-        return clientData.collections.compactMap { collection in
-            counts[collection.id].map { (collection, $0) }
+        let shown = clientData.collections.compactMap { collection in
+            counts[collection.id].map { (collection: collection, count: $0) }
         }
+        let rank = Dictionary(tabCollectionOrder.enumerated().map { ($1, $0) },
+                              uniquingKeysWith: { first, _ in first })
+        return shown.enumerated()
+            .sorted { a, b in
+                let ra = rank[a.element.collection.id] ?? Int.max
+                let rb = rank[b.element.collection.id] ?? Int.max
+                return ra != rb ? ra < rb : a.offset < b.offset
+            }
+            .map(\.element)
+    }
+
+    /// Drag to reorder: moves tab `id` to the place of tab `targetId`. In a filtered
+    /// bar only the two tabs' collection is shown, and the others keep their order.
+    func moveTab(_ id: String, onto targetId: String) {
+        guard id != targetId,
+              let from = openTabs.firstIndex(where: { $0.id == id }),
+              let to = openTabs.firstIndex(where: { $0.id == targetId }) else { return }
+        openTabs.insert(openTabs.remove(at: from), at: to)
+    }
+
+    /// Drag to reorder the collection bar: moves collection `id` to `targetId`'s place.
+    /// Collections without open tabs keep their remembered place after the shown ones.
+    func moveTabCollection(_ id: String, onto targetId: String) {
+        var ids = tabCollections.map(\.collection.id)
+        guard id != targetId, let from = ids.firstIndex(of: id),
+              let to = ids.firstIndex(of: targetId) else { return }
+        ids.insert(ids.remove(at: from), at: to)
+        tabCollectionOrder = ids + tabCollectionOrder.filter { !ids.contains($0) }
     }
 
     /// The tabs the tab bar shows: all, or the filtered collection's while it has

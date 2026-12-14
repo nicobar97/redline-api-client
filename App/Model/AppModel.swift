@@ -54,6 +54,9 @@ final class AppModel {
     /// The collection whose tabs the tab bar shows (nil: all). Set from the collection
     /// bar; follows the active tab when a request of another collection opens.
     var tabCollectionFilter: String?
+    /// The collection bar's order, set by dragging its chips (collection ids). Collections
+    /// not in it follow, in sidebar order.
+    var tabCollectionOrder: [String] = []
     /// The tab last active in each collection, to return to it from the collection bar.
     @ObservationIgnored var lastActiveTabByCollection: [String: String] = [:]
     var pendingClose: PendingClose?
