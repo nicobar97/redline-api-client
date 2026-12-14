@@ -1433,3 +1433,36 @@ Remaining costs:
 - Both follow Settings ▸ Appearance ▸ Motion (Off: instant). App build
   succeeds. Not tried in the GUI: if the List rebuilds a row's background view
   rather than updating it, the sidebar fade may not show.
+
+### Response panel: tabs, the sent request, line numbers
+
+- User asks: improve the response panel's UX and UI the way common API
+  clients do (line numbers as an example), and let it show the request as
+  sent, recorded per request.
+- `SentRequest` (App/Model): taken in `execute` right after the request is
+  built (after variables, auth, signing), stored on `RequestRun.request`, in
+  memory only (it holds credentials). Both `send` and `sendDraft` get it. A
+  build failure has none ("Not sent" with the error). Sorted headers, body as
+  text or binary size, query items, `curl` with the real values.
+  `SensitiveValue` masks credential header and query values by name (exact
+  names plus token/secret/key/auth/session fragments) for display only.
+  `HTTPStatus` reason phrases and durations; `LineNumbers` counts `\n` code
+  units (CRLF-safe).
+- `ResponseView`: one glass bar with `GlassTabBar` (Body | Headers n |
+  Request), then the status pill ("200 OK"), time (sent time in its tooltip)
+  and size, then the tab's actions. Body: error banner, "no body", or the code
+  view with a line-number gutter beside a single `Text` (selection still spans
+  lines); Wrap lines (`redline.responseWrap`, off by default so numbers show)
+  hides the gutter; pretty/raw, copy, save to file. Headers: an aligned,
+  selectable table with copy menus and copy-all. Request: method + URL (final
+  URL on redirect), query parameters, headers, body; secret values masked
+  until the eye button (reset for each response); Copy as cURL, Copy URL.
+  Sending: a Cancel card over the dimmed previous response, or alone.
+- Kept: pretty toggle and its setting, copy body with toast, language badge,
+  error text, off-main rendering with the run guard and spinner, the rolling
+  status and time, the fade-in, the empty state, both host views.
+- Changed on purpose: the body no longer wraps by default (line numbers);
+  Wrap lines brings wrapping back.
+- Harness: 15 checks (snapshot, masking incl. query, phrases, durations, line
+  counts incl. CRLF). App build succeeds. Not tried in the GUI.
+- Next: find in the body (⌘F), a send history per request.

@@ -320,6 +320,8 @@ extension AppModel {
                                                     url: "", error: (error as? LocalizedError)?.errorDescription ?? String(describing: error)))
             return
         }
+        // Recorded for the response's Request tab: the request as built, sent now.
+        let sent = SentRequest(request)
         let allowInsecureHTTP = preferences.allowsInsecureHTTP
         let verifiesCertificates = preferences.verifiesCertificates
         executingKeys.insert(key)
@@ -327,14 +329,15 @@ extension AppModel {
             let result = await RequestExecutor.execute(request, allowInsecureHTTP: allowInsecureHTTP,
                                                        verifiesCertificates: verifiesCertificates)
             guard !Task.isCancelled else { return }
-            self?.finishExecution(key: key, statusKey: statusKey, result: result)
+            self?.finishExecution(key: key, statusKey: statusKey, result: result, request: sent)
         }
     }
 
-    private func finishExecution(key: String, statusKey: String, result: ExecutionResult) {
+    private func finishExecution(key: String, statusKey: String, result: ExecutionResult,
+                                 request: SentRequest? = nil) {
         executionTasks.removeValue(forKey: key)
         executingKeys.remove(key)
-        executionByRequest[key] = RequestRun(result: result)
+        executionByRequest[key] = RequestRun(result: result, request: request)
         lastStatusByOperation[statusKey] = result.statusCode
     }
 }

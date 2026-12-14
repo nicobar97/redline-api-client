@@ -84,6 +84,8 @@ extension AppModel {
     struct RequestRun: Identifiable {
         let id = UUID()
         let result: ExecutionResult
+        /// What was sent; nil when the request couldn't be built (`result.error`).
+        var request: SentRequest? = nil
     }
 
     struct FolderRef: Equatable { let collectionId: String; let folderId: String; let name: String }
