@@ -15,8 +15,11 @@ struct OpenTabsBar: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     GlassGroup {
                         HStack(spacing: DS.space1) {
-                            ForEach(model.visibleTabs(filtered: filtered)) { tab in
-                                TabChip(tab: tab).id(tab.id)
+                            let tabs = model.visibleTabs(filtered: filtered)
+                            ForEach(tabs) { tab in
+                                TabChip(tab: tab)
+                                    .sharedTabWidth(count: tabs.count, min: 140, max: 280)
+                                    .id(tab.id)
                             }
                         }
                         // Room for the glass edge and shadow inside the clip.
@@ -73,15 +76,16 @@ private struct TabChip: View {
                             .font(.system(.caption2, design: .monospaced).weight(.bold))
                             .foregroundStyle(DS.methodColor(method))
                     }
-                    Text(model.tabTitle(tab))
-                        .font(.caption)
+                    Text(model.tabLabel(tab))
+                        .font(.system(.caption, design: tab.isDraft ? .default : .monospaced))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .frame(maxWidth: 200)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     if isDirty { UnsavedDot() }
                 }
             }
             .buttonStyle(.plain)
+            .help("\(method) \(model.tabLabel(tab))" + (model.tabTitle(tab) == model.tabLabel(tab) ? "" : " · \(model.tabTitle(tab))"))
             Button {
                 model.requestCloseTab(tab.id)
             } label: {
@@ -132,11 +136,14 @@ struct CollectionTabsBar: View {
                                    count: model.openTabs.count, isActive: active == nil) {
                         model.showTabs(ofCollection: nil)
                     }
+                    .sharedTabWidth(count: collections.count + 1, min: 120, max: 320)
                     ForEach(collections, id: \.collection.id) { item in
                         CollectionChip(title: item.collection.name, systemImage: "shippingbox.fill",
                                        count: item.count, isActive: active == item.collection.id) {
                             model.showTabs(ofCollection: item.collection.id)
                         }
+                        .sharedTabWidth(count: collections.count + 1, min: 120, max: 320)
+                        .help(item.collection.name)
                         .contextMenu {
                             Button("Show Overview") { model.selectCollection(item.collection.id) }
                             Divider()
@@ -173,7 +180,7 @@ private struct CollectionChip: View {
                 .font(.caption)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .frame(maxWidth: 300)
+                .frame(maxWidth: .infinity, alignment: .leading)
             CountBubble(count: count)
         }
         .foregroundStyle(isActive ? .primary : .secondary)
@@ -185,5 +192,17 @@ private struct CollectionChip: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : .isButton)
         .accessibilityHint("Show this collection's tabs")
+    }
+}
+
+extension View {
+    /// Safari-style tab width: the bar's visible width shared by `count` tabs,
+    /// between `min` (past which the bar scrolls) and `max`.
+    func sharedTabWidth(count: Int, min minimum: CGFloat, max maximum: CGFloat) -> some View {
+        containerRelativeFrame(.horizontal) { length, _ in
+            let gaps = DS.space1 * CGFloat(Swift.max(count - 1, 0)) + DS.space1 * 2
+            let share = (length - gaps) / CGFloat(Swift.max(count, 1))
+            return Swift.min(Swift.max(share, minimum), maximum)
+        }
     }
 }

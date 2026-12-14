@@ -966,3 +966,14 @@ Remaining costs:
   after an emoji was colored at the wrong place. It now scans `Array(text.utf16)`.
 - The Body tab's raw schema view is highlighted too.
 - Light/dark snapshots checked, including emoji alignment.
+
+### Tabs share the bar's width; request tabs show the path
+
+- User request: collection and request tabs fill the bar and shrink as more open.
+- `View.sharedTabWidth(count:min:max:)`: `containerRelativeFrame` gives each tab
+  the bar's visible width divided by the tab count, clamped (requests 140–280 pt,
+  collections incl. All 120–320 pt). Past the minimum the bar scrolls.
+- Request tabs are labeled with the operation's path (`/pet`), not its summary:
+  `AppModel.tabLabel(_:)`; drafts keep their name. Method, path and summary are in
+  the tooltip; `tabTitle` stays for accessibility.
+- Width probe: 3 tabs → 280 pt each, 8 tabs at 900 pt → 140 pt. Build succeeds.

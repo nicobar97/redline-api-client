@@ -64,6 +64,17 @@ extension AppModel {
         }
     }
 
+    /// What a tab shows: the request's path (the summary is in its tooltip), or a
+    /// draft's name.
+    func tabLabel(_ tab: RequestTab) -> String {
+        switch tab.kind {
+        case .operation(let refId, _, _, let path):
+            return clientData.collections.first { $0.id == tab.collectionId }?.items.reference(withId: refId)?.path ?? path
+        case .draft(let id):
+            return workingDraft(id)?.name ?? "Draft"
+        }
+    }
+
     func tabMethod(_ tab: RequestTab) -> String {
         switch tab.kind {
         case .operation(_, _, let method, _): return method
