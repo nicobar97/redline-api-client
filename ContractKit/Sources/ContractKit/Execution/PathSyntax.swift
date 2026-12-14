@@ -4,11 +4,12 @@ import Foundation
 /// Both forms are recognized for runtime substitution; the contract itself is
 /// never rewritten — this is execution-time behavior only.
 public enum PathSyntax {
-    /// `{name}` tokens, in order of appearance (deduplicated).
+    /// `{name}` tokens, in order of appearance (deduplicated). `{{name}}` is a
+    /// variable placeholder, not a path parameter, and is skipped.
     public static func braceParameterNames(in path: String) -> [String] {
         var names: [String] = []
         var seen = Set<String>()
-        let pattern = #"\{([A-Za-z_][A-Za-z0-9_\-]*)\}"#
+        let pattern = #"(?<!\{)\{([A-Za-z_][A-Za-z0-9_\-]*)\}(?!\})"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
         let range = NSRange(path.startIndex..<path.endIndex, in: path)
         for match in regex.matches(in: path, range: range) {
@@ -59,6 +60,15 @@ public enum PathSyntax {
     /// match the prefix of `:idLong`).
     public static func replacingColonParameter(_ name: String, with value: String, in path: String) -> String {
         let pattern = ":\(NSRegularExpression.escapedPattern(for: name))(?![A-Za-z0-9_\\-])"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return path }
+        let range = NSRange(path.startIndex..<path.endIndex, in: path)
+        return regex.stringByReplacingMatches(in: path, range: range,
+                                              withTemplate: NSRegularExpression.escapedTemplate(for: value))
+    }
+
+    /// Replace `{name}` with a value, leaving `{{name}}` variable placeholders intact.
+    public static func replacingBraceParameter(_ name: String, with value: String, in path: String) -> String {
+        let pattern = "(?<!\\{)\\{\(NSRegularExpression.escapedPattern(for: name))\\}(?!\\})"
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return path }
         let range = NSRange(path.startIndex..<path.endIndex, in: path)
         return regex.stringByReplacingMatches(in: path, range: range,

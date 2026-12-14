@@ -117,7 +117,7 @@ public enum RequestBuilder {
             guard let value, !value.isEmpty else { throw BuildError.missingPathVariable(param.name) }
             let substituted = substitute(value, variables: inputs.variables)
             let encoded = substituted.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? substituted
-            path = path.replacingOccurrences(of: "{\(param.name)}", with: encoded)
+            path = PathSyntax.replacingBraceParameter(param.name, with: encoded, in: path)
             path = PathSyntax.replacingColonParameter(param.name, with: encoded, in: path)
         }
         // Undeclared {name} tokens (not in the spec's parameters list): runtime or variable.
@@ -127,7 +127,7 @@ public enum RequestBuilder {
             }
             let substituted = substitute(value, variables: inputs.variables)
             let encoded = substituted.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? substituted
-            path = path.replacingOccurrences(of: "{\(name)}", with: encoded)
+            path = PathSyntax.replacingBraceParameter(name, with: encoded, in: path)
         }
         // Postman-style :name tokens.
         for name in PathSyntax.colonParameterNames(in: path) {
