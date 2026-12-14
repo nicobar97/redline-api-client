@@ -3,23 +3,30 @@ import ContractKit
 
 /// Execution results — independent of the contract editor (brief §7).
 ///
-/// One glass bar in the manner of common API clients (Postman, Insomnia,
-/// Bruno): the tabs on the left — Body, Headers, and Request, which shows what
-/// was sent — the status, time and size on the right, then the tab's actions.
-/// The content sits on the window background.
+/// A glass bar in two rows. The first switches between the Response (the
+/// default, and where every new send lands) and the Request as it was sent,
+/// with the exchange's status, time and size on the right. The second belongs
+/// to that side: the response's Body | Headers tabs, or when the request was
+/// sent, each with its actions. The content sits on the window background.
 struct ResponseView: View {
     @Environment(AppModel.self) private var model
     @AppStorage(PreferenceKey.prettyResponses) private var pretty = true
     @AppStorage(PreferenceKey.responseWrap) private var wrap = false
+    @State private var side = Side.response
     @State private var tab = ResponseTab.body
     @State private var revealSecrets = false
     @State private var rendered: RenderedResponse?
     @State private var renderedRequest: RenderedResponse?
 
+    enum Side: String, CaseIterable, Identifiable {
+        case response = "Response"
+        case request = "Request"
+        var id: String { rawValue }
+    }
+
     enum ResponseTab: String, CaseIterable, Identifiable {
         case body = "Body"
         case headers = "Headers"
-        case request = "Request"
         var id: String { rawValue }
     }
 
@@ -30,10 +37,10 @@ struct ResponseView: View {
             header(run)
             Group {
                 if let run {
-                    switch tab {
-                    case .body: bodyTab(run)
-                    case .headers: headersTab(run.result)
-                    case .request: requestTab(run)
+                    switch (side, tab) {
+                    case (.request, _): requestTab(run)
+                    case (.response, .body): bodyTab(run)
+                    case (.response, .headers): headersTab(run.result)
                     }
                 } else if sending {
                     SendingView { cancel() }
@@ -59,8 +66,12 @@ struct ResponseView: View {
             .motion(value: sending)
         }
         .background(.background)
-        // Secret values show for one response at a time, never carried to the next.
-        .onChange(of: run?.id) { _, _ in revealSecrets = false }
+        // Secret values show for one response at a time, never carried to the next,
+        // and a new response always opens on the Response side.
+        .onChange(of: run?.id) { _, _ in
+            revealSecrets = false
+            side = .response
+        }
         // Parse, pretty-print and highlight once per (response, mode), off the main
         // thread. This used to run in `body`: JSON was parsed up to three times and
         // the whole body re-highlighted on every model change, i.e. every keystroke.
@@ -94,20 +105,36 @@ struct ResponseView: View {
     // MARK: Bar
 
     private func header(_ run: AppModel.RequestRun?) -> some View {
-        HStack(spacing: DS.space3) {
-            if let run {
-                GlassTabBar(selection: $tab, tabs: ResponseTab.allCases) { tab in
-                    tab == .headers && !run.result.headers.isEmpty
-                        ? "Headers \(run.result.headers.count)" : tab.rawValue
+        VStack(alignment: .leading, spacing: DS.space2) {
+            HStack(spacing: DS.space3) {
+                if let run {
+                    GlassTabBar(selection: $side, tabs: Side.allCases) { $0.rawValue }
+                        .controlSize(.small)
+                    Spacer(minLength: DS.space2)
+                    summary(run)
+                } else {
+                    Text("Response").font(.headline)
+                    Spacer()
                 }
-                .controlSize(.small)
-                Spacer(minLength: DS.space2)
-                summary(run)
-                Divider().frame(height: 14)
-                actions(run)
-            } else {
-                Text("Response").font(.headline)
-                Spacer()
+            }
+            if let run {
+                HStack(spacing: DS.space3) {
+                    switch side {
+                    case .response:
+                        SubTabBar(selection: $tab, tabs: ResponseTab.allCases) { tab in
+                            tab == .headers && !run.result.headers.isEmpty
+                                ? "Headers \(run.result.headers.count)" : tab.rawValue
+                        }
+                    case .request:
+                        Text(run.request.map { "Sent \($0.sentAt.formatted(date: .omitted, time: .standard))" }
+                             ?? "Not sent")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: DS.space2)
+                    actions(run)
+                }
+                .frame(minHeight: 22)
             }
         }
         .padding(.horizontal, DS.gutter)
@@ -143,8 +170,8 @@ struct ResponseView: View {
     /// The current tab's actions.
     @ViewBuilder private func actions(_ run: AppModel.RequestRun) -> some View {
         HStack(spacing: DS.space2) {
-            switch tab {
-            case .body:
+            switch (side, tab) {
+            case (.response, .body):
                 if let language = rendered?.language, !run.result.body.isEmpty {
                     LanguagePill(language: language)
                 }
@@ -161,13 +188,13 @@ struct ResponseView: View {
                 .disabled(run.result.body.isEmpty)
                 iconButton("square.and.arrow.down", "Save body to a file…") { saveBody(run.result) }
                     .disabled(run.result.body.isEmpty)
-            case .headers:
+            case (.response, .headers):
                 iconButton("doc.on.doc", "Copy all headers") {
                     Pasteboard.copy(run.result.headers.map { "\($0.name): \($0.value)" }.joined(separator: "\n"))
                     model.statusMessage = "Response headers copied"
                 }
                 .disabled(run.result.headers.isEmpty)
-            case .request:
+            case (.request, _):
                 if let sent = run.request {
                     iconButton(revealSecrets ? "eye.slash" : "eye",
                                revealSecrets ? "Hide secret values" : "Show secret values") {

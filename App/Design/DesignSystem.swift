@@ -136,6 +136,46 @@ private struct TabBubble: ViewModifier {
 /// A tab bar in Liquid Glass: one glass capsule holding the tabs, with a soft accent
 /// pill that slides to the selected one (in the manner of the macOS 26 segmented
 /// look in toolbars). Before macOS 26, a standard segmented picker.
+/// Second-level tabs under a `GlassTabBar` (the response's Body | Headers):
+/// plain text with an accent underline that slides to the selection, so it
+/// reads as part of the section above, not as a second switch.
+struct SubTabBar<Tab: Hashable & Identifiable>: View {
+    @Environment(\.accent) private var accent
+    @Binding var selection: Tab
+    let tabs: [Tab]
+    let title: (Tab) -> String
+    @Namespace private var underline
+
+    var body: some View {
+        HStack(spacing: DS.space4) {
+            ForEach(tabs) { tab in
+                let selected = tab == selection
+                Button {
+                    withMotion { selection = tab }
+                } label: {
+                    Text(title(tab))
+                        .font(.callout.weight(selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Color.primary : Color.secondary)
+                        .padding(.vertical, 3)
+                        .overlay(alignment: .bottom) {
+                            if selected {
+                                Capsule()
+                                    .fill(accent)
+                                    .frame(height: 2)
+                                    .offset(y: 3)
+                                    .matchedGeometryEffect(id: "underline", in: underline)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .fixedSize()
+    }
+}
+
 struct GlassTabBar<Tab: Hashable & Identifiable>: View {
     @Environment(\.accent) private var accent
     @Binding var selection: Tab

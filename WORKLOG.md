@@ -1547,3 +1547,13 @@ Remaining costs:
 - Checked on the wire: URLSession sends QUERY and COPY with their bodies
   (loopback listener). 9 new XCTest; 169 XCTest + 9 Swift Testing pass;
   harness passes; app build succeeds.
+
+### Response panel: Response | Request first
+
+- User: Body, Headers and Request in one tab bar mixed two subjects.
+- The bar is two rows. Row 1: a Response | Request switch, then the status,
+  time and size (they describe the exchange). Row 2: on Response, Body |
+  Headers as underline sub-tabs (`SubTabBar`, new in the design system) with
+  their actions; on Request, when it was sent, with reveal, Copy as cURL and
+  Copy URL. Every new response opens on Response. Nothing removed.
+- App build succeeds. Not tried in the GUI.
