@@ -60,8 +60,12 @@ private struct TabChip: View {
     let tab: AppModel.RequestTab
     @AppStorage(PreferenceKey.tabPreview) private var previewEnabled = true
     @AppStorage(PreferenceKey.tabPreviewDelay) private var previewDelay = TabPreviewDelay.standard.rawValue
+    @Environment(\.accent) private var accent
     @State private var hovering = false
-    @State private var showsPreview = false
+    /// Set by a click: no preview for this tab until the pointer leaves it, so
+    /// clicking through tabs never brings one up.
+    @State private var clicked = false
+    @State private var anchor = ScreenAnchor()
 
     private var isActive: Bool { model.activeTabId == tab.id }
     /// Operation tabs with unsaved Overlay edits count too (previously only drafts did).
@@ -71,7 +75,7 @@ private struct TabChip: View {
         let method = model.tabMethod(tab)
         HStack(spacing: DS.space2) {
             Button {
-                model.activateTab(tab)
+                select()
             } label: {
                 HStack(spacing: DS.space2) {
                     if tab.isDraft {
@@ -113,22 +117,28 @@ private struct TabChip: View {
         .contentShape(Capsule())
         // The whole bubble selects the tab, not just its label; the close button
         // inside still wins for its own area.
-        .onTapGesture { showsPreview = false; model.activateTab(tab) }
+        .onTapGesture { select() }
         // Hover a moment for a preview card: the full path and summary, readable
-        // even when the tab is narrow. On/off and the delay are in Settings.
-        .onHover { hovering = $0; if !$0 { showsPreview = false } }
+        // even when the tab is narrow. On/off and the delay are in Settings. It is
+        // a mouse-transparent panel, not a popover, so it never takes a click.
+        .background(ScreenAnchorReader(anchor: anchor))
+        .onHover { inside in
+            hovering = inside
+            if !inside { clicked = false; hidePreview() }
+        }
         .task(id: hovering) {
-            guard hovering, previewEnabled else { return }
-            try? await Task.sleep(for: .milliseconds(TabPreviewDelay(rawValue: previewDelay)?.rawValue
-                                                     ?? TabPreviewDelay.standard.rawValue))
-            if !Task.isCancelled, hovering, previewEnabled { showsPreview = true }
+            guard hovering, previewEnabled, !clicked else { return }
+            if !TabPreviewPanel.shared.isWarm {
+                try? await Task.sleep(for: .milliseconds(TabPreviewDelay(rawValue: previewDelay)?.rawValue
+                                                         ?? TabPreviewDelay.standard.rawValue))
+            }
+            guard !Task.isCancelled, hovering, previewEnabled, !clicked else { return }
+            showPreview()
         }
-        .onChange(of: previewEnabled) { _, on in if !on { showsPreview = false } }
-        .popover(isPresented: $showsPreview, arrowEdge: .bottom) {
-            TabPreview(tab: tab)
-        }
+        .onChange(of: previewEnabled) { _, on in if !on { hidePreview() } }
         // Dragging reorders the tabs: the card would hang over the moving chips.
-        .onChange(of: model.openTabs.map(\.id)) { _, _ in showsPreview = false; hovering = false }
+        .onChange(of: model.openTabs.map(\.id)) { _, _ in hidePreview(); hovering = false }
+        .onDisappear { hidePreview() }
         .contextMenu {
             Button("Close") { model.requestCloseTab(tab.id) }
             Button("Close Others") { model.requestCloseOthers(tab.id) }
@@ -138,6 +148,20 @@ private struct TabChip: View {
                 Button("Save") { model.save(key: tab.id) }
             }
         }
+    }
+
+    private func showPreview() {
+        guard let rect = anchor.screenRect, let window = anchor.view?.window else { return }
+        TabPreviewPanel.shared.show(TabPreview(tab: tab).environment(model).appAccent(accent),
+                                    below: rect, in: window, owner: tab.id)
+    }
+
+    private func hidePreview() { TabPreviewPanel.shared.hide(owner: tab.id) }
+
+    private func select() {
+        clicked = true
+        hidePreview()
+        model.activateTab(tab)
     }
 }
 

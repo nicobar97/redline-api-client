@@ -1290,3 +1290,21 @@ Remaining costs:
 - Not done: Sparkle stays universal (thinning it means re-signing its XPC
   services and helper app); the icon PNGs are already 8-bit, shrinking them
   further is lossy.
+
+### Tab bar: fast clicks no longer swallowed by the hover preview
+
+- User report: clicking quickly through request tabs is blocked by an animation.
+- Cause (from the code; not reproduced in the GUI): the hover preview was a
+  SwiftUI `.popover`. With a 200 ms delay one was open almost every time the user
+  clicked another tab, and a click outside an open popover only closes it (with
+  its fade-out), so the click never reached the tab.
+- The preview is now `TabPreviewPanel`: a borderless, non-activating child panel
+  with `ignoresMouseEvents`, under the tab (position from the chip's NSView via
+  `ScreenAnchor`). On macOS 26 it is an `NSGlassEffectView`, before that the
+  popover material. It can't receive clicks, so it can't eat one.
+- A click hides the preview and suppresses it on that tab until the pointer
+  leaves (both the label button and the chip go through `select()`). Moving from
+  one previewed tab to the next shows the next at once, like tooltips (`isWarm`:
+  one is showing, or one hid less than 0.4 s ago).
+- App build succeeds. Not tried in the GUI: the glass look of the panel and the
+  feel of the warm hand-off are unverified.
