@@ -96,6 +96,9 @@ private struct TabChip: View {
         .padding(.vertical, 5)
         .tabBubble(active: isActive)
         .contentShape(Capsule())
+        // The whole bubble selects the tab, not just its label; the close button
+        // inside still wins for its own area.
+        .onTapGesture { model.activateTab(tab) }
         .contextMenu {
             Button("Close") { model.requestCloseTab(tab.id) }
             Button("Close Others") { model.requestCloseOthers(tab.id) }

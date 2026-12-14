@@ -609,3 +609,7 @@ line breaks.
   capsules are a soft fill.
 - Build succeeds. Glass can't be captured offscreen, so the look is unchecked until
   it's seen on screen.
+- Follow-up (user report): a tab switched only when you clicked its text, because the
+  bubble's padding was outside the select button. The whole capsule now takes the
+  click (`contentShape(Capsule())` + `onTapGesture`). The close button still handles
+  its own clicks.
