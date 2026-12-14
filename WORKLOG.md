@@ -503,3 +503,10 @@ line breaks.
     inherited `Bearer {{token}}` resolved.
 - The paste recognizer rejects partial and garbage input.
 - Not tried in the GUI.
+
+### Session — Double-click expands/collapses sidebar collections and folders
+
+- Collection and folder rows toggle open or closed on double-click, as in Finder. The
+  handler is a simultaneous `TapGesture(count: 2)`, so a single click still selects
+  through the `List`.
+- Not tried in the GUI.

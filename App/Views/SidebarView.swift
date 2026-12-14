@@ -157,6 +157,14 @@ struct SidebarView<AddMenu: View>: View {
     }
 }
 
+private extension View {
+    /// Double-click toggles a collection/folder row, like Finder's outline view.
+    /// Simultaneous, so the single click still reaches List selection.
+    func toggleExpansionOnDoubleClick(_ toggle: @escaping () -> Void) -> some View {
+        simultaneousGesture(TapGesture(count: 2).onEnded(toggle))
+    }
+}
+
 /// List selection tags for collection header rows.
 private enum SidebarTag {
     private static let prefix = "collection:"
@@ -252,6 +260,7 @@ private struct CollectionRows: View {
             }
             .padding(.vertical, DS.space1)
             .contentShape(Rectangle())
+            .toggleExpansionOnDoubleClick { model.setExpanded(collection.id, !model.isExpanded(collection.id)) }
             .tag(SidebarTag.collection(collection.id))
             .accessibilityLabel("Collection \(collection.name)")
             .sidebarDropTarget(collectionId: collection.id, folderId: nil)
@@ -346,6 +355,7 @@ private struct FolderRows: View {
             .padding(.vertical, 1)
             .padding(.leading, CGFloat(depth) * DS.space3)
             .contentShape(Rectangle())
+            .toggleExpansionOnDoubleClick { model.setExpanded(folder.id, !model.isExpanded(folder.id)) }
             .accessibilityLabel("Folder \(folder.name)")
             .draggable(SidebarDragPayload(kind: .folder, collectionId: collectionId, itemId: folder.id))
             .sidebarDropTarget(collectionId: collectionId, folderId: folder.id)
