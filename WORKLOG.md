@@ -1218,3 +1218,26 @@ Remaining costs:
   moved under a "Responses" header, as a switch.
 - Checked by rendering the pane offscreen, light and dark, on and off. App build
   succeeds, harness passes. Not tried in the GUI.
+
+### Toolbar flicker
+
+- User report: the toolbar (+, environment, sync…) flickers, while moving the window
+  and sometimes with nothing happening.
+- Likely causes found in the code (not reproduced; the app wasn't run):
+  - Both toolbars were built from bodies that re-run often. `MainToolbar` read
+    `model.clientData` (environments), and `clientData` changes on every poll stamp,
+    tab move, expand/collapse or rename. Its `ContentView` root also read
+    `projection` for the subtitle. The sidebar's + item was attached to the list,
+    whose body reads the whole collection tree. Each re-run re-diffs the toolbar
+    items and AppKit re-lays out their glass.
+  - Every background poll toggled `isSyncing`, which swapped the Sync item between
+    a Label and a ProgressView: a size change of the whole glass group, once a
+    minute for collections with polling on.
+- Fix: `MainToolbar` reads nothing; each item is its own view reading only what it
+  shows. Sync keeps one label and spins its icon (`symbolEffect(.rotate)`). The
+  window title and subtitle moved to `DetailColumn`. `SidebarView` is now a shell
+  (toolbar +, search, column width) over a private `SidebarList` with the rows and
+  dialogs.
+- Flicker during a window drag may partly be the system's Liquid Glass; if a Finder
+  window's toolbar shimmers the same way, that part isn't the app's.
+- App build succeeds. Not tried in the GUI.

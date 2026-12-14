@@ -35,8 +35,6 @@ struct ContentView: View {
             Text("One or more requests have unsaved changes. Save them, or discard the edits.")
         }
         .toolbar { MainToolbar() }
-        .navigationTitle(model.currentCollection?.name ?? "Redline")
-        .navigationSubtitle(model.projection.map { "\($0.operations.count) operations · OpenAPI \($0.openapiVersion)" } ?? "OpenAPI-first API client")
         .overlay(alignment: .bottom) { StatusToast() }
         .fileImporter(isPresented: $showFileImporter,
                       allowedContentTypes: [UTType.json, UTType.yaml, UTType.plainText],
@@ -144,6 +142,10 @@ private struct DetailColumn: View {
             }
             detailContent
         }
+        // Here, not on the window's root: this column already re-renders with the
+        // selection, and the root (which also builds the toolbar) then doesn't.
+        .navigationTitle(model.currentCollection?.name ?? "Redline")
+        .navigationSubtitle(model.projection.map { "\($0.operations.count) operations · OpenAPI \($0.openapiVersion)" } ?? "OpenAPI-first API client")
         // Without the bar there's nothing to pick a collection with: show all tabs.
         .onChange(of: showsCollectionBar) { _, shows in
             if !shows { model.tabCollectionFilter = nil }
@@ -175,9 +177,12 @@ private struct DetailColumn: View {
 }
 
 /// Main-window toolbar: environment switcher, sync, diagnostics, export.
+///
+/// Its body reads nothing from the model: each item is its own view that reads only
+/// what it shows. A model read here would re-evaluate the whole toolbar on every
+/// change to it (`clientData` changes on each poll, tab move or rename), and
+/// AppKit re-lays out the glass items each time, which shows as a flicker.
 private struct MainToolbar: ToolbarContent {
-    @Environment(AppModel.self) private var model
-
     /// The environment's name for the toolbar, at most 24 characters.
     static func shortName(_ name: String?) -> String {
         guard let name, !name.isEmpty else { return "No Environment" }
@@ -186,62 +191,89 @@ private struct MainToolbar: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItemGroup {
-            Menu {
-                Button("No Environment") { model.setActiveEnvironment(nil) }
-                if !model.clientData.environments.isEmpty { Divider() }
-                Picker("Environment", selection: Binding(
-                    get: { model.clientData.activeEnvironmentId },
-                    set: { model.setActiveEnvironment($0) })) {
-                    ForEach(model.clientData.environments) { env in
-                        Text(env.name).tag(Optional(env.id))
-                    }
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
-                Divider()
-                SettingsLink { Text("Manage Environments…") }
-            } label: {
-                // The name is shown, so the item's glass capsule grows or shrinks
-                // with it. Very long names are cut; the tooltip has the full one.
-                Label(Self.shortName(model.activeEnvironment?.name), systemImage: "slider.horizontal.3")
-                    .labelStyle(.titleAndIcon)
-            }
-            .fixedSize()
-            .help("Active environment for {{variables}}: \(model.activeEnvironment?.name ?? "none")")
-
-            Button {
-                Task { await model.syncCurrentSource() }
-            } label: {
-                // Spinner lives inside the button so it stays within the glass toolbar.
-                if model.isSyncing {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Label("Sync", systemImage: "arrow.triangle.2.circlepath")
-                }
-            }
-            .disabled(model.currentSource?.remoteURL == nil || model.isSyncing)
-            .help("Sync remote source (⌘⇧R)")
-
-            Button {
-                model.showDiagnostics = true
-            } label: {
-                Label("Diagnostics", systemImage: model.diagnosticCount > 0 ? "exclamationmark.triangle.fill" : "checkmark.seal")
-                    .overlay(alignment: .topTrailing) {
-                        if model.diagnosticCount > 0 {
-                            Text("\(model.diagnosticCount)")
-                                .font(.caption2.bold())
-                                .foregroundStyle(.white)
-                                .padding(DS.space1)
-                                .background(.red, in: Circle())
-                                .offset(x: 8, y: -8)
-                        }
-                    }
-            }
-            .tint(model.diagnosticCount > 0 ? .orange : nil)
-            .help("Overlay and projection diagnostics")
-
-            ExportMenu(model: model, sourceId: model.selectedSourceId)
+            EnvironmentToolbarMenu()
+            SyncToolbarButton()
+            DiagnosticsToolbarButton()
+            ExportToolbarMenu()
         }
+    }
+}
+
+private struct EnvironmentToolbarMenu: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Menu {
+            Button("No Environment") { model.setActiveEnvironment(nil) }
+            if !model.clientData.environments.isEmpty { Divider() }
+            Picker("Environment", selection: Binding(
+                get: { model.clientData.activeEnvironmentId },
+                set: { model.setActiveEnvironment($0) })) {
+                ForEach(model.clientData.environments) { env in
+                    Text(env.name).tag(Optional(env.id))
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+            Divider()
+            SettingsLink { Text("Manage Environments…") }
+        } label: {
+            // The name is shown, so the item's glass capsule grows or shrinks
+            // with it. Very long names are cut; the tooltip has the full one.
+            Label(MainToolbar.shortName(model.activeEnvironment?.name), systemImage: "slider.horizontal.3")
+                .labelStyle(.titleAndIcon)
+        }
+        .fixedSize()
+        .help("Active environment for {{variables}}: \(model.activeEnvironment?.name ?? "none")")
+    }
+}
+
+private struct SyncToolbarButton: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button {
+            Task { await model.syncCurrentSource() }
+        } label: {
+            // Always the same label, its icon spinning while a sync runs: swapping in
+            // a ProgressView resized the item (and the glass group) on every poll.
+            Label("Sync", systemImage: "arrow.triangle.2.circlepath")
+                .symbolEffect(.rotate, options: .repeating, isActive: model.isSyncing)
+        }
+        .disabled(model.currentSource?.remoteURL == nil || model.isSyncing)
+        .help("Sync remote source (⌘⇧R)")
+    }
+}
+
+private struct DiagnosticsToolbarButton: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button {
+            model.showDiagnostics = true
+        } label: {
+            Label("Diagnostics", systemImage: model.diagnosticCount > 0 ? "exclamationmark.triangle.fill" : "checkmark.seal")
+                .overlay(alignment: .topTrailing) {
+                    if model.diagnosticCount > 0 {
+                        Text("\(model.diagnosticCount)")
+                            .font(.caption2.bold())
+                            .foregroundStyle(.white)
+                            .padding(DS.space1)
+                            .background(.red, in: Circle())
+                            .offset(x: 8, y: -8)
+                    }
+                }
+        }
+        .tint(model.diagnosticCount > 0 ? .orange : nil)
+        .help("Overlay and projection diagnostics")
+    }
+}
+
+private struct ExportToolbarMenu: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        ExportMenu(model: model, sourceId: model.selectedSourceId)
     }
 }
 

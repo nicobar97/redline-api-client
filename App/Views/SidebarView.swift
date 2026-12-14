@@ -14,14 +14,32 @@ struct SidebarDragPayload: Codable, Transferable {
     }
 }
 
+/// The sidebar column: its toolbar (+), the search field and its width. It reads
+/// nothing from the model, so the list's frequent re-renders (any collection
+/// change) don't re-evaluate the toolbar, which made its glass items flicker.
+struct SidebarView<AddMenu: View>: View {
+    @ViewBuilder let addMenu: () -> AddMenu
+    @State private var searchText = ""
+
+    var body: some View {
+        SidebarList(searchText: searchText)
+            .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    AddMenuButton(content: addMenu)
+                }
+            }
+            .searchable(text: $searchText, placement: .sidebar, prompt: "Filter requests")
+            .navigationSplitViewColumnWidth(min: 240, ideal: 300, max: 480)
+    }
+}
+
 /// Native sidebar: a flat `List` of tagged rows (native selection, keyboard nav,
 /// resize). Collections/folders expand via chevron buttons; every row is its own
 /// List row so selection never tints a subtree. All dialogs live here, outside
 /// the recycled rows.
-struct SidebarView<AddMenu: View>: View {
+private struct SidebarList: View {
     @Environment(AppModel.self) private var model
-    @ViewBuilder let addMenu: () -> AddMenu
-    @State private var searchText = ""
+    let searchText: String
     @State private var renameText = ""
     @State private var newFolderName = ""
 
@@ -71,13 +89,6 @@ struct SidebarView<AddMenu: View>: View {
             }
         }
         .listStyle(.sidebar)
-        .toolbar {
-            ToolbarItem(placement: .navigation) {
-                AddMenuButton(content: addMenu)
-            }
-        }
-        .searchable(text: $searchText, placement: .sidebar, prompt: "Filter requests")
-        .navigationSplitViewColumnWidth(min: 240, ideal: 300, max: 480)
         .onChange(of: model.uiRename) { _, target in
             switch target {
             case .collection(let id):
