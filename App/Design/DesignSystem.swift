@@ -64,6 +64,20 @@ extension View {
         }
     }
 
+    /// Safari-style tab bubble: a Liquid Glass capsule, tinted with the accent when
+    /// active. Before macOS 26, a soft capsule fill.
+    @ViewBuilder
+    func tabBubble(active: Bool) -> some View {
+        if #available(macOS 26.0, *) {
+            self.glassEffect(active ? .regular.tint(.accentColor.opacity(0.35)).interactive()
+                                    : .regular.interactive(),
+                             in: .capsule)
+        } else {
+            self.background(active ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.06),
+                            in: Capsule())
+        }
+    }
+
     /// Grouped content card: interactive Liquid Glass with consistent padding.
     func contentCard() -> some View {
         self
@@ -78,6 +92,21 @@ extension View {
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.secondary)
             .textCase(nil)
+    }
+}
+
+/// Groups glass shapes so neighbouring bubbles blend and morph together
+/// (`GlassEffectContainer` on macOS 26; a plain container before).
+struct GlassGroup<Content: View>: View {
+    var spacing: CGFloat = DS.space1
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing, content: content)
+        } else {
+            content()
+        }
     }
 }
 

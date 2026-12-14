@@ -31,7 +31,6 @@ struct OperationDetailView: View {
                     requestLine
                     urlLine
                 }
-                .glassPanel(cornerRadius: 0, interactive: false)
                 Divider()
                 Picker("", selection: $tab) {
                     ForEach(EditorTab.allCases) { Text($0.rawValue).tag($0) }

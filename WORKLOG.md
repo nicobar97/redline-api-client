@@ -596,3 +596,16 @@ line breaks.
     sidebar width + 600, 900 pt with the default sidebar.
 - Probe after the fix: the content minimum is 900 pt, and the render at that width
   shows the sidebar's left edge and the Send button.
+
+### Tabs as Liquid Glass bubbles; no white slabs over the editor
+
+- The open-tabs bar and the request header (name + URL) were full-width
+  `glassPanel(cornerRadius: 0)` slabs. Over dark content they read as a whitish
+  band. Both now sit on the window background, with a divider below.
+- Each tab is a Safari-style capsule (`View.tabBubble(active:)`), using interactive
+  Liquid Glass on macOS 26. The active tab is tinted with the accent and uses primary
+  text; inactive tabs use secondary text. The tabs sit in a `GlassGroup`
+  (`GlassEffectContainer`), so neighbouring bubbles blend. Before macOS 26 the
+  capsules are a soft fill.
+- Build succeeds. Glass can't be captured offscreen, so the look is unchecked until
+  it's seen on screen.

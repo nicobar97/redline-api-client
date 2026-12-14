@@ -27,7 +27,6 @@ struct DraftEditorView: View {
                     requestLine
                     urlLine
                 }
-                .glassPanel(cornerRadius: 0, interactive: false)
                 Divider()
                 Picker("", selection: $tab) {
                     ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }

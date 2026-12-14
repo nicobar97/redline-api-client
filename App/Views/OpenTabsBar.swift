@@ -11,12 +11,16 @@ struct OpenTabsBar: View {
         HStack(spacing: DS.space2) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: DS.space1) {
-                        ForEach(model.openTabs) { tab in
-                            TabChip(tab: tab).id(tab.id)
+                    GlassGroup {
+                        HStack(spacing: DS.space1) {
+                            ForEach(model.openTabs) { tab in
+                                TabChip(tab: tab).id(tab.id)
+                            }
                         }
+                        // Room for the glass edge and shadow inside the clip.
+                        .padding(.horizontal, DS.space1)
+                        .padding(.vertical, 3)
                     }
-                    .padding(.horizontal, DS.space1)
                 }
                 .onChange(of: model.activeTabId) { _, id in
                     guard let id else { return }
@@ -38,8 +42,8 @@ struct OpenTabsBar: View {
             .help("Tab actions")
         }
         .padding(.horizontal, DS.gutter)
-        .padding(.vertical, DS.space2)
-        .glassPanel(cornerRadius: 0, interactive: false)
+        .padding(.vertical, DS.space1)
+        .overlay(alignment: .bottom) { Divider() }
     }
 }
 
@@ -87,11 +91,11 @@ private struct TabChip: View {
             .help("Close tab")
             .accessibilityLabel("Close \(model.tabTitle(tab))")
         }
-        .padding(.horizontal, DS.space2)
-        .padding(.vertical, DS.space1)
-        .background(isActive ? Color.accentColor.opacity(0.18) : Color.clear,
-                    in: RoundedRectangle(cornerRadius: DS.cornerSmall))
-        .contentShape(RoundedRectangle(cornerRadius: DS.cornerSmall))
+        .foregroundStyle(isActive ? .primary : .secondary)
+        .padding(.horizontal, DS.space3)
+        .padding(.vertical, 5)
+        .tabBubble(active: isActive)
+        .contentShape(Capsule())
         .contextMenu {
             Button("Close") { model.requestCloseTab(tab.id) }
             Button("Close Others") { model.requestCloseOthers(tab.id) }
