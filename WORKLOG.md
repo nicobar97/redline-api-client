@@ -1193,3 +1193,10 @@ Remaining costs:
 - 17 harness checks (typing, renaming, declared vs added, section edits/adds/removes,
   encoding round-trip, fragment, save keeps each once); all pass. App build succeeds.
   Not tried in the GUI.
+
+### Tab preview: no footer, 200 ms
+
+- User feedback: the collection name and the last-response line meant nothing in the
+  preview; removed both (and the divider). It keeps the method and path, the summary,
+  an unsaved URL, and "Unsaved changes". `RequestRun.finishedAt` went with it.
+- Hover delay 600 → 200 ms (user's choice). App build succeeds.

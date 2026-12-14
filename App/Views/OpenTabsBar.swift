@@ -115,7 +115,7 @@ private struct TabChip: View {
         .onHover { hovering = $0; if !$0 { showsPreview = false } }
         .task(id: hovering) {
             guard hovering else { return }
-            try? await Task.sleep(for: .milliseconds(600))
+            try? await Task.sleep(for: .milliseconds(200))
             if !Task.isCancelled, hovering { showsPreview = true }
         }
         .popover(isPresented: $showsPreview, arrowEdge: .bottom) {
@@ -164,19 +164,6 @@ private struct TabPreview: View {
                     .lineLimit(2)
                     .truncationMode(.middle)
             }
-            Divider()
-            if let collection {
-                Label(collection, systemImage: "shippingbox")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            if let run = model.executionByRequest[tab.id] {
-                lastResponse(run)
-            } else {
-                Label("Not sent yet", systemImage: "paperplane")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
             if model.isDirty(tab.id) {
                 Label("Unsaved changes", systemImage: "circle.fill")
                     .font(.caption)
@@ -187,34 +174,10 @@ private struct TabPreview: View {
         .frame(width: 300, alignment: .leading)
     }
 
-    private var collection: String? {
-        model.clientData.collections.first { $0.id == tab.collectionId }?.name
-    }
-
     /// A draft's URL, or an operation's unsaved URL edit: what Send would call.
     private var draftURL: String? {
         if case .draft(let id) = tab.kind { return model.workingDraft(id)?.url }
         return model.edits(for: tab.id).url
-    }
-
-    @ViewBuilder
-    private func lastResponse(_ run: AppModel.RequestRun) -> some View {
-        let result = run.result
-        HStack(spacing: DS.space2) {
-            if let error = result.error {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
-                    .lineLimit(2)
-            } else {
-                Badge("\(result.statusCode)", DS.statusColor(result.statusCode))
-                Text("\(Int(result.duration * 1000)) ms · \(ByteCountFormatter.string(fromByteCount: Int64(result.body.count), countStyle: .file))")
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-            Text(run.finishedAt, format: .relative(presentation: .named))
-                .foregroundStyle(.tertiary)
-        }
-        .font(.caption)
     }
 }
 
