@@ -1171,3 +1171,25 @@ Remaining costs:
 - App build succeeds. Offscreen snapshots can't render the glass pill and clipped the
   card, so the layout is only checked in parts; not tried in the GUI (whether the
   popover takes focus from the editor is untested).
+
+### Query parameters typed in the URL show in the Query section
+
+- User request: a query parameter typed in the request's URL should appear in the
+  Query params section.
+- Before, a query typed in the URL lived only in the URL edit until ⌘S; the section
+  didn't show it, and editing the section while the URL was edited didn't reach the
+  URL (Send uses the edited URL as typed).
+- `mutateEdits(for:operation:)` keeps the two in step, used by the editor and the
+  parameter cards:
+  - URL → section: each name in the URL sets a declared parameter's value (left
+    unedited when it is the example or default the URL already showed) or an added
+    one; added ones the URL stops naming are removed (so typing `?li`→`?lim` renames,
+    not accumulates). Declared ones stay, they are the contract's. Values that are
+    still what their `{{variable}}` text resolves to keep that text (rule 8).
+  - Section → URL, only while there is a URL edit: the changed parameters are
+    rewritten in the URL's query (in place, appended, or dropped, percent-encoding
+    `% & # + space`); the rest of the text stays as typed. Without a URL edit the URL
+    is already built from the parameters.
+- 17 harness checks (typing, renaming, declared vs added, section edits/adds/removes,
+  encoding round-trip, fragment, save keeps each once); all pass. App build succeeds.
+  Not tried in the GUI.

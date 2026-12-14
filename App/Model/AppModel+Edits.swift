@@ -13,6 +13,104 @@ extension AppModel {
         pendingEdits[key] = edits.isEmpty ? nil : edits
     }
 
+    /// An edit to an operation's request that keeps the URL field and the Query
+    /// section in step. Typing in the URL sets the query parameters it names (a
+    /// declared one's value, or an added one), and drops added ones it no longer
+    /// names. Editing the Query section, while the URL is edited, rewrites the
+    /// URL's query string to match. Without a URL edit the URL is already built
+    /// from the parameters.
+    func mutateEdits(for key: String, operation op: ApiOperation, _ mutate: (inout RequestEdits) -> Void) {
+        let before = edits(for: key)
+        var edits = before
+        mutate(&edits)
+        if edits.url != before.url {
+            if let url = edits.url {
+                syncQuery(fromURL: url, previousURL: before.url ?? previewURL(for: op), op: op, into: &edits)
+            }
+        } else if let url = edits.url {
+            let old = sectionQuery(before, op: op), new = sectionQuery(edits, op: op)
+            if old != new { edits.url = Self.rewritingQuery(of: url, from: old, to: new) }
+        }
+        pendingEdits[key] = edits.isEmpty ? nil : edits
+    }
+
+    /// The query values the Query section shows, by name.
+    private func sectionQuery(_ edits: RequestEdits, op: ApiOperation) -> [String: String] {
+        var query: [String: String] = [:]
+        for param in op.parameters where param.location == "query" && !edits.removedParameters.contains(param.id) {
+            query[param.name] = edits.parameterValues["query:\(param.name)"]
+                ?? param.example.flatMap(RequestBuilder.stringify) ?? ""
+        }
+        for (name, value) in edits.addedQuery { query[name] = value }
+        return query
+    }
+
+    private func syncQuery(fromURL url: String, previousURL: String, op: ApiOperation, into edits: inout RequestEdits) {
+        let items = RequestURLParts.parse(url).query.filter { !$0.name.isEmpty }
+        let runtimeQuery = runtime(for: op).queryParameters
+        for item in items {
+            let declared = op.parameters.first { $0.location == "query" && $0.name == item.name }
+            let committed = declared?.example.flatMap(RequestBuilder.stringify)
+            // The URL field shows {{variables}} resolved: a value that is still what
+            // the parameter's raw text resolves to keeps the raw text (rule 8).
+            let raw = edits.parameterValues["query:\(item.name)"] ?? edits.addedQuery[item.name]
+                ?? runtimeQuery[item.name] ?? committed
+            let value = raw.flatMap { RequestBuilder.substitute($0, variables: activeVariables) == item.value ? $0 : nil }
+                ?? item.value
+            if let declared {
+                // What the URL shows when the parameter isn't edited: its example, else its default.
+                let shown = committed ?? declared.schema?["default"].flatMap(RequestBuilder.stringify) ?? ""
+                edits.parameterValues["query:\(item.name)"] = value == shown ? nil : value
+            } else {
+                edits.addedQuery[item.name] = value
+            }
+        }
+        // Added parameters the URL named before and no longer does were removed in it.
+        // Declared ones stay: they are the contract's, and keep their card.
+        let named = Set(items.map(\.name))
+        for item in RequestURLParts.parse(previousURL).query where !named.contains(item.name) {
+            edits.addedQuery.removeValue(forKey: item.name)
+        }
+    }
+
+    /// `url` with the query parameters that changed between `old` and `new`
+    /// rewritten: a changed value replaced in place, a new one appended, a removed
+    /// one dropped. Every other part of the text is kept as typed.
+    static func rewritingQuery(of url: String, from old: [String: String], to new: [String: String]) -> String {
+        let changed = Set(old.keys).union(new.keys).filter { old[$0] != new[$0] }
+        guard !changed.isEmpty else { return url }
+        var head = url, fragment = ""
+        if let hash = head.firstIndex(of: "#") { fragment = String(head[hash...]); head = String(head[..<hash]) }
+        var pairs: [String] = []
+        if let mark = head.firstIndex(of: "?") {
+            pairs = head[head.index(after: mark)...].split(separator: "&", omittingEmptySubsequences: false).map(String.init)
+            head = String(head[..<mark])
+        }
+        func name(of pair: String) -> String {
+            let raw = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+            return raw.replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? raw
+        }
+        func encode(_ text: String) -> String {
+            text.replacingOccurrences(of: "%", with: "%25").replacingOccurrences(of: "&", with: "%26")
+                .replacingOccurrences(of: "#", with: "%23").replacingOccurrences(of: "+", with: "%2B")
+                .replacingOccurrences(of: " ", with: "%20")
+        }
+        var written = Set<String>()
+        var result: [String] = []
+        for pair in pairs {
+            let pairName = name(of: pair)
+            guard changed.contains(pairName) else { result.append(pair); continue }
+            guard let value = new[pairName], !written.contains(pairName) else { continue }
+            result.append(encode(pairName) + "=" + encode(value))
+            written.insert(pairName)
+        }
+        for pairName in changed.sorted() where !written.contains(pairName) {
+            if let value = new[pairName] { result.append(encode(pairName) + "=" + encode(value)) }
+        }
+        result.removeAll(where: \.isEmpty)
+        return head + (result.isEmpty ? "" : "?" + result.joined(separator: "&")) + fragment
+    }
+
     /// Drops unsaved edits for a request key: Overlay edits, and for drafts the
     /// working copy (persisted drafts revert; transient drafts are discarded).
     func discardEdits(for key: String) {

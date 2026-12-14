@@ -19,7 +19,7 @@ struct ParameterCard: View {
         Binding {
             model.edits(for: requestKey).parameterValues[paramKey] ?? committed
         } set: { newValue in
-            model.mutateEdits(for: requestKey) {
+            model.mutateEdits(for: requestKey, operation: operation) {
                 $0.parameterValues[paramKey] = newValue == committed ? nil : newValue
             }
         }

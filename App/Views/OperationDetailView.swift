@@ -433,7 +433,7 @@ struct OperationDetailView: View {
     private var edits: AppModel.RequestEdits { model.edits(for: requestKey) }
 
     private func mutateEdits(_ mutate: (inout AppModel.RequestEdits) -> Void) {
-        model.mutateEdits(for: requestKey, mutate)
+        model.mutateEdits(for: requestKey, operation: operation, mutate)
     }
 
     private var descriptionBinding: Binding<String> {
