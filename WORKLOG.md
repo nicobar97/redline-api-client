@@ -1366,3 +1366,18 @@ Remaining costs:
 - Harness: 13 checks on the flattening (order, depth, parent folder, counts,
   collapse, default-open, search). App build succeeds. The gain is unmeasured:
   not tried in the GUI.
+
+### Sidebar: clicking a request opens it again; double-click animates
+
+- User report after the sidebar flattening (51649a3): clicking a request in the
+  sidebar no longer opens it, and double-clicking a folder opens or closes it
+  without the animation.
+- Cause (from the code, not reproduced in the GUI): with one row per `ForEach`
+  element, the List selects by the `ForEach` id. Request rows had the id
+  `request:<id>` while their tag, and the selection setter, use the reference
+  id, so a click selected nothing. Collections (`collection:<id>`) and drafts
+  (`draft:<id>`) matched their tags by chance, which is why only requests broke.
+- `SidebarRow.id` is now each row's selection tag; a harness check pins it.
+- Double-click goes through the same toggle as the chevron: it animates for
+  subtrees of up to 40 items (bigger ones open instantly, as with the chevron).
+- App build and harness pass. Not tried in the GUI.

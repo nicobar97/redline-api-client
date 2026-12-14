@@ -363,7 +363,7 @@ private struct CollectionHeaderRow: View, Equatable {
         }
         .padding(.vertical, DS.space1)
         .contentShape(Rectangle())
-        .toggleExpansionOnDoubleClick { model.setExpanded(collection.id, !model.isExpanded(collection.id)) }
+        .toggleExpansionOnDoubleClick { toggle() }
         .tag(SidebarTag.collection(collection.id))
         .listRowBackground(SelectionBubble(selected: selected))
         .accessibilityLabel("Collection \(collection.name)")
@@ -443,7 +443,7 @@ private struct FolderRow: View, Equatable {
         .padding(.vertical, 1)
         .padding(.leading, CGFloat(depth) * DS.space3)
         .contentShape(Rectangle())
-        .toggleExpansionOnDoubleClick { model.setExpanded(folderId, !model.isExpanded(folderId)) }
+        .toggleExpansionOnDoubleClick { toggle() }
         .accessibilityLabel("Folder \(name)")
         .draggable(SidebarDragPayload(kind: .folder, collectionId: collectionId, itemId: folderId))
         .sidebarDropTarget(collectionId: collectionId, folderId: folderId)

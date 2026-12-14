@@ -216,11 +216,14 @@ struct SidebarRow: Identifiable, Equatable {
     /// For collections and folders: requests, drafts and folders anywhere below.
     let descendants: Int
 
+    /// The row's List selection tag. The List selects by the `ForEach` id, so
+    /// this must equal the tag each row sets (`SidebarTag`, `RequestKey`,
+    /// the reference id); otherwise a click selects nothing.
     var id: String {
         switch kind {
         case .collection(let collection): "collection:" + collection.id
         case .folder(let id, _, _): "folder:" + id
-        case .request(let ref): "request:" + ref.id
+        case .request(let ref): ref.id
         case .draft(let draft): "draft:" + draft.id
         }
     }
