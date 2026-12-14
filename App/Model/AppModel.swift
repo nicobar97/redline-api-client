@@ -49,14 +49,19 @@ final class AppModel {
 
     // MARK: Open-request tabs
 
-    var openTabs: [RequestTab] = []
-    var activeTabId: String? { didSet { noteActiveTab() } }
+    /// Open tabs, the active one, the collection filter and the collection bar's
+    /// order are saved to the workspace's `session.json` and restored at launch.
+    var openTabs: [RequestTab] = [] { didSet { scheduleTabSessionSave() } }
+    var activeTabId: String? { didSet { noteActiveTab(); scheduleTabSessionSave() } }
     /// The collection whose tabs the tab bar shows (nil: all). Set from the collection
     /// bar; follows the active tab when a request of another collection opens.
-    var tabCollectionFilter: String?
+    var tabCollectionFilter: String? { didSet { scheduleTabSessionSave() } }
     /// The collection bar's order, set by dragging its chips (collection ids). Collections
     /// not in it follow, in sidebar order.
-    var tabCollectionOrder: [String] = []
+    var tabCollectionOrder: [String] = [] { didSet { scheduleTabSessionSave() } }
+    /// Coalesces the session writes of one run-loop turn; off while restoring.
+    @ObservationIgnored var tabSessionSaveScheduled = false
+    @ObservationIgnored var isRestoringTabSession = false
     /// The tab last active in each collection, to return to it from the collection bar.
     @ObservationIgnored var lastActiveTabByCollection: [String: String] = [:]
     var pendingClose: PendingClose?
@@ -129,6 +134,7 @@ final class AppModel {
         if let first = clientData.collections.first {
             selectCollection(first.id)
         }
+        restoreTabSession()
         startPolling()
     }
 

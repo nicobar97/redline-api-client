@@ -278,3 +278,80 @@ extension AppModel {
         }
     }
 }
+
+// MARK: - Session: tabs survive quitting and relaunching
+
+/// What `session.json` holds: UI state only, never contract or Overlay data. Tabs
+/// are saved by identity (reference or draft id) and rebuilt from the collections
+/// at launch, so a request that was removed or retargeted meanwhile is dropped or
+/// shown as it is now.
+struct TabSession: Codable, Equatable {
+    struct Tab: Codable, Equatable {
+        var id: String
+        var collectionId: String
+    }
+    var tabs: [Tab] = []
+    var activeTabId: String?
+    var collectionFilter: String?
+    var collectionOrder: [String] = []
+}
+
+extension AppModel {
+    var tabSessionURL: URL { store.directory.appendingPathComponent("session.json") }
+
+    var tabSession: TabSession {
+        TabSession(tabs: openTabs.map { .init(id: $0.id, collectionId: $0.collectionId) },
+                   activeTabId: activeTabId,
+                   collectionFilter: tabCollectionFilter,
+                   collectionOrder: tabCollectionOrder)
+    }
+
+    /// Saves at the end of the current run-loop turn, once however many tab
+    /// properties changed in it.
+    func scheduleTabSessionSave() {
+        guard !isRestoringTabSession, !tabSessionSaveScheduled else { return }
+        tabSessionSaveScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.tabSessionSaveScheduled = false
+            self.saveTabSession()
+        }
+    }
+
+    func saveTabSession() {
+        guard let data = try? JSONEncoder().encode(tabSession) else { return }
+        try? data.write(to: tabSessionURL, options: .atomic)
+    }
+
+    /// Reopens the tabs of the last session, in order, and returns to the active one.
+    /// Tabs whose request or draft no longer exists are skipped.
+    func restoreTabSession() {
+        guard let data = try? Data(contentsOf: tabSessionURL),
+              let session = try? JSONDecoder().decode(TabSession.self, from: data) else { return }
+        isRestoringTabSession = true
+        defer { isRestoringTabSession = false }
+        var tabs: [RequestTab] = []
+        for saved in session.tabs where !tabs.contains(where: { $0.id == saved.id }) {
+            guard let collection = clientData.collections.first(where: { $0.id == saved.collectionId }) else { continue }
+            if let draftId = RequestKey.draftId(saved.id) {
+                guard collection.items.draft(withId: draftId) != nil else { continue }
+                tabs.append(RequestTab(id: saved.id, kind: .draft(draftId), collectionId: collection.id))
+            } else if let ref = collection.items.reference(withId: saved.id) {
+                tabs.append(RequestTab(id: ref.id,
+                                       kind: .operation(refId: ref.id, sourceId: ref.sourceId,
+                                                        method: ref.method.uppercased(), path: ref.path),
+                                       collectionId: collection.id))
+            }
+        }
+        openTabs = tabs
+        let collectionIds = Set(clientData.collections.map(\.id))
+        tabCollectionOrder = session.collectionOrder.filter(collectionIds.contains)
+        if let active = tabs.first(where: { $0.id == session.activeTabId }) {
+            activateTab(active)
+        }
+        tabCollectionFilter = session.collectionFilter.flatMap { id in
+            tabs.contains { $0.collectionId == id } ? id : nil
+        }
+    }
+}
+

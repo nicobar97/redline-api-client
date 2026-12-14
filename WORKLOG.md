@@ -1061,3 +1061,21 @@ Remaining costs:
   captured from the real `ContentView` in an on-screen window that never becomes key
   (probe `SHOW` mode, a demo workspace importing Petstore and APIs.guru by URL, one
   real send). Dark only for now; the user will replace them later.
+
+### Open tabs survive quitting and closing the window
+
+- User request: keep the open tabs across app quit/relaunch and window close/reopen.
+- Window close/reopen: `AppModel` lives in the `App` struct, so its tabs already
+  outlive the window (a `WindowGroup` app keeps running with no window). Quitting
+  lost them.
+- New `TabSession` in the workspace's `session.json` (UI state only, kept out of
+  `workspace.json`): tab ids and collections in order, the active tab, the
+  collection filter and the collection bar order. `didSet` on those four properties
+  schedules one save per run-loop turn (`scheduleTabSessionSave`).
+- `restoreTabSession()` runs at launch after the first collection is selected: it
+  rebuilds each tab from the collection's current reference or draft (a removed one
+  is skipped, a retargeted one shows its current method and path), reopens the
+  active tab and restores the filter. Unsaved edits are not part of the session.
+- Harness: 8 new checks (order, active tab, filter, collection order, round trip,
+  stale tabs dropped, missing active tab, no file). All pass. App build succeeds.
+  Not yet tried by quitting the real app.
