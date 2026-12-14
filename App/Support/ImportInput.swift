@@ -32,3 +32,18 @@ enum ImportInput: Equatable {
         return nil
     }
 }
+
+extension ImportInput {
+    /// The cURL command when a URL field's change is a paste of one: the
+    /// clipboard holds a valid cURL command and the field now contains its start
+    /// (the field may have flattened its line breaks, so the clipboard's text is
+    /// what's used). Typing never matches: only a paste puts the clipboard in.
+    static func pastedCurl(old: String, new: String, clipboard: String?) -> String? {
+        guard let clipboard, recognize(clipboard) == .curl else { return nil }
+        let head = clipboard.trimmingCharacters(in: .whitespacesAndNewlines)
+            .prefix { $0 != "\n" && $0 != "\r" && $0 != "\\" }
+            .prefix(24)
+        guard head.count >= 5, new.contains(head), !old.contains(head) else { return nil }
+        return clipboard
+    }
+}

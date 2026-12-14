@@ -1492,3 +1492,28 @@ Remaining costs:
 - Kept: the menus' "Copy as cURL" items.
 - ContractKit: 160 XCTest + 9 Swift Testing pass; harness passes (2 new
   checks); app build succeeds. Not tried in the GUI.
+
+### Paste cURL into a request; arrow keys in the add menu
+
+- User asks: ⌘T then ⌘V with a cURL command on the clipboard should paste it
+  into the new request; and ↑/↓ navigation in the ⌘N add menu.
+- `applyCurl(_:toRequest:operation:)` (AppModel+Drafts): parses with
+  `CurlRequestParser` and writes the request's unsaved edits, as typing would
+  (method, URL with query sync, declared headers' values, added headers, body
+  and media type from Content-Type or JSON detection). Authorization goes to
+  the request's auth (Keychain), as the cURL import does.
+- The URL field's binding spots a paste of a cURL command
+  (`ImportInput.pastedCurl`: the clipboard is valid cURL and the field now
+  contains its start, which typing never does) and applies the clipboard's
+  text, since a single-line field may flatten its line breaks.
+- ⌘T sets `pendingURLFocus`; the editor focuses its URL field once the new
+  request shows (`VariableTextField` takes an optional focus binding), so ⌘V
+  goes in.
+- Add menu: the actions are rows (New Empty Request ⌘T and New Request… ⇧⌘N
+  listed directly instead of a submenu, same actions); ↑/↓ on the field move a
+  highlight, Return runs it (with none highlighted Return still imports), the
+  pointer highlights too; the field is focused on open.
+- Harness: 12 new checks (applyCurl edits, auth, dirty; paste detection vs
+  typing). App build succeeds. Not tried in the GUI: whether programmatic
+  focus selects the URL so ⌘V replaces it (if not, the paste still applies,
+  since the field only has to contain the command's start).

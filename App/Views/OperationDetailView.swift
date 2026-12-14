@@ -13,6 +13,7 @@ struct OperationDetailView: View {
     @State private var newQueryName = ""
     @State private var newQueryValue = ""
     @State private var scroll = ScrollPosition(edge: .top)
+    @FocusState private var urlFocused: Bool
 
     enum EditorTab: String, CaseIterable, Identifiable {
         case documentation = "Docs"
@@ -74,6 +75,15 @@ struct OperationDetailView: View {
             serverDraft = ""
             newQueryName = ""
             newQueryValue = ""
+        }
+        // A new empty request (⌘T) opens with the URL field focused, so ⌘V of a URL
+        // or a cURL command goes straight in.
+        .task(id: requestKey) {
+            guard model.pendingURLFocus == requestKey else { return }
+            model.pendingURLFocus = nil
+            // After the re-identified header (and its field) is in the window.
+            try? await Task.sleep(for: .milliseconds(80))
+            urlFocused = true
         }
     }
 
@@ -174,7 +184,7 @@ struct OperationDetailView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .help("HTTP method — saving retargets the request via the Overlay")
-            VariableTextField("https://…", text: urlBinding)
+            VariableTextField("https://… or paste a cURL command", text: urlBinding, isFocused: $urlFocused)
                 .textFieldStyle(.plain)
                 .font(.system(.caption, design: .monospaced))
                 .foregroundStyle(.secondary)
@@ -473,6 +483,16 @@ struct OperationDetailView: View {
         Binding {
             model.previewURL(for: operation)
         } set: { newValue in
+            // A whole cURL command pasted here fills in the request.
+            if let curl = ImportInput.pastedCurl(old: model.previewURL(for: operation), new: newValue,
+                                                 clipboard: NSPasteboard.general.string(forType: .string)) {
+                do {
+                    try model.applyCurl(curl, toRequest: requestKey, operation: operation)
+                } catch {
+                    model.errorMessage = "Couldn't read the cURL command: \(error)"
+                }
+                return
+            }
             let base = model.previewURL(for: operation, includeURLEdit: false)
             mutateEdits { $0.url = newValue == base ? nil : newValue }
         }

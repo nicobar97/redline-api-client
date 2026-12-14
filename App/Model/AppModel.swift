@@ -49,6 +49,8 @@ final class AppModel {
     /// The folder whose overview shows (in `selectedCollectionId`). Opening a
     /// request or draft, or selecting a collection, clears it.
     var selectedFolderId: String?
+    /// A request whose editor should focus its URL field once shown (⌘T).
+    var pendingURLFocus: String?
 
     // MARK: Open-request tabs
 

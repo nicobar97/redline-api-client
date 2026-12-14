@@ -15,6 +15,7 @@ enum AddMenu {
 }
 
 struct AddMenuPopover: View {
+    @Environment(\.accent) private var accent
     @Binding var input: String
     let onImportFile: () -> Void
     let onImport: (String) -> Void
@@ -22,8 +23,30 @@ struct AddMenuPopover: View {
     let onNewOperation: () -> Void
     let onNewCollection: () -> Void
     let onNewFolder: () -> Void
+    /// The row the arrow keys (or the pointer) are on; Return runs it.
+    @State private var highlighted: Int?
+    @FocusState private var fieldFocused: Bool
+
+    private struct Item {
+        let title: String
+        let systemImage: String
+        let shortcut: String?
+        let action: () -> Void
+    }
+
+    private var items: [Item] {
+        [
+            Item(title: "New Empty Request", systemImage: "plus.rectangle", shortcut: "⌘T", action: onNewEmptyRequest),
+            Item(title: "New Request…", systemImage: "plus.rectangle.on.rectangle", shortcut: "⇧⌘N", action: onNewOperation),
+            Item(title: "New Collection…", systemImage: "folder.badge.plus", shortcut: nil, action: onNewCollection),
+            Item(title: "New Folder…", systemImage: "folder", shortcut: nil, action: onNewFolder),
+            Item(title: "Import File (OpenAPI or Postman)…", systemImage: "square.and.arrow.down", shortcut: nil,
+                 action: onImportFile),
+        ]
+    }
 
     var body: some View {
+        let items = items
         VStack(alignment: .leading, spacing: DS.space3) {
             HStack(spacing: DS.space2) {
                 Image(systemName: "text.insert")
@@ -32,12 +55,29 @@ struct AddMenuPopover: View {
                 TextField("Paste OpenAPI, Postman, cURL, or URL", text: $input, axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(1...4)
+                    .focused($fieldFocused)
                     .onSubmit { onImport(input) }
                     // A paste (many characters at once) of something importable is
                     // imported right away; typing never triggers it.
                     .onChange(of: input) { old, new in
                         guard new.count - old.count > 1, ImportInput.recognize(new) != nil else { return }
                         onImport(new)
+                    }
+                    // ↑ ↓ move through the actions below, as in a menu; Return runs
+                    // the highlighted one (with none highlighted, it imports).
+                    .onKeyPress(.downArrow) {
+                        highlighted = min((highlighted ?? -1) + 1, items.count - 1)
+                        return .handled
+                    }
+                    .onKeyPress(.upArrow) {
+                        guard let current = highlighted else { return .ignored }
+                        highlighted = current == 0 ? nil : current - 1
+                        return .handled
+                    }
+                    .onKeyPress(.return) {
+                        guard let index = highlighted else { return .ignored }
+                        items[index].action()
+                        return .handled
                     }
                 Button { onImport(input) } label: {
                     Image(systemName: "arrow.down.circle.fill")
@@ -55,36 +95,38 @@ struct AddMenuPopover: View {
 
             Divider()
 
-            Menu {
-                Button("Empty Request") { onNewEmptyRequest() }
-                Button("Request…") { onNewOperation() }
-            } label: {
-                Label("New Request", systemImage: "plus.rectangle.on.rectangle")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(items.indices, id: \.self) { index in
+                    let item = items[index]
+                    Button(action: item.action) {
+                        HStack(spacing: DS.space2) {
+                            Label(item.title, systemImage: item.systemImage)
+                            Spacer(minLength: DS.space2)
+                            if let shortcut = item.shortcut {
+                                Text(shortcut)
+                                    .font(.callout)
+                                    .foregroundStyle(highlighted == index ? Color.white.opacity(0.85) : Color.secondary)
+                            }
+                        }
+                        .foregroundStyle(highlighted == index ? Color.white : Color.primary)
+                        .padding(.horizontal, DS.space2)
+                        .padding(.vertical, 5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(highlighted == index ? accent : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: DS.cornerSmall))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { inside in
+                        if inside { highlighted = index } else if highlighted == index { highlighted = nil }
+                    }
+                }
             }
-            .menuStyle(.borderlessButton)
-
-            Button(action: onNewCollection) {
-                Label("New Collection…", systemImage: "folder.badge.plus")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .buttonStyle(.plain)
-
-            Button(action: onNewFolder) {
-                Label("New Folder…", systemImage: "folder")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .buttonStyle(.plain)
-
-            Button(action: onImportFile) {
-                Label("Import File (OpenAPI or Postman)…", systemImage: "square.and.arrow.down")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .buttonStyle(.plain)
+            .padding(.horizontal, -DS.space2)
         }
         .padding(DS.space4)
         .frame(width: 360)
+        .onAppear { fieldFocused = true }
     }
 }
 

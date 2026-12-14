@@ -6,15 +6,23 @@ import ContractKit
 struct VariableTextField: View {
     private let placeholder: String
     @Binding private var text: String
+    private let isFocused: FocusState<Bool>.Binding?
 
-    init(_ placeholder: String, text: Binding<String>) {
+    init(_ placeholder: String, text: Binding<String>, isFocused: FocusState<Bool>.Binding? = nil) {
         self.placeholder = placeholder
         _text = text
+        self.isFocused = isFocused
     }
 
     var body: some View {
-        TextField(placeholder, text: $text)
-            .variableCompletion(text: $text)
+        if let isFocused {
+            TextField(placeholder, text: $text)
+                .focused(isFocused)
+                .variableCompletion(text: $text)
+        } else {
+            TextField(placeholder, text: $text)
+                .variableCompletion(text: $text)
+        }
     }
 }
 

@@ -20,6 +20,9 @@ extension AppModel {
         guard let ref = addCreatedRequest(converted, name: "New Request", sourceId: sourceId) else { return }
         updateCollection(collectionId) { $0.items.append(.request(ref)) }
         openRequest(ref, collectionId: collectionId)
+        // The URL field takes focus, so typing or ⌘V (a URL or a whole cURL
+        // command) goes straight in.
+        pendingURLFocus = ref.id
     }
 
     /// A pasted cURL command becomes an Overlay operation, opened in the editor.
@@ -41,6 +44,48 @@ extension AppModel {
         updateCollection(collectionId) { $0.items.append(.request(ref)) }
         openRequest(ref, collectionId: collectionId)
         statusMessage = "cURL imported as \(converted.method) \(converted.path)"
+    }
+
+    /// A cURL command pasted into a request's URL field: its method, URL, headers
+    /// and body become that request's unsaved edits, as if typed (⌘S saves them,
+    /// and closing without saving discards them). Headers the request declares
+    /// take the pasted values; the others are added; declared ones the command
+    /// doesn't name stay. An Authorization header becomes the request's auth, in
+    /// the Keychain, as a cURL import does (credentials never go in the Overlay).
+    func applyCurl(_ command: String, toRequest key: String, operation op: ApiOperation) throws {
+        let parsed = try CurlRequestParser.parse(command)
+        var authorization: String?
+        var contentType: String?
+        var headers: [String: String] = [:]
+        for (name, value) in parsed.headers {
+            switch name.lowercased() {
+            case "authorization": authorization = value
+            case "content-type": contentType = value
+            default: headers[name] = value
+            }
+        }
+        mutateEdits(for: key, operation: op) { edits in
+            let method = parsed.method.uppercased()
+            edits.method = method == op.method.uppercased() ? nil : method
+            edits.url = parsed.url
+            for param in op.parameters where param.location == "header" {
+                guard let name = headers.keys.first(where: { $0.lowercased() == param.name.lowercased() }),
+                      let value = headers.removeValue(forKey: name) else { continue }
+                edits.removedParameters.remove(param.id)
+                edits.parameterValues[param.id] = value
+            }
+            edits.addedHeaders.merge(headers) { _, pasted in pasted }
+            if let body = parsed.body, !body.isEmpty {
+                edits.body = body
+                edits.bodyMediaType = contentType?.split(separator: ";").first
+                    .map { String($0).trimmingCharacters(in: .whitespaces) }
+                    ?? ((try? JSONValue.parse(body)) != nil ? "application/json" : "text/plain")
+            }
+        }
+        if let authorization {
+            setAuth(forKey: key, AuthProfile(authorizationHeader: authorization))
+        }
+        statusMessage = "cURL pasted: \(parsed.method.uppercased()) request filled in (⌘S to save)"
     }
 
     /// Writes the converted operation into the source's Overlay and stores any
