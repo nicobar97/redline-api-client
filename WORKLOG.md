@@ -990,3 +990,11 @@ Remaining costs:
 - The window title follows the section (`navigationTitle`), replacing the
   `SettingsWindowTitle` NSView hack.
 - Build succeeds. Icon tiles checked in a snapshot; the glass sidebar renders only on screen.
+
+### Red is the default accent
+
+- User decision: Redline's default and first accent color is red.
+- `AppAccent` lists `red` first, and `AppAccent.standard` (red) is the default for
+  the stored preference and the fallback. A color the user already chose is kept;
+  users who never picked one move from blue to red.
+- Build succeeds.

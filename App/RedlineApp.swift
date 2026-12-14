@@ -6,7 +6,7 @@ import ContractKit
 struct RedlineApp: App {
     @State private var model: AppModel
     @AppStorage(PreferenceKey.appearance) private var appearance = AppAppearance.system.rawValue
-    @AppStorage(PreferenceKey.accent) private var accent = AppAccent.blue.rawValue
+    @AppStorage(PreferenceKey.accent) private var accent = AppAccent.standard.rawValue
 
     init() {
         do {
@@ -20,7 +20,7 @@ struct RedlineApp: App {
     }
 
     private var colorScheme: ColorScheme? { AppAppearance(rawValue: appearance)?.colorScheme }
-    private var tint: Color { AppAccent(rawValue: accent)?.color ?? .blue }
+    private var tint: Color { AppAccent(rawValue: accent)?.color ?? AppAccent.standard.color }
 
     var body: some Scene {
         WindowGroup("Redline") {

@@ -165,7 +165,7 @@ struct UpdateSettings: View {
 
 struct AppearanceSettings: View {
     @AppStorage(PreferenceKey.appearance) private var appearance = AppAppearance.system.rawValue
-    @AppStorage(PreferenceKey.accent) private var accent = AppAccent.blue.rawValue
+    @AppStorage(PreferenceKey.accent) private var accent = AppAccent.standard.rawValue
     @AppStorage(PreferenceKey.prettyResponses) private var pretty = true
     @AppStorage(PreferenceKey.collectionBar) private var collectionBar = CollectionBarMode.multiple.rawValue
 

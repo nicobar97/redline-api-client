@@ -207,7 +207,9 @@ struct GlassGroup<Content: View>: View {
 /// App accent choices (Settings ▸ Appearance). One accent at a time, applied via
 /// `.tint` at the scene root so every standard control follows it.
 enum AppAccent: String, CaseIterable, Identifiable {
-    case blue, purple, pink, red, orange, green, graphite
+    case red, blue, purple, pink, orange, green, graphite
+    /// Redline's own color: the default, and first in the picker.
+    static let standard = AppAccent.red
     var id: String { rawValue }
     var label: String { rawValue.capitalized }
     /// System accent colors (NSColor) carry calibrated light/dark and pressed
