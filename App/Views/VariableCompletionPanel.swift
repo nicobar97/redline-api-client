@@ -43,8 +43,11 @@ private struct VariableCompletionModifier: ViewModifier {
             CompletionPanel.shared.hide(owner: owner)
             return
         }
-        let items = VariableCompletion.matches(model.variableSuggestions, prefix: partial.prefix)
-        guard !items.isEmpty else {
+        let all = model.variableSuggestions
+        let items = VariableCompletion.matches(all, prefix: partial.prefix)
+        // No variables at all: open anyway, with a hint on where to add them (silence
+        // looked like a bug). Variables that just don't match: stay out of the way.
+        guard !items.isEmpty || all.isEmpty else {
             CompletionPanel.shared.hide(owner: owner)
             return
         }
@@ -101,11 +104,11 @@ final class CompletionPanel {
             self?.hideNow()
         }
         if previous != items.map(\.name) || self.owner != owner { state.selected = 0 }
-        state.selected = min(state.selected, items.count - 1)
+        state.selected = max(0, min(state.selected, items.count - 1))
         self.owner = owner
 
         let panel = self.panel ?? makePanel()
-        let size = NSSize(width: 340, height: min(CGFloat(items.count) * 26 + 36, 260))
+        let size = NSSize(width: 340, height: items.isEmpty ? 92 : min(CGFloat(items.count) * 26 + 36, 260))
         var origin = NSPoint(x: caret.minX - 12, y: caret.minY - size.height - 4)
         if let screen = window.screen?.visibleFrame {
             if origin.y < screen.minY { origin.y = caret.maxY + 4 }      // no room below: open above
@@ -174,6 +177,11 @@ final class CompletionPanel {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.isVisible, event.window === self.parent else { return event }
             let count = self.state.items.count
+            // The no-variables hint: only Esc is the list's; every other key is the field's.
+            if count == 0 {
+                if event.keyCode == 53 { self.hideNow(); return nil }
+                return event
+            }
             switch event.keyCode {
             case 125: self.state.selected = (self.state.selected + 1) % max(count, 1); return nil        // ↓
             case 126: self.state.selected = (self.state.selected - 1 + count) % max(count, 1); return nil // ↑
@@ -238,8 +246,22 @@ private struct CompletionList: View {
                     proxy.scrollTo(state.items[index].id)
                 }
             }
+            .overlay {
+                if state.items.isEmpty {
+                    VStack(alignment: .leading, spacing: DS.space1) {
+                        Label("No variables yet", systemImage: "curlybraces")
+                            .font(.callout.weight(.semibold))
+                        Text("Add them in the collection's Variables tab, or in an environment (Settings ▸ Environments).")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, DS.space3)
+                }
+            }
             Divider()
-            Text("↑↓ choose · ↩ insert · esc close")
+            Text(state.items.isEmpty ? "esc close" : "↑↓ choose · ↩ insert · esc close")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)

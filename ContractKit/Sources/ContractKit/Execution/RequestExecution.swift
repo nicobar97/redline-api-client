@@ -198,8 +198,9 @@ public enum RequestBuilder {
             let raw = "\(substitute(username, variables: variables)):\(substitute(password, variables: variables))"
             request.setValue("Basic \(Data(raw.utf8).base64EncodedString())", forHTTPHeaderField: "Authorization")
         case .apiKey(let header, let value):
-            guard !header.isEmpty else { return }
-            request.setValue(substitute(value, variables: variables), forHTTPHeaderField: header)
+            let name = substitute(header, variables: variables).trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty else { return }
+            request.setValue(substitute(value, variables: variables), forHTTPHeaderField: name)
         }
     }
 

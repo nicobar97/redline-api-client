@@ -194,6 +194,11 @@ final class RequestExecutionTests: XCTestCase {
 
         RequestBuilder.applyAuth(.apiKey(header: "X-API-Key", value: "{{key}}"), to: &request, variables: vars)
         XCTAssertEqual(request.value(forHTTPHeaderField: "X-API-Key"), "k1")
+
+        // The header name can come from a (non-secret) variable too.
+        RequestBuilder.applyAuth(.apiKey(header: "{{keyHeader}}", value: "{{key}}"), to: &request,
+                                 variables: vars.merging(["keyHeader": "X-Tenant-Key"]) { a, _ in a })
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Tenant-Key"), "k1")
     }
 
     func testApplyAuthIgnoresAPIKeyWithoutHeaderName() {

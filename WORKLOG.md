@@ -1138,3 +1138,23 @@ Remaining costs:
 - 6 ContractKit tests (149 pass). Live check against httpbin: method GET, body and
   quoted headers intact, bad host error, cancel after 0.8 s, no temp files left.
   App build succeeds.
+
+### Auth fields take variables, secret or not; `{{` hint without variables
+
+- User request: use (secret and plain) collection variables in the Auth tab, and in
+  the API key's header name. User report: typing `{{` showed no completion.
+- Send already resolved `{{name}}` in every auth field (`applyAuth`), but the token,
+  password and API key value were bare `SecureField`s: no completion, nothing visible.
+- New `SecretField`: a raw secret stays masked (eye to show it); a value that is just
+  a `{{name}}` reference is shown as typed (it names the secret, it isn't one); the
+  `{{ }}` menu lists the variables, secret (Keychain) ones first, then the others,
+  for the current collection and active environment; the masked field has `{{`
+  completion too. Used for bearer token, basic password, API key value.
+- API key header name: a `VariableTextField`, and `applyAuth` now substitutes the
+  name too (test added; 149 ContractKit tests pass).
+- `{{` with no variables at all used to show nothing, which read as broken: the
+  panel now opens with a "No variables yet" hint saying where to add them; there,
+  only Esc is the panel's, every other key goes to the field. With variables that
+  don't match, it still stays hidden.
+- App build succeeds. Not tried in the GUI (completion in a SecureField's field
+  editor is expected to work, untested).

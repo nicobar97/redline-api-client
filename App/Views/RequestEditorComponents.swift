@@ -100,14 +100,13 @@ struct AuthEditor: View {
 
             switch form.kind {
             case .bearer:
-                SecureField("Token", text: $form.token)
-                    .textFieldStyle(.roundedBorder)
+                SecretField("Token", text: $form.token)
             case .basic:
                 VariableTextField("Username", text: $form.username).textFieldStyle(.roundedBorder)
-                SecureField("Password", text: $form.password).textFieldStyle(.roundedBorder)
+                SecretField("Password", text: $form.password)
             case .apiKey:
-                TextField("Header name (e.g. X-API-Key)", text: $form.apiKeyHeader).textFieldStyle(.roundedBorder)
-                SecureField("Value", text: $form.apiKeyValue).textFieldStyle(.roundedBorder)
+                VariableTextField("Header name (e.g. X-API-Key)", text: $form.apiKeyHeader).textFieldStyle(.roundedBorder)
+                SecretField("Value", text: $form.apiKeyValue)
             case .inherit:
                 Text(inheritedSummary).font(.callout).foregroundStyle(.secondary)
             case .none:
@@ -160,9 +159,9 @@ struct AuthEditor: View {
 
     private var scopeNote: String {
         if case .collection = scope {
-            return "Every request in this collection uses this unless it sets its own. Secrets are stored in the Keychain."
+            return "Every request in this collection uses this unless it sets its own. Secrets are stored in the Keychain; use {{name}} to take a value from a variable, secret or not."
         }
-        return "Saved with this request; secrets are stored in the Keychain."
+        return "Saved with this request; secrets are stored in the Keychain. Use {{name}} to take a value from a variable, secret or not."
     }
 
     private struct PersistIntent: Equatable {
