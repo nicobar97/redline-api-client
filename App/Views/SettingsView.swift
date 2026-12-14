@@ -2,9 +2,9 @@ import SwiftUI
 import AppKit
 import ContractKit
 
-/// Native Settings window, laid out like System Settings: a glass sidebar of sections,
-/// each with its icon on a colored tile, and one grouped Form per section, applied
-/// instantly. The window title follows the section.
+/// The Settings window (⌘,): the standard macOS preferences layout, a `TabView`
+/// whose tabs sit in the window's toolbar, one grouped Form per pane, every change
+/// applied instantly. The window title follows the pane, as the system does.
 struct SettingsView: View {
     @AppStorage(PreferenceKey.settingsTab) private var tab = SettingsTab.appearance.rawValue
 
@@ -26,78 +26,43 @@ struct SettingsView: View {
 
         var symbol: String {
             switch self {
-            case .appearance: return "paintpalette.fill"
+            case .appearance: return "paintpalette"
             case .environments: return "slider.horizontal.3"
-            case .importExport: return "arrow.up.arrow.down"
-            case .workspace: return "folder.fill"
-            case .shortcuts: return "keyboard.fill"
-            case .updates: return "arrow.down"
-            case .about: return "info"
-            }
-        }
-
-        /// One color per section, as System Settings does.
-        var color: Color {
-            switch self {
-            case .appearance: return .indigo
-            case .environments: return .green
-            case .importExport: return .orange
-            case .workspace: return .blue
-            case .shortcuts: return .gray
-            case .updates: return .red
-            case .about: return .gray
+            case .importExport: return "arrow.up.arrow.down.square"
+            case .workspace: return "folder"
+            case .shortcuts: return "keyboard"
+            case .updates: return "arrow.down.circle"
+            case .about: return "info.circle"
             }
         }
     }
 
-    private var current: SettingsTab { SettingsTab(rawValue: tab) ?? .appearance }
+    /// One size for every pane, so switching tabs never resizes the window.
+    static let paneSize = CGSize(width: 720, height: 540)
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: Binding<String?>(get: { tab }, set: { if let new = $0 { tab = new } })) {
-                ForEach(SettingsTab.allCases) { section in
-                    Label {
-                        Text(section.title)
-                    } icon: {
-                        SettingsIcon(symbol: section.symbol, color: section.color)
-                    }
+        TabView(selection: $tab) {
+            ForEach(SettingsTab.allCases) { section in
+                pane(section)
+                    .frame(width: Self.paneSize.width, height: Self.paneSize.height)
+                    .tabItem { Label(section.title, systemImage: section.symbol) }
                     .tag(section.rawValue)
-                }
             }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 200, ideal: 210, max: 260)
-            .toolbar(removing: .sidebarToggle)
-        } detail: {
-            Group {
-                switch current {
-                case .appearance: AppearanceSettings()
-                case .environments: EnvironmentsSettings()
-                case .importExport: ImportExportSettings()
-                case .workspace: WorkspaceSettings()
-                case .shortcuts: ShortcutsSettings()
-                case .updates: UpdateSettings()
-                case .about: AboutSettings()
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle(current.title)
         }
-        .frame(minWidth: 760, minHeight: 540)
         .noInitialFocus()
     }
-}
 
-/// A section icon as in System Settings: a white symbol on a colored rounded tile.
-private struct SettingsIcon: View {
-    let symbol: String
-    let color: Color
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 22, height: 22)
-            .background(color.gradient, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    @ViewBuilder
+    private func pane(_ section: SettingsTab) -> some View {
+        switch section {
+        case .appearance: AppearanceSettings()
+        case .environments: EnvironmentsSettings()
+        case .importExport: ImportExportSettings()
+        case .workspace: WorkspaceSettings()
+        case .shortcuts: ShortcutsSettings()
+        case .updates: UpdateSettings()
+        case .about: AboutSettings()
+        }
     }
 }
 
@@ -407,7 +372,7 @@ struct AboutSettings: View {
     }
 }
 
-// MARK: - Environments (unchanged behavior, restyled container)
+// MARK: - Environments
 
 struct EnvironmentsSettings: View {
     @Environment(AppModel.self) private var model
@@ -467,7 +432,7 @@ struct EnvironmentsSettings: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(width: 720, height: 440)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func items(_ env: ClientData.Environment) -> [VariableItem] {

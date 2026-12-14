@@ -1016,3 +1016,16 @@ Remaining costs:
   AppKit draws with the system accent (focus rings, text selection, native list
   selection in Settings ▸ Environments).
 - Rule added to CLAUDE.md. Probe: `\.accent` and `.tint` follow `appAccent`. Build succeeds.
+
+### Settings rebuilt on the native TabView
+
+- User report: the Settings sidebar (NavigationSplitView) was buggy; rebuild it
+  with a better native tab component, same content.
+- `SettingsView` is a `TabView(selection:)` with `.tabItem` labels: the standard
+  macOS Settings layout, tabs in the window toolbar (glass on macOS 26), window
+  title following the tab. The colored tiles and `SettingsIcon` are gone; tabs use
+  outline SF Symbols as the system's own panes do.
+- Every pane has the same fixed size (`paneSize`, 720 × 540), so switching tabs
+  never resizes the window. Environments fills the pane instead of its own 720 × 440.
+- The selected tab is still stored in `PreferenceKey.settingsTab` (the Shortcuts
+  menu command opens that tab). Panes unchanged. Build succeeds.
