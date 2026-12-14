@@ -173,21 +173,30 @@ public enum RequestBuilder {
             request.setValue(substitute(value, variables: inputs.variables), forHTTPHeaderField: name)
         }
 
-        switch auth {
-        case .none: break
-        case .bearer(let token):
-            request.setValue("Bearer \(substitute(token, variables: inputs.variables))", forHTTPHeaderField: "Authorization")
-        case .basic(let username, let password):
-            let raw = "\(substitute(username, variables: inputs.variables)):\(substitute(password, variables: inputs.variables))"
-            request.setValue("Basic \(Data(raw.utf8).base64EncodedString())", forHTTPHeaderField: "Authorization")
-        case .apiKey(let header, let value):
-            request.setValue(substitute(value, variables: inputs.variables), forHTTPHeaderField: header)
-        }
+        applyAuth(auth, to: &request, variables: inputs.variables)
 
         if let body = inputs.body {
             request.httpBody = Data(substitute(body, variables: inputs.variables).utf8)
         }
         return request
+    }
+
+    /// Single source of truth for auth headers: every request path (contract
+    /// operations, edited URLs, workspace drafts) applies credentials here, with
+    /// `{{variable}}` substitution on every credential field.
+    public static func applyAuth(_ auth: AuthProfile, to request: inout URLRequest,
+                                 variables: [String: String]) {
+        switch auth {
+        case .none: break
+        case .bearer(let token):
+            request.setValue("Bearer \(substitute(token, variables: variables))", forHTTPHeaderField: "Authorization")
+        case .basic(let username, let password):
+            let raw = "\(substitute(username, variables: variables)):\(substitute(password, variables: variables))"
+            request.setValue("Basic \(Data(raw.utf8).base64EncodedString())", forHTTPHeaderField: "Authorization")
+        case .apiKey(let header, let value):
+            guard !header.isEmpty else { return }
+            request.setValue(substitute(value, variables: variables), forHTTPHeaderField: header)
+        }
     }
 
     /// {{name}} substitution; unknown variables are left intact (visible, not silent).

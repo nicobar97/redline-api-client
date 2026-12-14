@@ -180,4 +180,25 @@ final class RequestExecutionTests: XCTestCase {
     func testUnknownVariablesLeftVisible() {
         XCTAssertEqual(RequestBuilder.substitute("{{known}}/{{unknown}}", variables: ["known": "a"]), "a/{{unknown}}")
     }
+
+    func testApplyAuthSubstitutesVariablesForEveryProfile() {
+        let vars = ["tok": "abc", "user": "u", "pass": "p", "key": "k1"]
+        var request = URLRequest(url: URL(string: "https://example.com")!)
+
+        RequestBuilder.applyAuth(.bearer(token: "{{tok}}"), to: &request, variables: vars)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer abc")
+
+        RequestBuilder.applyAuth(.basic(username: "{{user}}", password: "{{pass}}"), to: &request, variables: vars)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"),
+                       "Basic \(Data("u:p".utf8).base64EncodedString())")
+
+        RequestBuilder.applyAuth(.apiKey(header: "X-API-Key", value: "{{key}}"), to: &request, variables: vars)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-API-Key"), "k1")
+    }
+
+    func testApplyAuthIgnoresAPIKeyWithoutHeaderName() {
+        var request = URLRequest(url: URL(string: "https://example.com")!)
+        RequestBuilder.applyAuth(.apiKey(header: "", value: "secret"), to: &request, variables: [:])
+        XCTAssertNil(request.allHTTPHeaderFields?.values.first { $0 == "secret" })
+    }
 }
