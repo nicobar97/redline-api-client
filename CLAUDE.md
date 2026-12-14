@@ -79,6 +79,7 @@ Toolchain notes for this machine:
 - **Every import (file, URL, paste) creates a dedicated new collection** for that
   source, named from `info.title`. OpenAPI **tags become folders** inside it;
   operations go into their first tag's folder, untagged ones at the collection root.
+  A 3.2 tag with a `parent` becomes a subfolder of its parent tag's folder.
 - Removing a request removes the reference only — never contract data.
 - **Postman collections (v2.0/v2.1) import too** (file, paste, URL): a new collection
   with an empty OpenAPI source; folders stay folders, requests become Overlay-created

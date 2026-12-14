@@ -206,7 +206,7 @@ extension OverlayAuthor {
     /// The created operation object for method + path, if this Overlay owns one.
     public func createdOperation(method: String, path: String) -> JSONObject? {
         document.actions.first { $0.target == Self.pathsTarget }?
-            .update?[path]?[method.lowercased()]?.objectValue
+            .update?[path]?.value(atKeyPath: OperationLocation.pathItemKeys(method: method))?.objectValue
     }
 
     /// Creates — or wholesale replaces — a workspace-owned operation.
@@ -215,18 +215,19 @@ extension OverlayAuthor {
         var op = operation
         if op["operationId"] == nil { op.set("operationId", .string("redline-\(UUID().uuidString.prefix(8).lowercased())")) }
         op.set("x-redline-created", .bool(true))
-        let method = method.lowercased()
         if let i = document.actions.firstIndex(where: { $0.target == Self.pathsTarget && !$0.isRemoval && $0.copy == nil }),
            var paths = document.actions[i].update?.objectValue {
             var pathItem = paths[path]?.objectValue ?? JSONObject()
-            pathItem.set(method, .object(op))
+            Self.setOperation(op, method: method, in: &pathItem)
             paths.set(path, .object(pathItem))
             document.actions[i].update = .object(paths)
         } else {
             // One action holds every created operation, so it gets a stable label.
+            var pathItem = JSONObject()
+            Self.setOperation(op, method: method, in: &pathItem)
             document.actions.append(OverlayDocument.Action(
                 target: Self.pathsTarget, description: description ?? "Requests created in Redline",
-                update: .object(JSONObject([(path, .object(JSONObject([(method, .object(op))])))]))))
+                update: .object(JSONObject([(path, .object(pathItem))]))))
         }
     }
 
@@ -236,13 +237,32 @@ extension OverlayAuthor {
         guard let i = document.actions.firstIndex(where: { $0.target == Self.pathsTarget }),
               var paths = document.actions[i].update?.objectValue,
               var pathItem = paths[path]?.objectValue else { return }
-        pathItem.remove(method.lowercased())
+        Self.removeOperation(method: method, from: &pathItem)
         if pathItem.isEmpty { paths.remove(path) } else { paths.set(path, .object(pathItem)) }
         if paths.isEmpty {
             document.actions.remove(at: i)
         } else {
             document.actions[i].update = .object(paths)
         }
+    }
+
+    /// Standard methods are path-item fields; any other goes under
+    /// `additionalOperations` (OpenAPI 3.2), keeping its capitalization.
+    static func setOperation(_ op: JSONObject, method: String, in pathItem: inout JSONObject) {
+        guard !OperationLocation.isStandard(method) else {
+            pathItem.set(method.lowercased(), .object(op)); return
+        }
+        var extra = pathItem[OperationLocation.additionalOperationsKey]?.objectValue ?? JSONObject()
+        extra.set(method, .object(op))
+        pathItem.set(OperationLocation.additionalOperationsKey, .object(extra))
+    }
+
+    static func removeOperation(method: String, from pathItem: inout JSONObject) {
+        guard !OperationLocation.isStandard(method) else { pathItem.remove(method.lowercased()); return }
+        guard var extra = pathItem[OperationLocation.additionalOperationsKey]?.objectValue else { return }
+        extra.remove(method)
+        if extra.isEmpty { pathItem.remove(OperationLocation.additionalOperationsKey) }
+        else { pathItem.set(OperationLocation.additionalOperationsKey, .object(extra)) }
     }
 
     /// Removes every action whose target is `target` or below it.

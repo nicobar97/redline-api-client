@@ -27,7 +27,7 @@ enum RequestComposer {
             throw ComposeError.invalidURL(substituted)
         }
         var request = URLRequest(url: url, timeoutInterval: timeout)
-        request.httpMethod = method.uppercased()
+        request.httpMethod = OperationLocation.wireMethod(method)
         if let contentType = inputs.contentType {
             request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         }
@@ -49,7 +49,7 @@ enum RequestComposer {
             throw ComposeError.invalidURL(urlString)
         }
         var request = URLRequest(url: url, timeoutInterval: timeout)
-        request.httpMethod = draft.method.uppercased()
+        request.httpMethod = OperationLocation.wireMethod(draft.method)
         for (name, value) in draft.headers.sorted(by: { $0.key < $1.key }) {
             request.setValue(RequestBuilder.substitute(value, variables: variables), forHTTPHeaderField: name)
         }

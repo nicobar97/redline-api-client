@@ -108,5 +108,11 @@ extension AppModel {
 
 /// Canonical HTTP methods offered by method pickers.
 enum HTTPMethod {
-    static let all = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+    static let all = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "QUERY"]
+
+    /// The menu's methods plus `current` when it is a custom one (an imported
+    /// OpenAPI 3.2 `additionalOperations` method such as COPY), so it can be picked back.
+    static func options(including current: String) -> [String] {
+        all.contains(current.uppercased()) ? all : all + [current]
+    }
 }

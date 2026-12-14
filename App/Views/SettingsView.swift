@@ -635,7 +635,7 @@ struct AboutSettings: View {
                 LabeledContent("Version", value: AppVersion.marketing)
                 LabeledContent("Build", value: AppVersion.build)
                 LabeledContent("Engine", value: "ContractKit")
-                LabeledContent("OpenAPI", value: "3.0 / 3.1")
+                LabeledContent("OpenAPI", value: "3.0 / 3.1 / 3.2")
                 LabeledContent("Overlay specification", value: OverlayDocument.supportedVersion)
             }
             Section {

@@ -187,7 +187,7 @@ struct RequestBodyTab: View {
         if let example = media?["example"] { result.append(("Example", example)) }
         for (key, raw) in media?["examples"]?.objectValue?.entries ?? [] {
             let example = resolver?.resolve(raw) ?? raw
-            if let value = example["value"] {
+            if let value = ExampleValue.of(example) {
                 result.append((example["summary"]?.stringValue ?? key, value))
             }
         }

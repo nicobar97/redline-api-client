@@ -130,7 +130,7 @@ struct DraftEditorView: View {
     private var urlLine: some View {
         HStack(spacing: DS.space2) {
             Menu {
-                ForEach(HTTPMethod.all, id: \.self) { method in
+                ForEach(HTTPMethod.options(including: draft.method), id: \.self) { method in
                     Button(method) { model.updateDraft(draft.id) { $0.method = method } }
                 }
             } label: {

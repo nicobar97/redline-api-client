@@ -266,8 +266,13 @@ public struct OverlayAuthor {
 
     // MARK: Identity-based targets
 
+    /// `$.paths['/p'].get`, or `$.paths['/p'].additionalOperations['COPY']` for a
+    /// method without a fixed path-item field (OpenAPI 3.2).
     public static func operationTarget(method: String, path: String) -> String {
-        "$.paths['\(escape(path))'].\(method.lowercased())"
+        guard !OperationLocation.isStandard(method) else {
+            return "$.paths['\(escape(path))'].\(method.lowercased())"
+        }
+        return "$.paths['\(escape(path))'].\(OperationLocation.additionalOperationsKey)['\(escape(method))']"
     }
 
     public static func operationPropertyTarget(method: String, path: String, property: [String]) -> String {

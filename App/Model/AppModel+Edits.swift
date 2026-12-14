@@ -257,7 +257,7 @@ extension AppModel {
         // Phase 3: everything else, against the (possibly moved) operation.
         let effective = op.raw.objectValue ?? JSONObject()
         let source = snapshotValue(sourceId: sourceId)?
-            .value(atKeyPath: ["paths", op.path, op.method.lowercased()])?.objectValue
+            .value(atKeyPath: OperationLocation.keyPath(method: op.method, path: op.path))?.objectValue
         let saved = commitOverlayEdit(sourceId: sourceId) { author in
             author.apply(patch, method: op.method, path: op.path, effective: effective, source: source)
         }
@@ -348,7 +348,7 @@ extension AppModel {
         if let example = media["example"] {
             value = example
         } else if let named = media["examples"]?.objectValue?.entries.first?.value,
-                  let example = (resolver?.resolve(named) ?? named)["value"] {
+                  let example = ExampleValue.of(resolver?.resolve(named) ?? named) {
             value = example
         } else if let schema = media["schema"] {
             value = SchemaExample.generate(schema, resolver: resolver)

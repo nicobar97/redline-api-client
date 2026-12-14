@@ -40,6 +40,7 @@ enum DS {
         case "PUT", "PATCH": return .orange
         case "DELETE": return .red
         case "HEAD", "OPTIONS": return .purple
+        case "QUERY": return .teal
         default: return .secondary
         }
     }

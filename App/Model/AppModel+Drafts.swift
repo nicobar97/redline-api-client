@@ -123,7 +123,7 @@ extension AppModel {
 
     func operationExists(method: String, path: String, sourceId: String) -> Bool {
         guard let (doc, _) = try? store.effectiveDocument(sourceId: sourceId) else { return false }
-        return doc.value(atKeyPath: ["paths", path, method.lowercased()]) != nil
+        return doc.value(atKeyPath: OperationLocation.keyPath(method: method, path: path)) != nil
     }
 
     /// `/new-request`, `/new-request-2`, … — the first that is free for `method`.
@@ -131,7 +131,7 @@ extension AppModel {
         guard let (doc, _) = try? store.effectiveDocument(sourceId: sourceId) else { return base }
         var candidate = base
         var n = 2
-        while doc.value(atKeyPath: ["paths", candidate, method.lowercased()]) != nil {
+        while doc.value(atKeyPath: OperationLocation.keyPath(method: method, path: candidate)) != nil {
             candidate = "\(base)-\(n)"
             n += 1
         }

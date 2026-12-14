@@ -173,7 +173,7 @@ struct OperationDetailView: View {
     private var urlLine: some View {
         HStack(spacing: DS.space2) {
             Menu {
-                ForEach(HTTPMethod.all, id: \.self) { method in
+                ForEach(HTTPMethod.options(including: operation.method), id: \.self) { method in
                     Button(method) {
                         mutateEdits { $0.method = method == operation.method ? nil : method }
                     }

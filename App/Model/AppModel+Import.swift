@@ -88,10 +88,12 @@ extension AppModel {
         var rootItems: [CollectionItem] = []
         var tagFolders: [String: [CollectionItem]] = [:]
         var tagOrder: [String] = []
+        var parents: [String: String] = [:]
 
         if let value = try? store.sources.snapshotValue(sourceId: record.id, hash: record.currentSnapshot),
            let projection = try? Projector.project(value) {
             title = projection.title.isEmpty ? record.displayName : projection.title
+            parents = Self.tagParents(value)
             for op in projection.operations {
                 let ref = ClientData.RequestReference(
                     sourceId: record.id, method: op.method, path: op.path,
@@ -106,13 +108,59 @@ extension AppModel {
             }
         }
 
-        var items: [CollectionItem] = tagOrder.map { tag in
-            .folder(ClientData.Collection(name: tag, items: tagFolders[tag] ?? []))
-        }
+        var items = Self.tagFolders(order: tagOrder, requests: tagFolders, parents: parents)
         items.append(contentsOf: rootItems)
         let collection = ClientData.Collection(name: title, items: items, sourceId: record.id)
         clientData.collections.append(collection)
         saveClientData()
         return collection.id
+    }
+
+    /// OpenAPI 3.2 tag `parent`s, by tag name. A parent that isn't a declared tag,
+    /// or a cycle, is ignored (the tag stays top level).
+    static func tagParents(_ document: JSONValue) -> [String: String] {
+        var parents: [String: String] = [:]
+        let declared = document["tags"]?.arrayValue ?? []
+        let names = Set(declared.compactMap { $0["name"]?.stringValue })
+        for tag in declared {
+            if let name = tag["name"]?.stringValue, let parent = tag["parent"]?.stringValue,
+               parent != name, names.contains(parent) {
+                parents[name] = parent
+            }
+        }
+        for name in Array(parents.keys) {
+            var seen: Set<String> = [name]
+            var cursor = parents[name]
+            while let current = cursor {
+                if seen.contains(current) { parents[name] = nil; break }
+                seen.insert(current)
+                cursor = parents[current]
+            }
+        }
+        return parents
+    }
+
+    /// Tags become folders; a tag with a `parent` becomes a subfolder of the
+    /// parent's folder (created even when the parent tags no operation itself).
+    /// Subfolders come before a folder's own requests, as everywhere else.
+    static func tagFolders(order: [String], requests: [String: [CollectionItem]],
+                           parents: [String: String]) -> [CollectionItem] {
+        var children: [String: [String]] = [:]
+        var topLevel: [String] = []
+        var placed = Set<String>()
+        func place(_ tag: String) {
+            guard placed.insert(tag).inserted else { return }
+            if let parent = parents[tag] {
+                place(parent)
+                children[parent, default: []].append(tag)
+            } else {
+                topLevel.append(tag)
+            }
+        }
+        order.forEach(place)
+        func folder(_ tag: String) -> CollectionItem {
+            .folder(ClientData.Collection(name: tag, items: (children[tag] ?? []).map(folder) + (requests[tag] ?? [])))
+        }
+        return topLevel.map(folder)
     }
 }

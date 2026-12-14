@@ -164,7 +164,7 @@ public enum RequestBuilder {
         guard let url = components?.url else { throw BuildError.invalidURL(base + path) }
 
         var request = URLRequest(url: url, timeoutInterval: 60)
-        request.httpMethod = operation.method
+        request.httpMethod = OperationLocation.wireMethod(operation.method)
 
         // Headers: contract parameter examples/defaults, then runtime overrides.
         for param in operation.parameters where param.location == "header" {

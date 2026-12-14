@@ -18,9 +18,9 @@ public enum Reconciler {
 
         public var description: String {
             switch self {
-            case .operation(let m, let p): return "\(m.uppercased()) \(p)"
+            case .operation(let m, let p): return "\(OperationLocation.wireMethod(m)) \(p)"
             case .schema(let n): return "schema \(n)"
-            case .parameter(let m, let p, let loc, let n): return "\(m.uppercased()) \(p) \(loc):\(n)"
+            case .parameter(let m, let p, let loc, let n): return "\(OperationLocation.wireMethod(m)) \(p) \(loc):\(n)"
             case .root: return "document root"
             case .unknown(let t): return t
             }
@@ -39,18 +39,14 @@ public enum Reconciler {
             case .filter:
                 // parameter filter: [?@.name == 'x' && @.in == 'y']
                 if let (name, location) = parameterFilterIdentity(selectors[0]),
-                   steps.count >= 3, steps[0] == .key("paths"),
-                   case .key(let path) = steps[1], case .key(let method) = steps[2],
-                   steps.count == 4, steps[3] == .key("parameters") {
+                   let (method, path, rest) = operationSteps(steps), rest == [.key("parameters")] {
                     return .parameter(method: method, path: path, location: location, name: name)
                 }
                 return .unknown(target: target)
             default: return .unknown(target: target)
             }
         }
-        if steps.first == .key("paths"), steps.count >= 3,
-           case .key(let path) = steps[1], case .key(let method) = steps[2],
-           Projector.httpMethods.contains(method) {
+        if let (method, path, _) = operationSteps(steps) {
             return .operation(method: method, path: path)
         }
         if steps.count >= 3, steps[0] == .key("components"), steps[1] == .key("schemas"),
@@ -59,6 +55,19 @@ public enum Reconciler {
         }
         if steps.isEmpty { return .root }
         return .unknown(target: target)
+    }
+
+    /// `paths/<path>/<method>/…` or `paths/<path>/additionalOperations/<METHOD>/…`
+    /// (OpenAPI 3.2): the operation's identity and the steps below it.
+    static func operationSteps(_ steps: [AddressStep]) -> (method: String, path: String, rest: [AddressStep])? {
+        guard steps.count >= 3, steps[0] == .key("paths"), case .key(let path) = steps[1],
+              case .key(let field) = steps[2] else { return nil }
+        if Projector.httpMethods.contains(field) { return (field, path, Array(steps.dropFirst(3))) }
+        if field == OperationLocation.additionalOperationsKey, steps.count >= 4,
+           case .key(let method) = steps[3], !OperationLocation.isStandard(method) {
+            return (method, path, Array(steps.dropFirst(4)))
+        }
+        return nil
     }
 
     static func parameterFilterIdentity(_ selector: JSONPathQuery.Selector) -> (name: String, location: String)? {
@@ -153,7 +162,7 @@ public enum Reconciler {
         guard let paths = doc["paths"]?.objectValue else { return result }
         for (path, item) in paths.entries {
             guard let obj = item.objectValue else { continue }
-            for (method, op) in obj.entries where Projector.httpMethods.contains(method) {
+            for (method, op) in OperationLocation.operations(in: obj) {
                 result[OperationKey(method: method, path: path)] = op
             }
         }

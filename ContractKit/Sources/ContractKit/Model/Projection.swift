@@ -79,20 +79,85 @@ public enum ProjectionError: Error, CustomStringConvertible {
         switch self {
         case .notAnObject: return "Document root is not an object"
         case .missingOpenAPIVersion: return "Document has no 'openapi' version field — is this an OpenAPI 3.x document?"
-        case .unsupportedVersion(let v): return "Unsupported OpenAPI version '\(v)' (3.0.x / 3.1.x supported)"
+        case .unsupportedVersion(let v): return "Unsupported OpenAPI version '\(v)' (3.0.x / 3.1.x / 3.2.x supported)"
         }
     }
 }
 
+/// Where an operation lives in a document. OpenAPI 3.2 gives the path item a fixed
+/// field per standard method (`get` … `trace`, plus `query`) and puts every other
+/// method under `additionalOperations`, keyed with the exact capitalization sent on
+/// the wire (`COPY`, `PROPFIND`). Everything that reads or targets an operation
+/// (projection, Overlay targets, reconciliation, authoring, the app) goes through
+/// here, so a custom method is never written as an invalid path-item key.
+public enum OperationLocation {
+    /// The path-item fields that hold an operation, lowercased as they appear.
+    public static let standardMethods: Set<String> = ["get", "put", "post", "delete", "options", "head",
+                                                      "patch", "trace", "query"]
+    public static let additionalOperationsKey = "additionalOperations"
+
+    public static func isStandard(_ method: String) -> Bool {
+        standardMethods.contains(method.lowercased())
+    }
+
+    /// Keys from the path item down to the operation object.
+    public static func pathItemKeys(method: String) -> [String] {
+        isStandard(method) ? [method.lowercased()] : [additionalOperationsKey, method]
+    }
+
+    /// Keys from the document root down to the operation object.
+    public static func keyPath(method: String, path: String) -> [String] {
+        ["paths", path] + pathItemKeys(method: method)
+    }
+
+    /// The method as sent: standard methods uppercased, custom ones verbatim.
+    public static func wireMethod(_ method: String) -> String {
+        isStandard(method) ? method.uppercased() : method
+    }
+
+    /// Every operation of a path item, standard fields first (in document order),
+    /// then `additionalOperations`. A custom entry that duplicates a standard
+    /// method is skipped: the spec forbids it and the fixed field wins.
+    public static func operations(in pathItem: JSONObject) -> [(method: String, value: JSONValue)] {
+        var result: [(method: String, value: JSONValue)] = []
+        for (key, value) in pathItem.entries where standardMethods.contains(key) {
+            result.append((key, value))
+        }
+        for (key, value) in pathItem[additionalOperationsKey]?.objectValue?.entries ?? []
+        where !isStandard(key) {
+            result.append((key, value))
+        }
+        return result
+    }
+
+    /// Custom entries that name a standard method (invalid, ignored).
+    static func shadowedAdditionalOperations(in pathItem: JSONObject) -> [String] {
+        (pathItem[additionalOperationsKey]?.objectValue?.entries ?? []).map(\.key).filter(isStandard)
+    }
+}
+
+/// OpenAPI 3.2 Example Objects can carry `dataValue` (the data) or
+/// `serializedValue` (the wire form, a string) instead of `value`. A serialized
+/// JSON example is parsed, so it isn't sent as a quoted JSON string.
+public enum ExampleValue {
+    public static func of(_ example: JSONValue) -> JSONValue? {
+        if let value = example["value"] ?? example["dataValue"] { return value }
+        guard let serialized = example["serializedValue"] else { return nil }
+        if let text = serialized.stringValue, let parsed = try? JSONValue.parse(text) { return parsed }
+        return serialized
+    }
+}
+
 public enum Projector {
-    static let httpMethods: Set<String> = ["get", "put", "post", "delete", "options", "head", "patch", "trace"]
+    static let httpMethods: Set<String> = OperationLocation.standardMethods
 
     public static func project(_ effective: JSONValue) throws -> ApiProjection {
         guard let root = effective.objectValue else { throw ProjectionError.notAnObject }
         guard let version = root["openapi"]?.stringValue else { throw ProjectionError.missingOpenAPIVersion }
-        guard version.hasPrefix("3.0") || version.hasPrefix("3.1") else {
+        guard version.hasPrefix("3.0") || version.hasPrefix("3.1") || version.hasPrefix("3.2") else {
             throw ProjectionError.unsupportedVersion(version)
         }
+        let isPre32 = !version.hasPrefix("3.2")
 
         var diagnostics: [String] = []
         var externalRefs: [String] = []
@@ -109,11 +174,28 @@ public enum Projector {
                 guard let pathItem = resolvedPathItem.objectValue else { continue }
                 let pathLevelParams = pathItem["parameters"]?.arrayValue ?? []
 
-                for (method, opValue) in pathItem.entries where httpMethods.contains(method) {
+                for shadowed in OperationLocation.shadowedAdditionalOperations(in: pathItem) {
+                    diagnostics.append("paths['\(path)'].additionalOperations['\(shadowed)'] names a standard method; "
+                                       + "use the '\(shadowed.lowercased())' field instead. Ignored")
+                }
+                for (method, opValue) in OperationLocation.operations(in: pathItem) {
+                    let wire = OperationLocation.wireMethod(method)
                     let resolvedOp = resolver.resolve(opValue, externalRefs: &externalRefs, trail: [])
                     guard let opObj = resolvedOp.objectValue else {
-                        diagnostics.append("Operation \(method.uppercased()) \(path) is not an object; skipped")
+                        diagnostics.append("Operation \(wire) \(path) is not an object; skipped")
                         continue
+                    }
+                    // Projected anyway, so a request never disappears, but the export
+                    // of an older document won't validate.
+                    if isPre32, method == "query" || !OperationLocation.isStandard(method) {
+                        diagnostics.append("\(wire) \(path) needs OpenAPI 3.2; this document is \(version)")
+                    }
+                    for case let param? in (pathLevelParams + (opObj["parameters"]?.arrayValue ?? []))
+                        .map({ resolver.resolve($0, externalRefs: &externalRefs, trail: []).objectValue })
+                    where param["in"]?.stringValue == "querystring" {
+                        let name = param["name"]?.stringValue ?? "?"
+                        diagnostics.append("\(wire) \(path): the querystring parameter '\(name)' isn't filled in yet; "
+                                           + "write the query string in the URL")
                     }
                     operations.append(makeOperation(
                         method: method, path: path, op: opObj,
@@ -187,7 +269,7 @@ public enum Projector {
                 requestBody = ApiRequestBody(
                     description: b["description"]?.stringValue,
                     required: b["required"]?.boolValue ?? false,
-                    content: (b["content"]?.objectValue?.entries ?? []).map { ($0.key, $0.value) },
+                    content: resolvedContent(b["content"], resolver: resolver, externalRefs: &externalRefs),
                     raw: resolved
                 )
             }
@@ -201,7 +283,7 @@ public enum Projector {
                 responses.append(ApiResponse(
                     statusCode: code,
                     description: r["description"]?.stringValue,
-                    content: (r["content"]?.objectValue?.entries ?? []).map { ($0.key, $0.value) },
+                    content: resolvedContent(r["content"], resolver: resolver, externalRefs: &externalRefs),
                     headers: r["headers"],
                     raw: resolved
                 ))
@@ -209,7 +291,7 @@ public enum Projector {
         }
 
         return ApiOperation(
-            method: method.uppercased(),
+            method: OperationLocation.wireMethod(method),
             path: path,
             operationId: op["operationId"]?.stringValue,
             summary: op["summary"]?.stringValue,
@@ -222,6 +304,17 @@ public enum Projector {
             servers: op["servers"]?.arrayValue ?? pathItemServers ?? rootServers,
             raw: .object(op)
         )
+    }
+}
+
+extension Projector {
+    /// Media types by name. OpenAPI 3.2 lets a Media Type Object be a `$ref`
+    /// (`components.mediaTypes`), so each entry is resolved.
+    static func resolvedContent(_ content: JSONValue?, resolver: RefResolver,
+                                externalRefs: inout [String]) -> [(mediaType: String, value: JSONValue)] {
+        (content?.objectValue?.entries ?? []).map {
+            ($0.key, resolver.resolve($0.value, externalRefs: &externalRefs, trail: []))
+        }
     }
 }
 

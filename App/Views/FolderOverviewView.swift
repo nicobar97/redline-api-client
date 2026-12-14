@@ -104,9 +104,10 @@ struct FolderOverviewView: View {
         .help("Show \(title)")
     }
 
-    /// On import, OpenAPI tags become folders: show the tag's description.
+    /// On import, OpenAPI tags become folders (nested ones for 3.2 tag parents):
+    /// show the tag's description.
     private var tagDescription: String? {
-        guard path.count == 1, let tags = model.projection?.document["tags"]?.arrayValue else { return nil }
+        guard let tags = model.projection?.document["tags"]?.arrayValue else { return nil }
         let tag = tags.first { $0["name"]?.stringValue == folder.name }
         guard let text = tag?["description"]?.stringValue, !text.isEmpty else { return nil }
         return text

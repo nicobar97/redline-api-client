@@ -1517,3 +1517,33 @@ Remaining costs:
   typing). App build succeeds. Not tried in the GUI: whether programmatic
   focus selects the URL so ⌘V replaces it (if not, the paste still applies,
   since the field only has to contain the command's start).
+
+### OpenAPI 3.2
+
+- User asks for OpenAPI 3.2.0 support.
+- ContractKit `OperationLocation` is the single place that knows where an
+  operation lives: the fixed path-item fields (`get` … `trace`, plus 3.2's
+  `query`) or `additionalOperations['<METHOD>']` for any other method, case
+  kept as sent. Projection, `operationTarget` (and so property/parameter
+  targets), reconciliation (identity and diff), workspace authoring
+  (`setCreatedOperation` / `removeCreatedOperation`) and the app's key-path
+  lookups all go through it. `wireMethod` uppercases standard methods only.
+- Projection accepts 3.2.x. QUERY and custom methods are projected in 3.0/3.1
+  documents too (a ⌘T request switched to QUERY lives in a 3.1 workspace
+  document and must not vanish), with a "needs OpenAPI 3.2" diagnostic. A
+  custom entry naming a standard method is ignored with a diagnostic (the spec
+  forbids it).
+- Media Type Objects are `$ref`-resolved (3.2 `components.mediaTypes`).
+  Examples fall back to `dataValue` / `serializedValue` (`ExampleValue.of`).
+- `in: querystring` parameters: reported as a diagnostic (write the query in
+  the URL); not filled in yet.
+- Import: 3.2 tag `parent` nests folders (a parent folder is created even when
+  it tags nothing itself; unknown parents and cycles stay top level). Folder
+  overview shows the tag description for nested folders too.
+- Method menus offer QUERY (teal pill) and keep an imported custom method in
+  the list. Settings shows "3.0 / 3.1 / 3.2".
+- Workspace documents stay `3.1.0`, so exports of app-made collections still
+  validate with 3.1 tools.
+- Checked on the wire: URLSession sends QUERY and COPY with their bodies
+  (loopback listener). 9 new XCTest; 169 XCTest + 9 Swift Testing pass;
+  harness passes; app build succeeds.
