@@ -3,7 +3,7 @@
 **A native macOS API client built around your OpenAPI contract.**
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
-[![Platform: macOS 15+](https://img.shields.io/badge/platform-macOS%2015%2B-lightgrey.svg)](#install)
+[![Platform: macOS 15+, Apple silicon](https://img.shields.io/badge/platform-macOS%2015%2B%20%C2%B7%20Apple%20silicon-lightgrey.svg)](#install)
 [![Built with SwiftUI](https://img.shields.io/badge/built%20with-SwiftUI-orange.svg)](https://developer.apple.com/xcode/swiftui/)
 [![Latest release](https://img.shields.io/github/v/release/nicobar97/redline-api-client?label=release)](https://github.com/nicobar97/redline-api-client/releases/latest)
 
@@ -60,7 +60,7 @@ The name comes from *redlining* a contract: you mark it up, but the original sta
 2. Open it and drag **Redline** to **Applications**.
 3. The first time, Control-click Redline and choose **Open**. Builds are signed but not notarized yet, so macOS asks once.
 
-Redline needs **macOS 15 or later**. Liquid Glass appears on macOS 26; earlier versions get the standard look.
+Redline needs a Mac with **Apple silicon** and **macOS 15 or later**. Liquid Glass appears on macOS 26; earlier versions get the standard look. Version 0.1.6 is the last release that runs on Intel Macs.
 
 Updates are signed and installed from **Settings ▸ Updates**. You can also reinstall any earlier release from there.
 

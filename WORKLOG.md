@@ -1269,3 +1269,24 @@ Remaining costs:
   self-signed HTTPS server: refused when on, accepted when off, both transports.
 - 160 ContractKit tests pass; app builds. Not tried in the GUI. Not done: cURL
   import of `--aws-sigv4`, a Postman awsv4 import test.
+
+### Smaller release: Apple silicon only, stripped
+
+- User request: build for arm only and reduce the download size.
+- v0.1.4 measured: 22 MB app / 8.4 MB DMG. Main binary 18 MB = two 9 MB slices
+  (x86_64 + arm64), each mostly symbol table (`__LINKEDIT` 5.8 MB of the arm64
+  slice): `xcodebuild build` never stripped. Assets.car 1.9 MB (icon, 1.2 MB of
+  it the 1024 px PNG). Sparkle.framework 2.7 MB, universal.
+- `release.sh`: `ARCHS=arm64`, `generic/platform=macOS`, `DEPLOYMENT_POSTPROCESSING`
+  + `STRIP_INSTALLED_PRODUCT` (the dSYM is still written first), and a guard that
+  the binary is arm64 only. Sparkle 2.10.1's `generate_appcast` marks an
+  arm64-only build `sparkle:hardwareRequirements` arm64, so Intel Macs stay on
+  0.1.6 rather than updating to an app that can't launch.
+- README and the release's install note say Apple silicon; 0.1.6 is the last
+  Intel release (it was cut before this change).
+- DMG compressed with LZMA (`ULMO`) instead of zlib (`UDZO`).
+- Measured with release.sh's exact flags (unsigned): binary 18.1 → 3.5 MB, app
+  22 → 8.1 MB, DMG 8.4 → 3.8 MB (UDZO 4.8, ULFO 4.5, ULMO 3.8). dSYMs still written.
+- Not done: Sparkle stays universal (thinning it means re-signing its XPC
+  services and helper app); the icon PNGs are already 8-bit, shrinking them
+  further is lossy.

@@ -95,7 +95,7 @@ cat >> "$WORK/github-notes.md" <<'EOF'
 
 ## Install
 
-Download the DMG, open it, and drag Redline to Applications. Requires macOS 15 or later. This build is signed with an Apple Development certificate but is not notarized; macOS may require Control-click → Open on first launch.
+Download the DMG, open it, and drag Redline to Applications. Requires a Mac with Apple silicon and macOS 15 or later. This build is signed with an Apple Development certificate but is not notarized; macOS may require Control-click → Open on first launch.
 EOF
 
 # The README names no version (it links to the latest release), so only the
@@ -121,16 +121,28 @@ TRACKED_UPDATED=1
 
 echo "Building Redline $VERSION (build $BUILD_NUMBER)…"
 xcodebuild -resolvePackageDependencies -project Redline.xcodeproj -scheme Redline -derivedDataPath "$WORK/DerivedData"
+# Apple silicon only, symbols stripped: about a third of the download. A plain
+# `build` doesn't strip (only `archive` does); DEPLOYMENT_POSTPROCESSING turns it
+# on, after the dSYM is written, so crash logs can still be symbolicated from
+# $WORK/DerivedData/Build/Products/Release/Redline.app.dSYM. Sparkle's
+# generate_appcast sees the arm64-only binary and marks the update
+# `sparkle:hardwareRequirements` arm64, so Intel Macs stay on the last universal
+# release (0.1.6) instead of installing one that can't launch.
 xcodebuild -project Redline.xcodeproj -scheme Redline -configuration Release \
-  -destination 'platform=macOS' -derivedDataPath "$WORK/DerivedData" build
+  -destination 'generic/platform=macOS' -derivedDataPath "$WORK/DerivedData" \
+  ARCHS=arm64 ONLY_ACTIVE_ARCH=NO DEPLOYMENT_POSTPROCESSING=YES STRIP_INSTALLED_PRODUCT=YES build
 APP="$WORK/DerivedData/Build/Products/Release/Redline.app"
 codesign --verify --deep --strict "$APP"
+[[ "$(lipo -archs "$APP/Contents/MacOS/Redline")" == "arm64" ]] || {
+  echo "Expected an arm64-only app, got: $(lipo -archs "$APP/Contents/MacOS/Redline")" >&2; exit 1;
+}
 STAGE="$WORK/image-root"
 mkdir -p "$STAGE"
 ditto "$APP" "$STAGE/Redline.app"
 ln -s /Applications "$STAGE/Applications"
 DMG="$WORK/Redline-$VERSION.dmg"
-hdiutil create -volname "Redline $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+# LZMA (ULMO) instead of zlib (UDZO): about 20% smaller; opens on macOS 10.15+.
+hdiutil create -volname "Redline $VERSION" -srcfolder "$STAGE" -ov -format ULMO "$DMG"
 hdiutil verify "$DMG"
 
 SPARKLE_BIN="$WORK/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin"
