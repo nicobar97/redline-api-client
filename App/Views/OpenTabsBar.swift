@@ -173,7 +173,7 @@ private struct CollectionChip: View {
                 .font(.caption)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .frame(maxWidth: 180)
+                .frame(maxWidth: 300)
             CountBubble(count: count)
         }
         .foregroundStyle(isActive ? .primary : .secondary)

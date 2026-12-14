@@ -948,3 +948,8 @@ Remaining costs:
 - `glassButton(prominent:)` sets `.buttonBorderShape(.capsule)`: Send, New Request,
   Sync and the environment menu are capsules like the tabs and pills.
 - Build succeeds. Not seen on screen (glass doesn't render offscreen).
+
+### Collection bar: longer names
+
+- User request: wider collection pills. The name's maximum width goes from 180 to
+  300 pt before it's cut in the middle.
