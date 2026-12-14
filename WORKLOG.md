@@ -885,3 +885,24 @@ Remaining costs:
 - The sidebar's selection highlight stays native. It's drawn by the system list, and
   replacing it would mean giving up native selection and keyboard navigation.
 - Build succeeds. Glass doesn't render offscreen; not yet seen on screen.
+
+### Glass selection in the sidebar; glass Send button
+
+- User request: the sidebar's solid-blue selection and the Send button weren't glass.
+- Send (request editor and draft editor) uses `glassButton(prominent: true)`.
+- Sidebar: SwiftUI's `List` is an AppKit outline view (`SwiftUIOutlineListView`)
+  whose highlight SwiftUI can't restyle. `NativeHighlightRemover`, a zero-size
+  `NSViewRepresentable` in the section header, finds that table and sets
+  `selectionHighlightStyle = .none`. The selected row instead gets
+  `.listRowBackground(SelectionBubble)`: Liquid Glass tinted with the accent (40 %),
+  inset 8 pt. Collections, requests and drafts follow the same selection rule as the
+  List's binding.
+- Probe on the real sidebar: selection still follows the model (row 1 → 4); the
+  table keeps `style = .sourceList` and its transparent source-list background; the
+  selected row's interior style stays normal, so its text doesn't turn white.
+  Keyboard navigation, type-select, VoiceOver and drag & drop are untouched.
+- If a future SwiftUI doesn't use an `NSTableView`, nothing is found and the native
+  highlight stays.
+- Discussed with the user first: a full custom sidebar was the alternative, rejected
+  for the keyboard/accessibility/drag-and-drop rework it would need.
+- Build succeeds. Glass isn't rendered offscreen; not yet seen on screen.

@@ -122,7 +122,7 @@ struct OperationDetailView: View {
             } label: {
                 Label("Send", systemImage: "paperplane.fill")
             }
-            .buttonStyle(.borderedProminent)
+            .glassButton(prominent: true)
             .help("Send request (⌘↩)")
         }
         .padding(.horizontal, DS.gutter)

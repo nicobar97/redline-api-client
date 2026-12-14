@@ -61,6 +61,9 @@ struct SidebarView<AddMenu: View>: View {
                 }
             } header: {
                 Text("Collections")
+                    // SwiftUI's List is an AppKit outline view on macOS: turn off its
+                    // highlight so the selected row shows the glass bubble instead.
+                    .background(NativeHighlightRemover())
                     .contextMenu {
                         Button("Expand All") { model.setAllExpanded(true) }
                         Button("Collapse All") { model.setAllExpanded(false) }
@@ -286,6 +289,8 @@ private struct CollectionRows: View {
             .contentShape(Rectangle())
             .toggleExpansionOnDoubleClick { model.setExpanded(collection.id, !model.isExpanded(collection.id)) }
             .tag(SidebarTag.collection(collection.id))
+            .listRowBackground(SelectionBubble(selected: model.selectedDraftId == nil && model.selectedRequestId == nil
+                                               && model.selectedCollectionId == collection.id))
             .accessibilityLabel("Collection \(collection.name)")
             .sidebarDropTarget(collectionId: collection.id, folderId: nil)
             .contextMenu { contextMenu }
@@ -419,6 +424,55 @@ private struct CollectionIconTile: View {
     }
 }
 
+/// The selected row's background: a Liquid Glass bubble tinted with the accent
+/// (a soft accent fill before macOS 26). Unselected rows draw nothing.
+private struct SelectionBubble: View {
+    let selected: Bool
+
+    var body: some View {
+        if selected {
+            let shape = RoundedRectangle(cornerRadius: DS.cornerMedium)
+            Group {
+                if #available(macOS 26.0, *) {
+                    shape.fill(Color.clear)
+                        .glassEffect(.regular.tint(Color.accentColor.opacity(0.4)), in: shape)
+                } else {
+                    shape.fill(Color.accentColor.opacity(0.25))
+                }
+            }
+            .padding(.horizontal, DS.space2)
+            .padding(.vertical, 1)
+        }
+    }
+}
+
+/// Switches off the AppKit selection highlight of the outline view behind SwiftUI's
+/// sidebar `List`, so `SelectionBubble` is the only selection drawn. Selection,
+/// keyboard navigation, type-select and accessibility are untouched: only the
+/// drawing changes. If no outline view is found (a future SwiftUI), the native
+/// highlight simply stays.
+private struct NativeHighlightRemover: NSViewRepresentable {
+    func makeNSView(context: Context) -> Finder { Finder() }
+    func updateNSView(_ view: Finder, context: Context) { view.apply() }
+
+    final class Finder: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            apply()
+        }
+
+        func apply() {
+            DispatchQueue.main.async { [weak self] in
+                var view = self?.superview
+                while let current = view, !(current is NSTableView) { view = current.superview }
+                if let table = view as? NSTableView, table.selectionHighlightStyle != .none {
+                    table.selectionHighlightStyle = .none
+                }
+            }
+        }
+    }
+}
+
 /// Workspace-owned draft request row.
 private struct DraftRow: View {
     @Environment(AppModel.self) private var model
@@ -451,6 +505,7 @@ private struct DraftRow: View {
         .padding(.vertical, DS.space0)
         .contentShape(Rectangle())
         .tag(key)
+        .listRowBackground(SelectionBubble(selected: model.selectedDraftId == draft.id))
         .accessibilityLabel("\(shown.method.uppercased()) \(shown.name)")
         .draggable(SidebarDragPayload(kind: .draft, collectionId: collectionId, itemId: draft.id))
         .sidebarDropTarget(collectionId: collectionId, folderId: parentFolderId, beforeItemId: draft.id)
@@ -501,6 +556,7 @@ private struct RequestRow: View {
         .padding(.vertical, DS.space0)
         .contentShape(Rectangle())
         .tag(reference.id)
+        .listRowBackground(SelectionBubble(selected: model.selectedDraftId == nil && model.selectedRequestId == reference.id))
         .accessibilityLabel("\(reference.method.uppercased()) \(reference.path)")
         .accessibilityHint(operation?.summary ?? reference.displayName ?? "")
         .draggable(SidebarDragPayload(kind: .request, collectionId: collectionId, itemId: reference.id))
