@@ -1420,3 +1420,16 @@ Remaining costs:
 - Collection overview unchanged (same groups, names and order).
 - Harness: 6 checks on folder selection. App build succeeds. Not tried in the
   GUI.
+
+### Selection highlights fade
+
+- User asks: the selection highlights in the sidebar and the tab bar should
+  fade in too.
+- Sidebar: `SelectionBubble` keeps a container and fades the glass bubble in
+  on the new row and out on the old one (`.transition(.opacity)` +
+  `.motion(value: selected)`).
+- Tab bar and collection bar: `TabBubble` animates the accent tint of the
+  active chip (`.motion(value: active)`), glass on macOS 26, fill before.
+- Both follow Settings ▸ Appearance ▸ Motion (Off: instant). App build
+  succeeds. Not tried in the GUI: if the List rebuilds a row's background view
+  rather than updating it, the sidebar fade may not show.

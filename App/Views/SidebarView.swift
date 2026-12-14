@@ -518,19 +518,25 @@ private struct SelectionBubble: View {
     let selected: Bool
 
     var body: some View {
-        if selected {
-            let shape = RoundedRectangle(cornerRadius: DS.cornerMedium)
-            Group {
-                if #available(macOS 26.0, *) {
-                    shape.fill(Color.clear)
-                        .glassEffect(.regular.tint(accent.opacity(0.4)), in: shape)
-                } else {
-                    shape.fill(accent.opacity(0.25))
+        // A container that stays, so the bubble fades in on the newly selected row
+        // and out on the old one (at the Animations speed in Settings).
+        ZStack {
+            if selected {
+                let shape = RoundedRectangle(cornerRadius: DS.cornerMedium)
+                Group {
+                    if #available(macOS 26.0, *) {
+                        shape.fill(Color.clear)
+                            .glassEffect(.regular.tint(accent.opacity(0.4)), in: shape)
+                    } else {
+                        shape.fill(accent.opacity(0.25))
+                    }
                 }
+                .padding(.horizontal, DS.space2)
+                .padding(.vertical, 1)
+                .transition(.opacity)
             }
-            .padding(.horizontal, DS.space2)
-            .padding(.vertical, 1)
         }
+        .motion(value: selected)
     }
 }
 

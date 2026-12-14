@@ -117,13 +117,17 @@ private struct TabBubble: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
+        // The accent tint fades in on the newly active tab and out on the old one
+        // (at the Animations speed in Settings).
         if #available(macOS 26.0, *) {
             content.glassEffect(active ? .regular.tint(accent.opacity(0.35)).interactive()
                                        : .regular.interactive(),
                                 in: .capsule)
+                .motion(value: active)
         } else {
             content.background(active ? accent.opacity(0.2) : Color.primary.opacity(0.06),
                                in: Capsule())
+                .motion(value: active)
         }
     }
 }
