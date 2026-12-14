@@ -47,11 +47,16 @@ private struct SidebarList: View {
         Binding {
             if let draft = model.selectedDraftId { return RequestKey.draft(draft) }
             if let ref = model.selectedRequestId { return ref }
+            if let folder = model.selectedFolderId { return SidebarTag.folder(folder) }
             return model.selectedCollectionId.map(SidebarTag.collection)
         } set: { newValue in
             guard let newValue else { return }
             if let collectionId = SidebarTag.collectionId(newValue) {
                 model.selectCollection(collectionId)
+            } else if let folderId = SidebarTag.folderId(newValue) {
+                if let owner = model.clientData.collections.collection(containing: folderId) {
+                    model.selectFolder(folderId, collectionId: owner.id)
+                }
             } else if let draftId = RequestKey.draftId(newValue) {
                 if let owner = model.clientData.collections.collection(containing: draftId) {
                     model.openDraft(draftId, collectionId: owner.id)
@@ -205,9 +210,14 @@ private extension View {
 /// List selection tags for collection header rows.
 private enum SidebarTag {
     private static let prefix = "collection:"
+    private static let folderPrefix = "folder:"
     static func collection(_ id: String) -> String { prefix + id }
     static func collectionId(_ tag: String) -> String? {
         tag.hasPrefix(prefix) ? String(tag.dropFirst(prefix.count)) : nil
+    }
+    static func folder(_ id: String) -> String { folderPrefix + id }
+    static func folderId(_ tag: String) -> String? {
+        tag.hasPrefix(folderPrefix) ? String(tag.dropFirst(folderPrefix.count)) : nil
     }
 }
 
@@ -293,6 +303,7 @@ private struct SidebarRows: View {
                 FolderRow(folderId: id, name: name, count: count, collectionId: row.collectionId,
                           depth: row.depth, isExpanded: row.isExpanded, descendants: row.descendants)
                     .equatable()
+                    .sidebarRow(tag: SidebarTag.folder(id), selected: selected == SidebarTag.folder(id))
             case .request(let ref):
                 let inOpenSource = ref.sourceId == model.selectedSourceId
                 let operation = inOpenSource ? model.operation(method: ref.method, path: ref.path) : nil
@@ -319,6 +330,7 @@ private struct SidebarRows: View {
     private var selectedTag: String? {
         if let draft = model.selectedDraftId { return RequestKey.draft(draft) }
         if let ref = model.selectedRequestId { return ref }
+        if let folder = model.selectedFolderId { return SidebarTag.folder(folder) }
         return model.selectedCollectionId.map(SidebarTag.collection)
     }
 }
@@ -456,6 +468,7 @@ private struct FolderRow: View, Equatable {
         .draggable(SidebarDragPayload(kind: .folder, collectionId: collectionId, itemId: folderId))
         .sidebarDropTarget(collectionId: collectionId, folderId: folderId)
         .contextMenu {
+            Button("Show Overview") { model.selectFolder(folderId, collectionId: collectionId) }
             Button("Expand All") { model.setSubtreeExpanded(folderId, items: items, true) }
             Button("Collapse All") { model.setSubtreeExpanded(folderId, items: items, false) }
             Divider()

@@ -1397,3 +1397,26 @@ Remaining costs:
 - Reverted the 40-item limit on the expand animation (it dropped the animation
   for big folders): opening and closing animates at any size again, as before.
 - App build succeeds. Not tried in the GUI.
+
+### Folder overview
+
+- User asks: selecting a folder in the sidebar opens an overview like the
+  collection's, with the requests it holds; the collection's tabs (source,
+  auth, variables, export) aren't needed for a folder.
+- Model: `selectedFolderId` (cleared by opening a request or draft, selecting a
+  collection, clearing the selection, or deleting the folder or a parent),
+  `selectFolder(_:collectionId:)` (selects the collection only when needed, so
+  switching between folders of one collection doesn't reload its overlay), and
+  `currentFolderPath` via `folderPath(to:)` (CollectionTree).
+- Sidebar: folder rows are selectable (`folder:<id>` tag, the glass bubble);
+  their menu has Show Overview. Chevron and double-click still open and close.
+- `FolderOverviewView` (ContentView shows it after a request or draft, before
+  the collection's home): header with a breadcrumb (collection and parent
+  folders, each clickable) and the OpenAPI tag's description for top-level
+  folders; quick actions New Request Here, New Subfolder, Rename; tiles for
+  requests (here / in subfolders), subfolders, unsaved, last responses; the
+  requests via `EndpointsSummary`, now taking items + folder, with the folder's
+  own requests first and open.
+- Collection overview unchanged (same groups, names and order).
+- Harness: 6 checks on folder selection. App build succeeds. Not tried in the
+  GUI.

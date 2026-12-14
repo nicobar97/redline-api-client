@@ -55,7 +55,8 @@ struct CollectionOverviewView: View {
                     scrolling {
                         header
                         HealthSummary(collection: collection, source: source, snapshotInfo: snapshotInfo)
-                        EndpointsSummary(collection: collection, expanded: $expandedFolders, showAll: $showAllFolders)
+                        EndpointsSummary(items: collection.items, collectionId: collection.id,
+                                         expanded: $expandedFolders, showAll: $showAllFolders)
                     }
                 case .source:
                     scrolling { sourceTab }
@@ -426,7 +427,7 @@ private struct HealthSummary: View {
     }
 }
 
-private struct HealthTile: View {
+struct HealthTile: View {
     let title: String
     let systemImage: String
     let value: String
@@ -458,13 +459,20 @@ private struct HealthTile: View {
 
 // MARK: - Endpoints
 
-/// The collection's requests by top-level folder (one folder per OpenAPI tag on
-/// import): counts per method, expandable to the list; a click opens the request.
-private struct EndpointsSummary: View {
+/// The requests of a collection or folder by top-level folder (one folder per
+/// OpenAPI tag on import): counts per method, expandable to the list; a click
+/// opens the request. In a folder, the requests directly in it come first.
+struct EndpointsSummary: View {
     @Environment(AppModel.self) private var model
-    let collection: ClientData.Collection
+    let items: [ClientData.Collection.Item]
+    let collectionId: String
+    /// Set for a folder's overview: new requests go there, its own requests lead.
+    var folderId: String? = nil
     @Binding var expanded: Set<String>
     @Binding var showAll: Bool
+
+    /// The group holding the requests that sit directly at this level.
+    static let looseGroupId = "__root__"
 
     /// Folders listed before "Show All": the sidebar holds the full tree, and each
     /// row costs about a millisecond on every collection switch.
@@ -479,7 +487,7 @@ private struct EndpointsSummary: View {
     private var groups: [Group] {
         var result: [Group] = []
         var loose: [ClientData.Collection.Item] = []
-        for item in collection.items {
+        for item in items {
             if case .folder(let folder) = item {
                 result.append(Group(id: folder.id, name: folder.name, items: Self.flatten(folder.items)))
             } else {
@@ -487,7 +495,13 @@ private struct EndpointsSummary: View {
             }
         }
         if !loose.isEmpty {
-            result.append(Group(id: "__root__", name: result.isEmpty ? "Requests" : "Other Requests", items: loose))
+            if folderId != nil {
+                result.insert(Group(id: Self.looseGroupId, name: result.isEmpty ? "Requests" : "In This Folder",
+                                    items: loose), at: 0)
+            } else {
+                result.append(Group(id: Self.looseGroupId, name: result.isEmpty ? "Requests" : "Other Requests",
+                                    items: loose))
+            }
         }
         return result
     }
@@ -506,7 +520,7 @@ private struct EndpointsSummary: View {
                 HStack {
                     Text("No requests yet.").foregroundStyle(.secondary)
                     Spacer()
-                    Button("New Request") { model.beginNewRequest(collectionId: collection.id) }
+                    Button("New Request") { model.beginNewRequest(collectionId: collectionId, folderId: folderId) }
                 }
                 .padding(.vertical, DS.space2)
             }
@@ -517,7 +531,7 @@ private struct EndpointsSummary: View {
                 if expanded.contains(group.id) {
                     ForEach(group.items, id: \.id) { item in
                         Divider().padding(.leading, DS.space5)
-                        EndpointRow(item: item, collectionId: collection.id)
+                        EndpointRow(item: item, collectionId: collectionId)
                     }
                 }
             }
@@ -542,7 +556,7 @@ private struct EndpointsSummary: View {
                     .foregroundStyle(.secondary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
                     .frame(width: 12)
-                Image(systemName: group.id == "__root__" ? "tray" : "folder")
+                Image(systemName: group.id == Self.looseGroupId ? "tray" : "folder")
                     .foregroundStyle(.secondary)
                 Text(group.name).lineLimit(1)
                 Spacer(minLength: DS.space2)

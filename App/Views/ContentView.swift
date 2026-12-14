@@ -162,6 +162,8 @@ private struct DetailColumn: View {
                 .id(RequestKey.draft(draft.id))
         } else if let op = model.selectedOperation {
             OperationDetailView(operation: op)
+        } else if let collection = model.currentCollection, let path = model.currentFolderPath {
+            FolderOverviewView(collection: collection, path: path)
         } else if let collection = model.currentCollection {
             CollectionOverviewView(collection: collection)
         } else {

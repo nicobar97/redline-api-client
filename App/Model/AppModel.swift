@@ -42,10 +42,13 @@ final class AppModel {
     var clientData: ClientData
     var selectedCollectionId: String?
     var selectedOperationId: String?
-    var selectedDraftId: String?
+    var selectedDraftId: String? { didSet { if selectedDraftId != nil { selectedFolderId = nil } } }
     /// Identity of the open contract request (reference id) — runtime values and
     /// auth are per request, so duplicates behave independently.
-    var selectedRequestId: String?
+    var selectedRequestId: String? { didSet { if selectedRequestId != nil { selectedFolderId = nil } } }
+    /// The folder whose overview shows (in `selectedCollectionId`). Opening a
+    /// request or draft, or selecting a collection, clears it.
+    var selectedFolderId: String?
 
     // MARK: Open-request tabs
 
@@ -153,6 +156,23 @@ final class AppModel {
         clientData.collections.first { $0.id == selectedCollectionId }
     }
 
+    /// Opens a folder's overview: its collection is selected (source, overlay,
+    /// projection) and the folder shown instead of the collection's home.
+    func selectFolder(_ folderId: String, collectionId: String) {
+        if selectedCollectionId != collectionId || selectedRequestId != nil || selectedDraftId != nil
+            || selectedOperationId != nil {
+            selectCollection(collectionId)
+        }
+        activeTabId = nil
+        selectedFolderId = folderId
+    }
+
+    /// The selected folder and the folders above it, outermost first.
+    var currentFolderPath: [ClientData.Collection]? {
+        guard let selectedFolderId else { return nil }
+        return currentCollection?.items.folderPath(to: selectedFolderId)
+    }
+
     var currentSource: SourceStore.SourceRecord? {
         source(withId: selectedSourceId)
     }
@@ -195,6 +215,7 @@ final class AppModel {
 
     func selectCollection(_ id: String) {
         selectedCollectionId = id
+        selectedFolderId = nil
         selectedOperationId = nil
         selectedDraftId = nil
         selectedRequestId = nil
@@ -207,6 +228,7 @@ final class AppModel {
 
     func clearSelection() {
         selectedCollectionId = nil
+        selectedFolderId = nil
         selectedSourceId = nil
         selectedOperationId = nil
         selectedDraftId = nil

@@ -135,6 +135,15 @@ extension Array where Element == CollectionItem {
 
     var requestCount: Int { requestIds.count }
 
+    /// The folders from this level down to the folder `id`, outermost first.
+    func folderPath(to id: String) -> [ClientData.Collection]? {
+        for case .folder(let folder) in self {
+            if folder.id == id { return [folder] }
+            if let below = folder.items.folderPath(to: id) { return [folder] + below }
+        }
+        return nil
+    }
+
     var folderCount: Int {
         reduce(0) { count, item in
             guard case .folder(let folder) = item else { return count }

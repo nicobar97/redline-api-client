@@ -74,6 +74,8 @@ extension AppModel {
         updateCollection(collectionId) { $0.items = $0.items.removing(folderId) }
         closeTabs(forItems: contained)
         forgetRequestState(contained)
+        // Its overview (or a subfolder's) was showing: go back to the collection's.
+        if selectedFolderId != nil, currentFolderPath == nil { selectedFolderId = nil }
     }
 
     func folderName(collectionId: String, folderId: String) -> String? {
