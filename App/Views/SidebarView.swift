@@ -69,29 +69,40 @@ private struct SidebarList: View {
 
     var body: some View {
         @Bindable var model = model
-        List(selection: selection) {
-            Section {
-                SidebarRows(searchText: searchText)
-                if model.clientData.collections.isEmpty {
-                    VStack(alignment: .leading, spacing: DS.space1) {
-                        Text("No collections yet").font(.callout)
-                        Text("Import a file, paste a document, or add a URL.")
-                            .font(.caption).foregroundStyle(.secondary)
+        ScrollViewReader { proxy in
+            List(selection: selection) {
+                Section {
+                    SidebarRows(searchText: searchText)
+                    if model.clientData.collections.isEmpty {
+                        VStack(alignment: .leading, spacing: DS.space1) {
+                            Text("No collections yet").font(.callout)
+                            Text("Import a file, paste a document, or add a URL.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, DS.space1)
                     }
-                    .padding(.vertical, DS.space1)
+                } header: {
+                    Text("Collections")
+                        // SwiftUI's List is an AppKit outline view on macOS: turn off its
+                        // highlight so the selected row shows the glass bubble instead.
+                        .background(NativeHighlightRemover())
+                        .contextMenu {
+                            Button("Expand All") { model.setAllExpanded(true) }
+                            Button("Collapse All") { model.setAllExpanded(false) }
+                        }
                 }
-            } header: {
-                Text("Collections")
-                    // SwiftUI's List is an AppKit outline view on macOS: turn off its
-                    // highlight so the selected row shows the glass bubble instead.
-                    .background(NativeHighlightRemover())
-                    .contextMenu {
-                        Button("Expand All") { model.setAllExpanded(true) }
-                        Button("Collapse All") { model.setAllExpanded(false) }
-                    }
+            }
+            .listStyle(.sidebar)
+            // Selecting from elsewhere (the tab bar, a breadcrumb, a shortcut) scrolls
+            // the sidebar just enough to show the selection. A row that's already
+            // visible doesn't move (anchor nil = the minimum scroll).
+            .onChange(of: selection.wrappedValue) { _, tag in
+                guard let tag,
+                      let target = model.clientData.collections.sidebarScrollTarget(
+                        for: tag, searchText: searchText, isExpanded: model.isExpanded) else { return }
+                withMotion { proxy.scrollTo(target, anchor: nil) }
             }
         }
-        .listStyle(.sidebar)
         .onChange(of: model.uiRename) { _, target in
             switch target {
             case .collection(let id):

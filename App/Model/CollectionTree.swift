@@ -258,6 +258,23 @@ extension Array where Element == CollectionItem {
 }
 
 extension Array where Element == ClientData.Collection {
+    /// The row to scroll to so the selection `tag` is in view: the row itself,
+    /// or, when a collapsed collection or folder hides it, the nearest shown
+    /// ancestor (the expansion state is never changed). Nil when not in the tree.
+    func sidebarScrollTarget(for tag: String, searchText: String, isExpanded: (String) -> Bool) -> String? {
+        let shown = Set(sidebarRows(searchText: searchText, isExpanded: isExpanded).map(\.id))
+        if shown.contains(tag) { return tag }
+        let all = Dictionary(sidebarRows(searchText: searchText, isExpanded: { _ in true }).map { ($0.id, $0) },
+                             uniquingKeysWith: { first, _ in first })
+        guard var row = all[tag] else { return nil }
+        while let parent = row.parentFolderId, let folder = all["folder:" + parent] {
+            if shown.contains(folder.id) { return folder.id }
+            row = folder
+        }
+        let collection = "collection:" + row.collectionId
+        return shown.contains(collection) ? collection : nil
+    }
+
     /// The sidebar's rows, top to bottom. While searching, items are filtered
     /// (`filtered(by:)`) and every collection and folder is open.
     func sidebarRows(searchText: String, isExpanded: (String) -> Bool) -> [SidebarRow] {

@@ -1557,3 +1557,19 @@ Remaining costs:
   their actions; on Request, when it was sent, with reveal, Copy as cURL and
   Copy URL. Every new response opens on Response. Nothing removed.
 - App build succeeds. Not tried in the GUI.
+
+### Sidebar follows the selection
+
+- User asks: switching tabs in the tab bar should scroll the sidebar,
+  animated, so the highlighted row is in view.
+- `SidebarList` sits in a `ScrollViewReader`; on a selection change it calls
+  `scrollTo(target, anchor: nil)` inside `withMotion` (follows the Motion
+  setting): the minimum scroll, so a visible row (e.g. one just clicked)
+  doesn't move.
+- `sidebarScrollTarget(for:searchText:isExpanded:)` (CollectionTree, pure):
+  the row itself, or the nearest shown folder / collection when a collapsed
+  one hides it. Expansion state is never changed.
+- Notes for this batch moved to `notes/0.3.0.md` (user: these changes are
+  0.3.0).
+- Harness: 5 new checks (plus 5 for 3.2 tag nesting); app build succeeds.
+  Not tried in the GUI: whether List's scroll animates on macOS.
