@@ -40,6 +40,8 @@ extension AppModel {
         case single(String)
         case others(String)
         case all
+        /// Every tab of one collection.
+        case collection(String)
     }
 
     /// Unsaved, in-memory edits for one request. Nothing touches the Overlay until

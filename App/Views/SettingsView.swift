@@ -151,6 +151,7 @@ struct AppearanceSettings: View {
     @AppStorage(PreferenceKey.appearance) private var appearance = AppAppearance.system.rawValue
     @AppStorage(PreferenceKey.accent) private var accent = AppAccent.blue.rawValue
     @AppStorage(PreferenceKey.prettyResponses) private var pretty = true
+    @AppStorage(PreferenceKey.collectionBar) private var collectionBar = CollectionBarMode.multiple.rawValue
 
     var body: some View {
         Form {
@@ -186,6 +187,16 @@ struct AppearanceSettings: View {
                 }
             } footer: {
                 Text("Applies to controls, selection and highlights across the app.")
+            }
+            Section {
+                Picker("Collection bar", selection: $collectionBar) {
+                    ForEach(CollectionBarMode.allCases) { mode in
+                        Text(mode.label).tag(mode.rawValue)
+                    }
+                }
+                .pickerStyle(.radioGroup)
+            } footer: {
+                Text("A bar above the request tabs with All and each collection that has open requests. Pick a collection to see only its tabs.")
             }
             Section {
                 Toggle("Pretty-print JSON responses", isOn: $pretty)

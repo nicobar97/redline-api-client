@@ -50,7 +50,12 @@ final class AppModel {
     // MARK: Open-request tabs
 
     var openTabs: [RequestTab] = []
-    var activeTabId: String?
+    var activeTabId: String? { didSet { noteActiveTab() } }
+    /// The collection whose tabs the tab bar shows (nil: all). Set from the collection
+    /// bar; follows the active tab when a request of another collection opens.
+    var tabCollectionFilter: String?
+    /// The tab last active in each collection, to return to it from the collection bar.
+    @ObservationIgnored var lastActiveTabByCollection: [String: String] = [:]
     var pendingClose: PendingClose?
     /// Unsaved working copies of drafts that already live in a collection. Kept out
     /// of `clientData` so an unrelated `saveClientData()` never persists them.

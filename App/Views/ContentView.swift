@@ -129,13 +129,24 @@ struct ContentView: View {
 /// (split view, toolbar, title, every sheet and alert).
 private struct DetailColumn: View {
     @Environment(AppModel.self) private var model
+    @AppStorage(PreferenceKey.collectionBar) private var collectionBar = CollectionBarMode.multiple.rawValue
 
     var body: some View {
+        let mode = CollectionBarMode(rawValue: collectionBar) ?? .multiple
+        let showsCollectionBar = !model.openTabs.isEmpty
+            && mode.showsBar(collectionCount: model.tabCollections.count)
         VStack(spacing: 0) {
+            if showsCollectionBar {
+                CollectionTabsBar()
+            }
             if !model.openTabs.isEmpty {
-                OpenTabsBar()
+                OpenTabsBar(filtered: showsCollectionBar)
             }
             detailContent
+        }
+        // Without the bar there's nothing to pick a collection with: show all tabs.
+        .onChange(of: showsCollectionBar) { _, shows in
+            if !shows { model.tabCollectionFilter = nil }
         }
     }
 

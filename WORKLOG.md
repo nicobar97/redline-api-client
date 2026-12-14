@@ -906,3 +906,30 @@ Remaining costs:
 - Discussed with the user first: a full custom sidebar was the alternative, rejected
   for the keyboard/accessibility/drag-and-drop rework it would need.
 - Build succeeds. Glass isn't rendered offscreen; not yet seen on screen.
+
+### Collection bar above the request tabs
+
+- User request: a bar above the request tabs, in the same style, with All first and
+  then each collection that has open tabs, to filter and move between collections'
+  requests faster. Plus a setting in Appearance: always, with 2 or more collections,
+  or off.
+- `CollectionTabsBar` (OpenTabsBar.swift): glass bubbles like the request tabs. "All"
+  and one chip per collection with open tabs (sidebar order), each with its tab
+  count. Context menu on a collection: Show Overview, Close N Tabs.
+- Model (`AppModel+Tabs`):
+  - `tabCollectionFilter`;
+  - `visibleTabs(filtered:)`;
+  - `tabCollections`;
+  - `showTabs(ofCollection:)`, which returns to the tab last used in that collection
+    (`lastActiveTabByCollection`);
+  - `requestCloseTabs(inCollection:)` with a new `PendingClose.collection` case for
+    unsaved edits;
+  - `activeTabId.didSet` → `noteActiveTab()`: opening a request of another collection
+    (from the sidebar, say) moves the filter there, so the active tab is never hidden;
+  - closing the active tab while filtered picks the next tab from the same collection.
+- A filter whose collection has no tabs left shows all; hiding the bar clears it.
+- Setting: `PreferenceKey.collectionBar` / `CollectionBarMode` (`always`,
+  `multiple` (default), `off`), a radio group in Settings ▸ Appearance.
+- Harness: 13 new checks (filtering, last-tab return, filter follows the active tab,
+  close within the collection, close per collection, stale filter, modes). All pass.
+  App build succeeds. Not yet tried in the GUI.

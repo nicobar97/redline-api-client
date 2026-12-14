@@ -6,6 +6,8 @@ import ContractKit
 /// Tabs with unsaved edits prompt before closing.
 struct OpenTabsBar: View {
     @Environment(AppModel.self) private var model
+    /// Show only the collection picked in the collection bar (when it's visible).
+    var filtered = false
 
     var body: some View {
         HStack(spacing: DS.space2) {
@@ -13,7 +15,7 @@ struct OpenTabsBar: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     GlassGroup {
                         HStack(spacing: DS.space1) {
-                            ForEach(model.openTabs) { tab in
+                            ForEach(model.visibleTabs(filtered: filtered)) { tab in
                                 TabChip(tab: tab).id(tab.id)
                             }
                         }
@@ -108,5 +110,80 @@ private struct TabChip: View {
                 Button("Save") { model.save(key: tab.id) }
             }
         }
+    }
+}
+
+/// Above the request tabs: "All", then each collection with open tabs. Picking one
+/// shows only its tabs and returns to the one last used there. When it shows is a
+/// setting (Settings ▸ Appearance ▸ Collection bar).
+struct CollectionTabsBar: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let collections = model.tabCollections
+        // A filter whose collection has no tabs left shows everything.
+        let active = model.tabCollectionFilter.flatMap { id in
+            collections.contains { $0.collection.id == id } ? id : nil
+        }
+        ScrollView(.horizontal, showsIndicators: false) {
+            GlassGroup {
+                HStack(spacing: DS.space1) {
+                    CollectionChip(title: "All", systemImage: "square.stack",
+                                   count: model.openTabs.count, isActive: active == nil) {
+                        model.showTabs(ofCollection: nil)
+                    }
+                    ForEach(collections, id: \.collection.id) { item in
+                        CollectionChip(title: item.collection.name, systemImage: "shippingbox.fill",
+                                       count: item.count, isActive: active == item.collection.id) {
+                            model.showTabs(ofCollection: item.collection.id)
+                        }
+                        .contextMenu {
+                            Button("Show Overview") { model.selectCollection(item.collection.id) }
+                            Divider()
+                            Button(item.count == 1 ? "Close Tab" : "Close \(item.count) Tabs") {
+                                model.requestCloseTabs(inCollection: item.collection.id)
+                            }
+                        }
+                    }
+                }
+                // Room for the glass edge and shadow inside the clip.
+                .padding(.horizontal, DS.space1)
+                .padding(.vertical, 3)
+            }
+        }
+        .padding(.horizontal, DS.gutter)
+        .padding(.vertical, DS.space1)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+}
+
+private struct CollectionChip: View {
+    let title: String
+    let systemImage: String
+    let count: Int
+    let isActive: Bool
+    let action: () -> Void
+
+    var body: some View {
+        HStack(spacing: DS.space2) {
+            Image(systemName: systemImage)
+                .font(.caption2)
+                .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
+            Text(title)
+                .font(.caption)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: 180)
+            CountBubble(count: count)
+        }
+        .foregroundStyle(isActive ? .primary : .secondary)
+        .padding(.horizontal, DS.space3)
+        .padding(.vertical, 5)
+        .tabBubble(active: isActive)
+        .contentShape(Capsule())
+        .onTapGesture(perform: action)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : .isButton)
+        .accessibilityHint("Show this collection's tabs")
     }
 }

@@ -112,6 +112,15 @@ extension AppModel {
         }
     }
 
+    func requestCloseTabs(inCollection collectionId: String) {
+        let ids = openTabs.filter { $0.collectionId == collectionId }.map(\.id)
+        if ids.contains(where: isDirty) {
+            pendingClose = .collection(collectionId)
+        } else {
+            performClose(ids)
+        }
+    }
+
     func requestCloseAll() {
         let all = openTabs.map(\.id)
         if all.contains(where: isDirty) {
@@ -129,6 +138,7 @@ extension AppModel {
         case .single(let id): ids = [id]
         case .others(let id): ids = openTabs.map(\.id).filter { $0 != id }
         case .all: ids = openTabs.map(\.id)
+        case .collection(let id): ids = openTabs.filter { $0.collectionId == id }.map(\.id)
         }
         if shouldSave {
             for id in ids { save(key: id) }
@@ -146,9 +156,14 @@ extension AppModel {
         guard !ids.isEmpty else { return }
         let closing = Set(ids)
         let closingActive = activeTabId.map(closing.contains) ?? false
-        let closedIndex = openTabs.firstIndex { $0.id == activeTabId } ?? 0
+        // The next tab comes from what the bar shows: the filtered collection's tabs
+        // while it still has some, so closing never jumps to another collection.
+        let shownBefore = visibleTabs(filtered: tabCollectionFilter != nil)
+        let closedIndex = shownBefore.firstIndex { $0.id == activeTabId } ?? 0
         let remaining = openTabs.filter { !closing.contains($0.id) }
         openTabs = remaining
+        let shownAfter = shownBefore.filter { !closing.contains($0.id) }
+        let candidates = shownAfter.isEmpty ? remaining : shownAfter
 
         for id in ids {
             discardEdits(for: id)
@@ -164,7 +179,47 @@ extension AppModel {
             selectedDraftId = nil
             selectedRequestId = nil
         } else {
-            activateTab(remaining[min(closedIndex, remaining.count - 1)])
+            activateTab(candidates[min(closedIndex, candidates.count - 1)])
+        }
+    }
+
+    // MARK: Collection bar
+
+    /// Collections with open tabs, in sidebar order, with how many tabs each has.
+    var tabCollections: [(collection: ClientData.Collection, count: Int)] {
+        var counts: [String: Int] = [:]
+        for tab in openTabs { counts[tab.collectionId, default: 0] += 1 }
+        return clientData.collections.compactMap { collection in
+            counts[collection.id].map { (collection, $0) }
+        }
+    }
+
+    /// The tabs the tab bar shows: all, or the filtered collection's while it has
+    /// some (`filtered` is false when the collection bar is hidden).
+    func visibleTabs(filtered: Bool) -> [RequestTab] {
+        guard filtered, let filter = tabCollectionFilter,
+              openTabs.contains(where: { $0.collectionId == filter }) else { return openTabs }
+        return openTabs.filter { $0.collectionId == filter }
+    }
+
+    /// From the collection bar: show `collectionId`'s tabs (nil: all) and, when the
+    /// active tab is elsewhere, return to the tab last used in that collection.
+    func showTabs(ofCollection collectionId: String?) {
+        tabCollectionFilter = collectionId
+        guard let collectionId,
+              openTabs.first(where: { $0.id == activeTabId })?.collectionId != collectionId else { return }
+        let target = lastActiveTabByCollection[collectionId].flatMap { id in openTabs.first { $0.id == id } }
+            ?? openTabs.first { $0.collectionId == collectionId }
+        if let target { activateTab(target) }
+    }
+
+    /// Remembers the active tab per collection, and keeps it visible: opening a
+    /// request of another collection (from the sidebar, say) moves the filter there.
+    func noteActiveTab() {
+        guard let id = activeTabId, let tab = openTabs.first(where: { $0.id == id }) else { return }
+        lastActiveTabByCollection[tab.collectionId] = id
+        if let filter = tabCollectionFilter, filter != tab.collectionId {
+            tabCollectionFilter = tab.collectionId
         }
     }
 
