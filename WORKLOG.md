@@ -776,3 +776,27 @@ Remaining costs:
 - Tests: 139 pass (enum summary checks added). Harness passes. Real data: 35/35 bodies
   generate and validate with 0 issues; perf unchanged (keystroke ~11 ms, request
   switch ~97 ms). Offscreen snapshots checked for layout; not tried in the GUI.
+
+### Collection home: grouped layout, quick actions, health, endpoints
+
+- User request: improve the collection home view. User picked all four options:
+  native grouped layout, an endpoints summary, quick actions on top, and health at a
+  glance.
+- Header: icon, name, `info.version` + OpenAPI version (the title is left out when
+  the collection is named after it), and the API's `info.description` (3 lines).
+- Quick actions: New Request (prominent), Sync Now (remote sources), Variables, an
+  environment menu (same items as the toolbar's) and Export.
+- Health tiles: endpoints (and how many are in the sidebar), Overlay customizations,
+  problems (orphaned / failed actions, contract diagnostics; click opens
+  Diagnostics), and the last sync or import time with the polling interval.
+- Endpoints: one row per top-level folder (one per tag on import) with counts per
+  method; expand to list the requests, click one to open it. Requests outside
+  folders are grouped as "Other Requests". The first 8 folders are shown, then
+  "Show All N Folders": with 37 folder rows the collection switch took ~35 ms more.
+- Settings as grouped sections (`GroupedSection` + `SettingsRow`, label left, value
+  trailing): Source, Base URL, Automatic Sync (menu picker instead of radio
+  buttons), Authorization, Variables, Danger Zone, with explanatory footers.
+- New `View.groupedBox()`: a quiet fill and a hairline border, as in a grouped
+  macOS form. Glass stays for bars and floating controls.
+- Real data: collection switch ~160 ms (was ~157 ms). Build succeeds. Offscreen
+  snapshot checked; not tried in the GUI.

@@ -1,13 +1,17 @@
 import SwiftUI
 import ContractKit
 
-/// Collection overview: the source is an attribute of the collection, so its
-/// contract info, base URL, remote sync and polling configuration live here.
+/// The collection's home: what it is, quick actions, its health at a glance, its
+/// endpoints by folder, and its settings (source, base URL, polling, auth,
+/// variables) in grouped sections. The source is an attribute of the collection, so
+/// its contract info and sync settings live here too.
 struct CollectionOverviewView: View {
     @Environment(AppModel.self) private var model
     let collection: ClientData.Collection
     @State private var showVariables = false
     @State private var confirmDelete = false
+    @State private var expandedFolders: Set<String> = []
+    @State private var showAllFolders = false
     @State private var scroll = ScrollPosition(edge: .top)
 
     private var source: SourceStore.SourceRecord? {
@@ -21,131 +25,27 @@ struct CollectionOverviewView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: DS.sectionSpacing) {
-                HStack(spacing: DS.space3) {
-                    Image(systemName: "shippingbox.fill")
-                        .font(.largeTitle)
-                        .foregroundStyle(Color.accentColor)
-                    VStack(alignment: .leading, spacing: DS.space1) {
-                        Text(collection.name).font(.title.bold())
-                        if let projection = model.projection {
-                            Text("\(projection.title) · OpenAPI \(projection.openapiVersion) · \(projection.operations.count) operations")
-                                .font(.callout).foregroundStyle(.secondary)
-                        } else if source == nil {
-                            Text("Empty collection — no source attached")
-                                .font(.callout).foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer()
-                }
-                .padding(.bottom, DS.space2)
-
-                if let source {
-                    VStack(alignment: .leading, spacing: DS.space2) {
-                        Text("Source").sectionHeader()
-                        VStack(alignment: .leading, spacing: DS.space2) {
-                            if let remote = source.remoteURL {
-                                row("Remote URL", MonoText(remote, secondary: true))
-                            } else {
-                                row("Origin", Text("Imported file / pasted document").font(.caption))
-                            }
-                            if let info = snapshotInfo {
-                                row("Snapshot", MonoText(String(info.hash.prefix(16)) + "…", secondary: true))
-                                row("Format", Text(info.format.rawValue.uppercased()).font(.caption))
-                                row("History", Text("\(source.snapshots.count) snapshot(s)").font(.caption))
-                                row("Last fetched", Text(info.fetchedAt.formatted(date: .abbreviated, time: .shortened)).font(.caption))
-                            }
-                            HStack(spacing: DS.space2) {
-                                if source.remoteURL != nil {
-                                    Button {
-                                        Task { await model.syncCollection(collection.id, interactive: true) }
-                                    } label: {
-                                        Label(model.isSyncing ? "Syncing…" : "Sync Now", systemImage: "arrow.triangle.2.circlepath")
-                                    }
-                                    .disabled(model.isSyncing)
-                                }
-                                ExportMenu(model: model, sourceId: source.id)
-                                    .menuStyle(.borderlessButton)
-                                    .fixedSize()
-                            }
-                        }
-                        .contentCard()
-                    }
-
-                    VStack(alignment: .leading, spacing: DS.space2) {
-                        Text("Base URL").sectionHeader()
-                        // Fresh per collection, so a half-typed URL never carries over.
-                        BaseURLEditor().id(collection.id)
-                            .contentCard()
-                    }
-
-                    if source.remoteURL != nil {
-                        VStack(alignment: .leading, spacing: DS.space2) {
-                            Text("Automatic polling").sectionHeader()
-                            VStack(alignment: .leading, spacing: DS.space2) {
-                                Picker("Check for provider updates", selection: Binding(
-                                    get: { collection.pollIntervalMinutes ?? 0 },
-                                    set: { model.setPollInterval(collection.id, minutes: $0 == 0 ? nil : $0) }
-                                )) {
-                                    Text("Off (manual sync only)").tag(0)
-                                    Text("Every 5 minutes").tag(5)
-                                    Text("Every 15 minutes").tag(15)
-                                    Text("Every hour").tag(60)
-                                }
-                                .pickerStyle(.radioGroup)
-                                if let last = collection.lastPolledAt {
-                                    Text("Last checked: \(last.formatted(date: .abbreviated, time: .shortened))")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            .contentCard()
-                        }
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: DS.space2) {
-                    Text("Authorization").sectionHeader()
-                    AuthEditor(collectionId: collection.id)
-                }
-
-                VStack(alignment: .leading, spacing: DS.space2) {
-                    Text("Variables").sectionHeader()
-                    VStack(alignment: .leading, spacing: DS.space2) {
-                        Text("\(collection.variables.count + collection.secretVariableNames.count) variable(s) — substitute with {{name}} at send time.")
-                            .font(.caption).foregroundStyle(.secondary)
-                        Button("Edit Variables…") { showVariables = true }
-                    }
-                    .contentCard()
-                }
-
-                VStack(alignment: .leading, spacing: DS.space2) {
-                    Text("Requests").sectionHeader()
-                    Text("\(collection.items.requestCount) requests · \(collection.items.folderCount) folders")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .contentCard()
-                }
-
-                VStack(alignment: .leading, spacing: DS.space2) {
-                    Text("Danger zone").sectionHeader()
-                    VStack(alignment: .leading, spacing: DS.space2) {
-                        Text("Deleting this collection also deletes its source: snapshots, Overlay customizations and remote configuration.")
-                            .font(.caption).foregroundStyle(.secondary)
-                        Button("Delete Collection…", role: .destructive) { confirmDelete = true }
-                    }
-                    .contentCard()
-                }
+            VStack(alignment: .leading, spacing: DS.space5) {
+                header
+                HealthSummary(collection: collection, source: source, snapshotInfo: snapshotInfo)
+                EndpointsSummary(collection: collection, expanded: $expandedFolders, showAll: $showAllFolders)
+                settings
             }
-            .padding(DS.space5)
-            .frame(maxWidth: 720, alignment: .leading)
+            .padding(.horizontal, DS.space5)
+            .padding(.vertical, DS.space5)
+            .frame(maxWidth: 760, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .scrollPosition($scroll)
         // The view is reused across collections (see ContentView): start each one at
-        // the top with its dialogs closed.
+        // the top with its dialogs closed and its folders collapsed.
         .onChange(of: collection.id) { _, _ in
             scroll.scrollTo(edge: .top)
             showVariables = false
             confirmDelete = false
+            expandedFolders = []
+            showAllFolders = false
         }
         .sheet(isPresented: $showVariables) {
             CollectionVariablesSheet(collectionId: collection.id)
@@ -160,14 +60,547 @@ struct CollectionOverviewView: View {
         }
     }
 
-    private func row(_ label: String, _ value: some View) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: DS.space2) {
-            Text(label).font(.caption).foregroundStyle(.secondary).frame(width: 90, alignment: .leading)
-            value
-            Spacer()
+    // MARK: Header
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: DS.space4) {
+            HStack(alignment: .center, spacing: DS.space3) {
+                Image(systemName: "shippingbox.fill")
+                    .font(.system(size: 30))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 44, height: 44)
+                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: DS.cornerMedium))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(collection.name)
+                        .font(.title2.weight(.semibold))
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            if let description = model.projection?.document["info"]?["description"]?.stringValue,
+               !description.isEmpty {
+                Text(description)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            quickActions
         }
     }
 
+    private var subtitle: String {
+        guard let projection = model.projection else {
+            return source == nil ? "Empty collection: no source attached" : "Loading…"
+        }
+        // Imports are named after `info.title`: don't repeat it under the name.
+        var parts = projection.title == collection.name ? [] : [projection.title]
+        if let version = projection.document["info"]?["version"]?.stringValue, !version.isEmpty {
+            parts.append("v\(version)")
+        }
+        parts.append("OpenAPI \(projection.openapiVersion)")
+        return parts.joined(separator: " · ")
+    }
+
+    private var quickActions: some View {
+        HStack(spacing: DS.space2) {
+            Button {
+                model.beginNewRequest(collectionId: collection.id)
+            } label: {
+                Label("New Request", systemImage: "plus")
+            }
+            .buttonStyle(.borderedProminent)
+            if source?.remoteURL != nil {
+                Button {
+                    Task { await model.syncCollection(collection.id, interactive: true) }
+                } label: {
+                    Label(model.isSyncing ? "Syncing…" : "Sync Now", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .disabled(model.isSyncing)
+            }
+            Button {
+                showVariables = true
+            } label: {
+                Label("Variables", systemImage: "curlybraces")
+            }
+            environmentMenu
+            if let source {
+                ExportMenu(model: model, sourceId: source.id)
+                    .fixedSize()
+            }
+            Spacer(minLength: 0)
+        }
+        .controlSize(.large)
+    }
+
+    private var environmentMenu: some View {
+        Menu {
+            Picker("Environment", selection: Binding(
+                get: { model.clientData.activeEnvironmentId },
+                set: { model.setActiveEnvironment($0) })) {
+                Text("No Environment").tag(String?.none)
+                ForEach(model.clientData.environments) { env in
+                    Text(env.name).tag(Optional(env.id))
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+            Divider()
+            SettingsLink { Text("Manage Environments…") }
+        } label: {
+            Label(model.activeEnvironment?.name ?? "No Environment", systemImage: "slider.horizontal.3")
+        }
+        .fixedSize()
+        .help("Active environment for {{variables}}")
+    }
+
+    // MARK: Settings
+
+    @ViewBuilder private var settings: some View {
+        if let source {
+            GroupedSection("Source") {
+                if let remote = source.remoteURL {
+                    SettingsRow("Remote URL") { MonoText(remote, secondary: true).lineLimit(1).truncationMode(.middle) }
+                } else {
+                    SettingsRow("Origin") { Text("Imported file or pasted document").foregroundStyle(.secondary) }
+                }
+                if let info = snapshotInfo {
+                    Divider()
+                    SettingsRow("Snapshot") {
+                        MonoText(String(info.hash.prefix(12)), secondary: true)
+                            .help(info.hash)
+                    }
+                    Divider()
+                    SettingsRow("Format") { Text(info.format.rawValue.uppercased()).foregroundStyle(.secondary) }
+                    Divider()
+                    SettingsRow("History") {
+                        Text(source.snapshots.count == 1 ? "1 snapshot" : "\(source.snapshots.count) snapshots")
+                            .foregroundStyle(.secondary)
+                    }
+                    Divider()
+                    SettingsRow("Fetched") {
+                        Text(info.fetchedAt.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            GroupedSection("Base URL") {
+                // Fresh per collection, so a half-typed URL never carries over.
+                BaseURLEditor().id(collection.id)
+                    .padding(.vertical, DS.space2)
+            }
+
+            if source.remoteURL != nil {
+                GroupedSection("Automatic Sync",
+                               footer: "Checks the remote URL for a new version of the contract. Your customizations are reconciled, never discarded.") {
+                    SettingsRow("Check for updates") {
+                        Picker("Check for updates", selection: Binding(
+                            get: { collection.pollIntervalMinutes ?? 0 },
+                            set: { model.setPollInterval(collection.id, minutes: $0 == 0 ? nil : $0) }
+                        )) {
+                            Text("Manually").tag(0)
+                            Text("Every 5 minutes").tag(5)
+                            Text("Every 15 minutes").tag(15)
+                            Text("Every hour").tag(60)
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                    if let last = collection.lastPolledAt {
+                        Divider()
+                        SettingsRow("Last checked") {
+                            Text(last.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+
+        VStack(alignment: .leading, spacing: DS.space2) {
+            Text("Authorization").sectionHeader()
+            AuthEditor(collectionId: collection.id)
+        }
+
+        GroupedSection("Variables", footer: "Use {{name}} in any field. A value from the active environment overrides the collection's.") {
+            SettingsRow("Collection variables") {
+                let count = collection.variables.count + collection.secretVariableNames.count
+                Text(count == 1 ? "1 variable" : "\(count) variables").foregroundStyle(.secondary)
+                Button("Edit…") { showVariables = true }
+            }
+        }
+
+        GroupedSection("Danger Zone",
+                       footer: "Deleting this collection also deletes its source: snapshots, Overlay customizations and remote configuration.") {
+            SettingsRow("Delete this collection") {
+                Button("Delete Collection…", role: .destructive) { confirmDelete = true }
+            }
+        }
+    }
+}
+
+// MARK: - Health
+
+/// Four tiles: endpoints, customizations, problems, freshness.
+private struct HealthSummary: View {
+    @Environment(AppModel.self) private var model
+    let collection: ClientData.Collection
+    let source: SourceStore.SourceRecord?
+    let snapshotInfo: SourceStore.SnapshotInfo?
+
+    var body: some View {
+        let report = model.applicationReport
+        let orphaned = report?.orphanedActions.count ?? 0
+        let failed = report?.failedActions.count ?? 0
+        let problems = model.diagnosticCount
+        let actions = model.overlay.actions.count
+        HStack(alignment: .top, spacing: 0) {
+            HealthTile(title: "Endpoints", systemImage: "point.3.connected.trianglepath.dotted",
+                       value: "\(model.projection?.operations.count ?? 0)",
+                       detail: "\(collection.items.requestCount) in the sidebar")
+            Divider()
+            HealthTile(title: "Customizations", systemImage: "pencil.and.outline",
+                       value: "\(actions)",
+                       detail: actions == 0 ? "Matches the provider" : "Overlay actions")
+            Divider()
+            Button {
+                model.showDiagnostics = true
+            } label: {
+                HealthTile(title: "Problems", systemImage: problems == 0 ? "checkmark.seal" : "exclamationmark.triangle",
+                           value: problems == 0 ? "None" : "\(problems)",
+                           detail: problemDetail(orphaned: orphaned, failed: failed, problems: problems),
+                           tint: problems == 0 ? .green : .orange)
+            }
+            .buttonStyle(.plain)
+            .help("Show diagnostics")
+            Divider()
+            HealthTile(title: source?.remoteURL != nil ? "Last Sync" : "Imported", systemImage: "clock",
+                       value: freshnessValue,
+                       detail: freshnessDetail)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, DS.space3)
+        .frame(maxWidth: .infinity)
+        .groupedBox()
+    }
+
+    private func problemDetail(orphaned: Int, failed: Int, problems: Int) -> String {
+        if problems == 0 { return "Everything applies" }
+        var parts: [String] = []
+        if orphaned > 0 { parts.append("\(orphaned) orphaned") }
+        if failed > 0 { parts.append("\(failed) failed") }
+        let other = problems - orphaned - failed
+        if other > 0 { parts.append("\(other) in the contract") }
+        return parts.joined(separator: " · ")
+    }
+
+    private var lastDate: Date? {
+        if source?.remoteURL != nil { return collection.lastPolledAt ?? snapshotInfo?.fetchedAt }
+        return snapshotInfo?.fetchedAt
+    }
+
+    private var freshnessValue: String {
+        guard let date = lastDate else { return "—" }
+        return date.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))
+    }
+
+    private var freshnessDetail: String {
+        guard source?.remoteURL != nil else { return source == nil ? "No source" : "Local document" }
+        switch collection.pollIntervalMinutes {
+        case nil: return "Manual sync"
+        case 60?: return "Checks every hour"
+        case let minutes?: return "Checks every \(minutes) min"
+        }
+    }
+}
+
+private struct HealthTile: View {
+    let title: String
+    let systemImage: String
+    let value: String
+    let detail: String
+    var tint: Color = .secondary
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.space1) {
+            Label(title, systemImage: systemImage)
+                .font(.caption)
+                .foregroundStyle(tint)
+            Text(value)
+                .font(.title2.weight(.semibold))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, DS.space3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - Endpoints
+
+/// The collection's requests by top-level folder (one folder per OpenAPI tag on
+/// import): counts per method, expandable to the list; a click opens the request.
+private struct EndpointsSummary: View {
+    @Environment(AppModel.self) private var model
+    let collection: ClientData.Collection
+    @Binding var expanded: Set<String>
+    @Binding var showAll: Bool
+
+    /// Folders listed before "Show All": the sidebar holds the full tree, and each
+    /// row costs about a millisecond on every collection switch.
+    private static let collapsedLimit = 8
+
+    private struct Group: Identifiable {
+        var id: String
+        var name: String
+        var items: [ClientData.Collection.Item]
+    }
+
+    private var groups: [Group] {
+        var result: [Group] = []
+        var loose: [ClientData.Collection.Item] = []
+        for item in collection.items {
+            if case .folder(let folder) = item {
+                result.append(Group(id: folder.id, name: folder.name, items: Self.flatten(folder.items)))
+            } else {
+                loose.append(item)
+            }
+        }
+        if !loose.isEmpty {
+            result.append(Group(id: "__root__", name: result.isEmpty ? "Requests" : "Other Requests", items: loose))
+        }
+        return result
+    }
+
+    private static func flatten(_ items: [ClientData.Collection.Item]) -> [ClientData.Collection.Item] {
+        items.flatMap { item -> [ClientData.Collection.Item] in
+            if case .folder(let folder) = item { return flatten(folder.items) }
+            return [item]
+        }
+    }
+
+    var body: some View {
+        let groups = groups
+        GroupedSection("Endpoints") {
+            if groups.isEmpty {
+                HStack {
+                    Text("No requests yet.").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("New Request") { model.beginNewRequest(collectionId: collection.id) }
+                }
+                .padding(.vertical, DS.space2)
+            }
+            let shown = showAll ? groups : Array(groups.prefix(Self.collapsedLimit))
+            ForEach(Array(shown.enumerated()), id: \.element.id) { index, group in
+                if index > 0 { Divider() }
+                groupRow(group)
+                if expanded.contains(group.id) {
+                    ForEach(group.items, id: \.id) { item in
+                        Divider().padding(.leading, DS.space5)
+                        EndpointRow(item: item, collectionId: collection.id)
+                    }
+                }
+            }
+            if groups.count > Self.collapsedLimit {
+                Divider()
+                Button(showAll ? "Show Fewer" : "Show All \(groups.count) Folders") { showAll.toggle() }
+                    .buttonStyle(.link)
+                    .padding(.vertical, DS.space2)
+            }
+        }
+    }
+
+    private func groupRow(_ group: Group) -> some View {
+        let isExpanded = expanded.contains(group.id)
+        return Button {
+            if isExpanded { expanded.remove(group.id) } else { expanded.insert(group.id) }
+        } label: {
+            HStack(spacing: DS.space2) {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: 12)
+                Image(systemName: group.id == "__root__" ? "tray" : "folder")
+                    .foregroundStyle(.secondary)
+                Text(group.name).lineLimit(1)
+                Spacer(minLength: DS.space2)
+                MethodCounts(items: group.items)
+                Text("\(group.items.count)")
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 24, alignment: .trailing)
+            }
+            .padding(.vertical, DS.space2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(group.name), \(group.items.count) requests")
+        .accessibilityHint(isExpanded ? "Collapse" : "Expand")
+    }
+}
+
+private struct MethodCounts: View {
+    let items: [ClientData.Collection.Item]
+
+    var body: some View {
+        let order = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+        var counts: [String: Int] = [:]
+        for item in items {
+            let method: String
+            switch item {
+            case .request(let ref): method = ref.method.uppercased()
+            case .draft(let draft): method = draft.method.uppercased()
+            case .folder: continue
+            }
+            counts[method, default: 0] += 1
+        }
+        let methods = order.filter { counts[$0] != nil } + counts.keys.filter { !order.contains($0) }.sorted()
+        return HStack(spacing: DS.space1) {
+            ForEach(methods, id: \.self) { method in
+                Text("\(method) \(counts[method] ?? 0)")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(DS.methodColor(method))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(DS.methodColor(method).opacity(0.12), in: Capsule())
+            }
+        }
+    }
+}
+
+private struct EndpointRow: View {
+    @Environment(AppModel.self) private var model
+    let item: ClientData.Collection.Item
+    let collectionId: String
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: DS.space2) {
+                Text(method)
+                    .font(.system(.caption2, design: .monospaced).weight(.bold))
+                    .foregroundStyle(DS.methodColor(method))
+                    .frame(width: 52, alignment: .leading)
+                Text(path)
+                    .font(.system(.callout, design: .monospaced))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if let summary {
+                    Text(summary)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: DS.space2)
+                Image(systemName: "arrow.up.forward.app")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.vertical, 5)
+            .padding(.leading, DS.space5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Open \(method) \(path)")
+    }
+
+    private var method: String {
+        switch item {
+        case .request(let ref): return ref.method.uppercased()
+        case .draft(let draft): return draft.method.uppercased()
+        case .folder: return ""
+        }
+    }
+
+    private var path: String {
+        switch item {
+        case .request(let ref): return ref.path
+        case .draft(let draft): return draft.url
+        case .folder(let folder): return folder.name
+        }
+    }
+
+    private var summary: String? {
+        switch item {
+        case .request(let ref):
+            return model.operation(method: ref.method, path: ref.path)?.summary ?? ref.displayName
+        case .draft(let draft): return draft.name
+        case .folder: return nil
+        }
+    }
+
+    private func open() {
+        switch item {
+        case .request(let ref): model.openRequest(ref, collectionId: collectionId)
+        case .draft(let draft): model.openDraft(draft.id, collectionId: collectionId)
+        case .folder: break
+        }
+    }
+}
+
+// MARK: - Grouped layout
+
+/// A titled, rounded group of rows, in the manner of a grouped macOS form.
+struct GroupedSection<Content: View>: View {
+    let title: String
+    var footer: String?
+    @ViewBuilder let content: () -> Content
+
+    init(_ title: String, footer: String? = nil, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.footer = footer
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.space2) {
+            Text(title).sectionHeader()
+            VStack(alignment: .leading, spacing: 0, content: content)
+                .padding(.horizontal, DS.space3)
+                .padding(.vertical, DS.space1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .groupedBox()
+            if let footer {
+                Text(footer)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// A label on the left, its value or controls trailing, as in a grouped form row.
+struct SettingsRow<Value: View>: View {
+    let label: String
+    @ViewBuilder let value: () -> Value
+
+    init(_ label: String, @ViewBuilder value: @escaping () -> Value) {
+        self.label = label
+        self.value = value
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: DS.space3) {
+            Text(label)
+            Spacer(minLength: DS.space3)
+            HStack(spacing: DS.space2, content: value)
+        }
+        .padding(.vertical, DS.space2)
+        .frame(minHeight: 28)
+    }
 }
 
 /// Base-URL editing the OpenAPI way: the override is an Overlay customization of the

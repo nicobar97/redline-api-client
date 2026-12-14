@@ -86,6 +86,14 @@ extension View {
             .glassPanel(cornerRadius: DS.cornerMedium)
     }
 
+    /// The box of a grouped macOS form: a quiet fill and a hairline border, not
+    /// glass (glass is for bars and controls that float over content).
+    func groupedBox(cornerRadius: CGFloat = DS.cornerMedium) -> some View {
+        self
+            .background(.quinary, in: RoundedRectangle(cornerRadius: cornerRadius))
+            .overlay(RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(.quaternary, lineWidth: 0.5))
+    }
+
     /// Section header style used across detail surfaces.
     func sectionHeader() -> some View {
         self
