@@ -1466,3 +1466,29 @@ Remaining costs:
 - Harness: 15 checks (snapshot, masking incl. query, phrases, durations, line
   counts incl. CRLF). App build succeeds. Not tried in the GUI.
 - Next: find in the body (⌘F), a send history per request.
+
+### Code panel: the request as cURL and common languages
+
+- User asks: a code menu, cURL first plus common languages, with the
+  conversion isolated in one class.
+- `CodeSnippetGenerator` (ContractKit/Export/CodeSnippets.swift): pure, takes a
+  `SnippetRequest` (method, URL, ordered headers, body; or a `URLRequest`) and
+  writes cURL, HTTPie 3 (`--raw`), the raw HTTP/1.1 message, JavaScript
+  fetch, Python requests, Swift URLSession, Go net/http. String literals are
+  escaped per language (C-like `\uXXXX`, Swift `\u{X}`), shell words
+  single-quoted. 9 Swift Testing tests (golden output per language, escaping,
+  from `URLRequest`).
+- `CurlFormatter` now delegates to it (same output, so the existing "Copy as
+  cURL" items and the Request tab's copy are unchanged).
+- `send` builds through `requestBuilder(for:key:auth:)`, which the Code panel
+  reuses via `currentSnippetRequest(includeAuth:)`, so the code is exactly the
+  request Send would issue (variables filled in, auth and signing applied).
+  Drafts go through `RequestComposer.draftRequest` as Send does.
+- UI: `CodeSnippetButton` (`</>`) before the request menu, in both the request
+  and draft editors; a popover with the language picker (remembered,
+  `redline.codeLanguage`), line-numbered selectable code, "Include
+  authorization" when auth is set, a footnote (credentials, AWS expiry), and
+  Copy (⇧⌘C). Built in `.task(id:)`, never in `body`.
+- Kept: the menus' "Copy as cURL" items.
+- ContractKit: 160 XCTest + 9 Swift Testing pass; harness passes (2 new
+  checks); app build succeeds. Not tried in the GUI.

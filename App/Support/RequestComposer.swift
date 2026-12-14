@@ -64,22 +64,20 @@ enum RequestComposer {
     }
 }
 
-/// Renders a request as a copy-pasteable POSIX-shell `curl` command.
+/// Renders a request as a copy-pasteable POSIX-shell `curl` command. The
+/// conversion itself is `CodeSnippetGenerator` (ContractKit), which the Code
+/// panel uses for every language; this keeps the dictionary-based call sites.
 enum CurlFormatter {
     static func command(method: String, url: String, headers: [String: String], body: String?) -> String {
-        var parts = ["curl -X \(method.uppercased()) \(quoted(url))"]
-        for (name, value) in headers.sorted(by: { $0.key < $1.key }) {
-            parts.append("-H \(quoted("\(name): \(value)"))")
-        }
-        if let body, !body.isEmpty {
-            parts.append("--data \(quoted(body))")
-        }
-        return parts.joined(separator: " \\\n  ")
+        let request = SnippetRequest(
+            method: method, url: url,
+            headers: headers.sorted(by: { $0.key < $1.key }).map { SnippetRequest.Header(name: $0.key, value: $0.value) },
+            body: body)
+        return CodeSnippetGenerator.generate(request, language: .curl)
     }
 
     /// Single-quotes a shell word; embedded single quotes become `'\''`.
-    /// (Previously only the body was escaped, so a `'` in a URL or header broke the command.)
     static func quoted(_ word: String) -> String {
-        "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        CodeSnippetGenerator.shellQuoted(word)
     }
 }

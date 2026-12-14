@@ -84,6 +84,7 @@ struct DraftEditorView: View {
                 .help("Save draft to collection (⌘S)")
             }
             if model.executingKeys.contains(key) { ProgressView().controlSize(.small) }
+            CodeSnippetButton()
             Menu {
                 Button("Duplicate") {
                     if let collectionId = model.selectedCollectionId {

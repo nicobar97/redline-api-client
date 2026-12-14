@@ -276,12 +276,18 @@ extension AppModel {
 
     func send(_ op: ApiOperation) {
         let key = currentRequestKey ?? op.id
+        execute(key: key, statusKey: op.id,
+                build: requestBuilder(for: op, key: key, auth: auth(forKey: key, legacyKey: op.id)))
+    }
+
+    /// Builds the request Send issues for `op`, from its edits and inputs as they
+    /// are now (captured here, so a send isn't affected by later typing).
+    private func requestBuilder(for op: ApiOperation, key: String, auth: AuthProfile) -> () throws -> URLRequest {
         let edits = edits(for: key)
         let inputs = effectiveInputs(for: op)
-        let auth = auth(forKey: key, legacyKey: op.id)
         let method = edits.method ?? op.method
         let op = sendableOperation(op)
-        execute(key: key, statusKey: op.id) {
+        return {
             // The method is set before the request is built, not after: auth is the
             // builder's last step, and an AWS signature covers the method.
             if let editedURL = edits.url {
@@ -291,6 +297,26 @@ extension AppModel {
             op.method = method
             return try RequestBuilder.build(operation: op, inputs: inputs, auth: auth)
         }
+    }
+
+    // MARK: Code snippets
+
+    /// The auth Send would use for what's open (none when nothing is open).
+    var currentAuth: AuthProfile {
+        if let draft = currentDraft { return auth(forKey: RequestKey.draft(draft.id)) }
+        guard let op = selectedOperation else { return .none }
+        return auth(forKey: currentRequestKey ?? op.id, legacyKey: op.id)
+    }
+
+    /// What's open as Send would issue it now (variables filled in, auth applied
+    /// unless `includeAuth` is false), for the Code panel. Nil when nothing is open.
+    func currentSnippetRequest(includeAuth: Bool) throws -> SnippetRequest? {
+        let auth = includeAuth ? currentAuth : .none
+        if let draft = currentDraft {
+            return SnippetRequest(try RequestComposer.draftRequest(draft, variables: activeVariables, auth: auth))
+        }
+        guard let op = selectedOperation else { return nil }
+        return SnippetRequest(try requestBuilder(for: op, key: currentRequestKey ?? op.id, auth: auth)())
     }
 
     func sendDraft(_ draft: ClientData.DraftRequest) {

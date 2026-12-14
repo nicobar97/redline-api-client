@@ -17,6 +17,7 @@ enum PreferenceKey {
     static let tabPreviewDelay = "redline.tabPreviewDelay"
     static let motion = "redline.motion"
     static let responseWrap = "redline.responseWrap"
+    static let codeLanguage = "redline.codeLanguage"
 }
 
 /// How fast the interface animates (Settings ▸ Appearance ▸ Animations). Every

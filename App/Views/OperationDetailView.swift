@@ -117,6 +117,7 @@ struct OperationDetailView: View {
                 ProgressView().controlSize(.small)
                     .transition(.scale.combined(with: .opacity))
             }
+            CodeSnippetButton()
             editBar
             Button {
                 model.send(operation)
