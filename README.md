@@ -7,11 +7,7 @@ requests without rewriting the provider's source document. Your changes are stor
 as a separate [OpenAPI Overlay 1.2.0](https://spec.openapis.org/overlay/latest.html),
 so you can sync an updated contract and review what changed.
 
-Redline is early software. Version **0.0.4** supports HTTP and private-network API
-endpoints, with controls in Settings → Workspace. Version 0.0.3 added unified OpenAPI,
-cURL, and URL imports, request tabs, and folder destinations; 0.0.2 introduced in-app
-updates. Expect rough edges and back up important workspace data before using Redline
-in production workflows.
+Redline is early software. Version **0.0.5** is the current release. See the [release notes](https://github.com/nicobar97/redline-api-client/releases/tag/v0.0.5) for changes. Expect rough edges and back up important workspace data before using Redline in production workflows.
 
 ## Download
 
