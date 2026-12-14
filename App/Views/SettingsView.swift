@@ -2,44 +2,74 @@ import SwiftUI
 import AppKit
 import ContractKit
 
-/// Native Settings window: toolbar tabs, one grouped Form per tab, instant apply.
+/// Native Settings window, laid out like System Settings: a glass sidebar of sections,
+/// each with its icon on a colored tile, and one grouped Form per section, applied
+/// instantly. The window title follows the section.
 struct SettingsView: View {
     @AppStorage(PreferenceKey.settingsTab) private var tab = SettingsTab.appearance.rawValue
 
-    enum SettingsTab: String, CaseIterable {
+    enum SettingsTab: String, CaseIterable, Identifiable {
         case appearance, environments, importExport, workspace, shortcuts, updates, about
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .appearance: return "Appearance"
+            case .environments: return "Environments"
+            case .importExport: return "Import & Export"
+            case .workspace: return "Workspace"
+            case .shortcuts: return "Shortcuts"
+            case .updates: return "Updates"
+            case .about: return "About"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .appearance: return "paintpalette.fill"
+            case .environments: return "slider.horizontal.3"
+            case .importExport: return "arrow.up.arrow.down"
+            case .workspace: return "folder.fill"
+            case .shortcuts: return "keyboard.fill"
+            case .updates: return "arrow.down"
+            case .about: return "info"
+            }
+        }
+
+        /// One color per section, as System Settings does.
+        var color: Color {
+            switch self {
+            case .appearance: return .indigo
+            case .environments: return .green
+            case .importExport: return .orange
+            case .workspace: return .blue
+            case .shortcuts: return .gray
+            case .updates: return .red
+            case .about: return .gray
+            }
+        }
     }
 
+    private var current: SettingsTab { SettingsTab(rawValue: tab) ?? .appearance }
+
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                Text("Settings")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, DS.space4)
-                    .padding(.vertical, DS.space3)
-                List(selection: $tab) {
-                Label("Appearance", systemImage: "paintpalette")
-                    .tag(SettingsTab.appearance.rawValue)
-                Label("Environments", systemImage: "slider.horizontal.3")
-                    .tag(SettingsTab.environments.rawValue)
-                Label("Import & Export", systemImage: "arrow.up.arrow.down.square")
-                    .tag(SettingsTab.importExport.rawValue)
-                Label("Workspace", systemImage: "folder")
-                    .tag(SettingsTab.workspace.rawValue)
-                Label("Shortcuts", systemImage: "keyboard")
-                    .tag(SettingsTab.shortcuts.rawValue)
-                Label("Updates", systemImage: "arrow.down.circle")
-                    .tag(SettingsTab.updates.rawValue)
-                Label("About", systemImage: "info.circle")
-                    .tag(SettingsTab.about.rawValue)
+        NavigationSplitView {
+            List(selection: Binding<String?>(get: { tab }, set: { if let new = $0 { tab = new } })) {
+                ForEach(SettingsTab.allCases) { section in
+                    Label {
+                        Text(section.title)
+                    } icon: {
+                        SettingsIcon(symbol: section.symbol, color: section.color)
+                    }
+                    .tag(section.rawValue)
                 }
-                .listStyle(.sidebar)
             }
-            .frame(width: 190)
-            Divider()
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 200, ideal: 210, max: 260)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
             Group {
-                switch SettingsTab(rawValue: tab) ?? .appearance {
+                switch current {
                 case .appearance: AppearanceSettings()
                 case .environments: EnvironmentsSettings()
                 case .importExport: ImportExportSettings()
@@ -50,38 +80,24 @@ struct SettingsView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .navigationTitle(current.title)
         }
         .frame(minWidth: 760, minHeight: 540)
-        .background(SettingsWindowTitle(title: "Settings"))
         .noInitialFocus()
     }
 }
 
-private struct SettingsWindowTitle: NSViewRepresentable {
-    let title: String
+/// A section icon as in System Settings: a white symbol on a colored rounded tile.
+private struct SettingsIcon: View {
+    let symbol: String
+    let color: Color
 
-    func makeNSView(context: Context) -> SettingsTitleView {
-        let view = SettingsTitleView()
-        view.title = title
-        return view
-    }
-
-    func updateNSView(_ view: SettingsTitleView, context: Context) { view.title = title }
-}
-
-private final class SettingsTitleView: NSView {
-    var title = "Settings" {
-        didSet { updateWindowTitle() }
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        updateWindowTitle()
-    }
-
-    private func updateWindowTitle() {
-        guard let window, window.title != title else { return }
-        window.title = title
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 22, height: 22)
+            .background(color.gradient, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }
 

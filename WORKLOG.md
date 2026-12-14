@@ -977,3 +977,16 @@ Remaining costs:
   `AppModel.tabLabel(_:)`; drafts keep their name. Method, path and summary are in
   the tooltip; `tabTitle` stays for accessibility.
 - Width probe: 3 tabs → 280 pt each, 8 tabs at 900 pt → 140 pt. Build succeeds.
+
+### Settings: System Settings layout, glass sidebar, colored icons
+
+- User report: the blue glyph icons in Settings looked poor, and Settings had no glass.
+- `SettingsView` is a `NavigationSplitView`: on macOS 26 the sidebar is the system's
+  floating glass panel. The custom HStack/List/Divider and the "Settings" header
+  are gone.
+- `SettingsTab` gains `title`, `symbol` and `color`. Each row shows a white symbol
+  on a colored rounded tile, like System Settings (Appearance indigo, Environments
+  green, Import & Export orange, Workspace blue, Shortcuts and About gray, Updates red).
+- The window title follows the section (`navigationTitle`), replacing the
+  `SettingsWindowTitle` NSView hack.
+- Build succeeds. Icon tiles checked in a snapshot; the glass sidebar renders only on screen.
