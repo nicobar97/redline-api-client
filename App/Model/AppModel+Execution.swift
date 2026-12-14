@@ -208,7 +208,7 @@ extension AppModel {
             if let example = mediaValue?["example"] {
                 inputs.body = example.serialized()
             } else if let schema = mediaValue?["schema"] {
-                inputs.body = SchemaExample.generate(schema).serialized()
+                inputs.body = SchemaExample.generate(schema, resolver: projection?.resolver).serialized()
             }
         }
         if let media { inputs.contentType = media }

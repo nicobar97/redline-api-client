@@ -676,3 +676,47 @@ Remaining costs:
   is observed as one value per request;
 - the sidebar re-renders the open collection's rows when the projection changes
   (~50 ms on collection switch).
+
+### Schemas: `$ref` bodies, variants, validation, parameter hints, array parameters
+
+- **Bug fixed:** every body in the user's Business Account (35 of 35) generated `""`.
+  Their schemas are `$ref`s to `#/components/schemas/…`, which the projection never
+  resolved for request bodies, and `SchemaExample` didn't follow refs.
+  - `ApiProjection` now keeps its effective `document` (copy-on-write) and exposes
+    `resolver: SchemaResolver`, which follows local refs one node at a time.
+  - Probe on the real data: 35 of 35 bodies generate full skeletons, and all 35 pass
+    `SchemaValidator` against their own schema.
+- **`SchemaExample`:**
+  - follows refs, with a cycle stop at the first repeat and a 5,000-node budget;
+  - chooses a branch of the top-level `oneOf`/`anyOf` (`Options.variant`), and merges
+    base `properties` next to the combiner;
+  - `allOf` merges through refs;
+  - `requiredOnly`;
+  - leaves out `readOnly` properties in requests and `writeOnly` ones in responses;
+  - format placeholders (date-time, date, uuid, email, uri, ipv4/6, …);
+  - OAS 3.1 `examples` arrays and type arrays, `const`, and `minimum` bounds.
+- **`SchemaVariants`:** variant labels from the discriminator mapping, `title`, or the
+  `$ref` name.
+- **`SchemaValidator`:** a practical subset for editing feedback:
+  - type (`nullable`, type arrays), enum, const, required;
+  - additionalProperties: false, items and min/max items;
+  - string length and pattern, numeric bounds and multipleOf;
+  - allOf / anyOf / oneOf;
+  - readOnly properties sent in a request.
+  The repeat guard applies per value, so recursive schemas validate values of any
+  depth.
+- **`ParameterHints`:**
+  - suggestions: enum values (also of array items), the default, `example`, named
+    `examples`, and true/false;
+  - a one-line schema summary.
+- **Array parameters:** previously an array example was dropped (`stringify` → nil).
+  - Query arrays now follow `style`/`explode`: exploded form (the default) repeats the
+    name, non-exploded form uses commas, and spaceDelimited / pipeDelimited use a
+    space / `|`.
+  - Input is read as a JSON array or as comma-separated text.
+  - Path and header arrays are comma-joined (simple style).
+  - `deepObject` and object-valued parameters are still sent as typed (not yet
+    supported).
+- Send still sends what the body editor shows. An untouched body is the generated
+  skeleton, which is now a real payload instead of `""`.
+- Tests: 22 new; 137 pass. Harness: all checks pass. App build succeeds.

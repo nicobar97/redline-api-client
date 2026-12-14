@@ -144,14 +144,18 @@ public enum RequestBuilder {
         // Query: runtime values first, then contract examples/defaults for params not set.
         var queryItems: [URLQueryItem] = []
         var handled = Set<String>()
+        let queryParams = Dictionary(operation.parameters.filter { $0.location == "query" }.map { ($0.name, $0) },
+                                     uniquingKeysWith: { first, _ in first })
         for (name, raw) in inputs.queryParameters.sorted(by: { $0.key < $1.key }) where !raw.isEmpty {
-            queryItems.append(URLQueryItem(name: name, value: substitute(raw, variables: inputs.variables)))
+            queryItems += queryParameterItems(name: name, value: substitute(raw, variables: inputs.variables),
+                                              param: queryParams[name])
             handled.insert(name)
         }
         for param in operation.parameters where param.location == "query" && !handled.contains(param.name) {
             if let example = param.example.flatMap(stringify) ?? param.schema?["default"].flatMap(stringify),
                !example.isEmpty {
-                queryItems.append(URLQueryItem(name: param.name, value: substitute(example, variables: inputs.variables)))
+                queryItems += queryParameterItems(name: param.name, value: substitute(example, variables: inputs.variables),
+                                                  param: param)
             }
         }
         if !queryItems.isEmpty { components?.queryItems = queryItems }
@@ -208,12 +212,47 @@ public enum RequestBuilder {
         return result
     }
 
+    /// A parameter value as text. Arrays of scalars become comma-separated (the
+    /// `simple` / non-exploded `form` style); `queryParameterItems` splits them again
+    /// for exploded query arrays. Objects have no single text form.
     static func stringify(_ value: JSONValue) -> String? {
         switch value {
         case .string(let s): return s
         case .number(let n): return n
         case .bool(let b): return b ? "true" : "false"
+        case .array(let items):
+            let parts = items.compactMap { item -> String? in
+                if case .array = item { return nil }
+                return stringify(item)
+            }
+            return parts.count == items.count ? parts.joined(separator: ",") : nil
         default: return nil
+        }
+    }
+
+    /// Query items for one parameter value. Array parameters (`type: array`) are
+    /// serialized per `style`/`explode`: `form` + explode (the default) repeats the
+    /// name (`id=1&id=2`), `form` without explode joins with commas, and
+    /// `spaceDelimited` / `pipeDelimited` join with a space / `|`. The value is read as a
+    /// JSON array (`["a","b"]`) or as comma-separated text (`a,b`). Everything else is
+    /// sent as typed.
+    static func queryParameterItems(name: String, value: String, param: ApiParameter?) -> [URLQueryItem] {
+        guard let param, param.schema?["type"]?.stringValue == "array" else {
+            return [URLQueryItem(name: name, value: value)]
+        }
+        let values: [String]
+        if value.hasPrefix("["), let parsed = try? JSONValue.parse(Data(value.utf8)),
+           let joined = stringify(parsed) {
+            values = joined.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        } else {
+            values = value.split(separator: ",", omittingEmptySubsequences: false)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+        }
+        switch ParameterStyle(param) {
+        case .form(explode: true): return values.map { URLQueryItem(name: name, value: $0) }
+        case .spaceDelimited: return [URLQueryItem(name: name, value: values.joined(separator: " "))]
+        case .pipeDelimited: return [URLQueryItem(name: name, value: values.joined(separator: "|"))]
+        default: return [URLQueryItem(name: name, value: values.joined(separator: ","))]
         }
     }
 }

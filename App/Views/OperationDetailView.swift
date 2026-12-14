@@ -445,7 +445,7 @@ struct OperationDetailView: View {
             return example.serialized()
         }
         if let schema = currentMediaSchema {
-            return SchemaExample.generate(schema).serialized()
+            return SchemaExample.generate(schema, resolver: model.projection?.resolver).serialized()
         }
         return ""
     }
@@ -544,7 +544,7 @@ struct OperationDetailView: View {
                     Spacer()
                     Button("Insert skeleton") {
                         if let schema = currentMediaSchema {
-                            let skeleton = SchemaExample.generate(schema).serialized()
+                            let skeleton = SchemaExample.generate(schema, resolver: model.projection?.resolver).serialized()
                             mutateEdits { $0.body = skeleton; $0.bodyMediaType = currentMediaType }
                         }
                     }

@@ -13,6 +13,11 @@ public struct ApiProjection: Sendable {
     public var externalRefs: [String]
     /// Structural problems found while projecting (not a full spec validation).
     public var diagnostics: [String]
+    /// The effective document the projection was built from: lets the editor follow
+    /// nested `$ref`s on demand (`resolver`). Copy-on-write, so no extra memory.
+    public var document: JSONValue
+
+    public var resolver: SchemaResolver { SchemaResolver(document: document) }
 
     public var title: String { info["title"]?.stringValue ?? "Untitled API" }
     public var version: String { info["version"]?.stringValue ?? "" }
@@ -138,7 +143,8 @@ public enum Projector {
             operations: operations,
             schemas: schemas,
             externalRefs: Array(Set(externalRefs)).sorted(),
-            diagnostics: diagnostics
+            diagnostics: diagnostics,
+            document: effective
         )
     }
 
