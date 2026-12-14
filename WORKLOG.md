@@ -1381,3 +1381,19 @@ Remaining costs:
 - Double-click goes through the same toggle as the chevron: it animates for
   subtrees of up to 40 items (bigger ones open instantly, as with the chevron).
 - App build and harness pass. Not tried in the GUI.
+
+### Sidebar: the glass selection bubble is back; expanding animates at any size
+
+- User report: after the flattening, the selected sidebar row has no glass
+  bubble. (And: optimizations must never drop a feature.)
+- Cause (from the code, not reproduced in the GUI): the rows set their
+  `.tag` and `.listRowBackground(SelectionBubble)` inside their own body, and the
+  rows are wrapped in `.equatable()`; the List no longer saw those row traits,
+  and the native highlight is switched off, so nothing showed. (Selection still
+  worked only because the row ids equal the tags.)
+- `sidebarRow(tag:selected:)` now sets both on the List row itself, in
+  `SidebarRows`, outside `.equatable()`. The rows no longer take `selected`,
+  so a selection change re-renders that modifier, not the rows.
+- Reverted the 40-item limit on the expand animation (it dropped the animation
+  for big folders): opening and closing animates at any size again, as before.
+- App build succeeds. Not tried in the GUI.

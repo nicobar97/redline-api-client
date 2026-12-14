@@ -226,8 +226,6 @@ private struct DisclosureChevron: View {
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                // The rows animate only for small subtrees; the chevron always turns.
-                .motion(value: isExpanded)
                 .frame(width: size, height: size)
         }
         .buttonStyle(.plain)
@@ -287,9 +285,10 @@ private struct SidebarRows: View {
             case .collection(let collection):
                 CollectionHeaderRow(collection: collection, isExpanded: row.isExpanded,
                                     descendants: row.descendants,
-                                    hasRemote: model.source(withId: collection.sourceId)?.remoteURL != nil,
-                                    selected: selected == SidebarTag.collection(collection.id))
+                                    hasRemote: model.source(withId: collection.sourceId)?.remoteURL != nil)
                     .equatable()
+                    .sidebarRow(tag: SidebarTag.collection(collection.id),
+                                selected: selected == SidebarTag.collection(collection.id))
             case .folder(let id, let name, let count):
                 FolderRow(folderId: id, name: name, count: count, collectionId: row.collectionId,
                           depth: row.depth, isExpanded: row.isExpanded, descendants: row.descendants)
@@ -303,14 +302,15 @@ private struct SidebarRows: View {
                            hasOperation: operation != nil,
                            isDirty: model.isDirty(ref.id),
                            status: inOpenSource
-                               ? model.lastStatusByOperation["\(ref.method.uppercased()) \(ref.path)"] : nil,
-                           selected: selected == ref.id)
+                               ? model.lastStatusByOperation["\(ref.method.uppercased()) \(ref.path)"] : nil)
                     .equatable()
+                    .sidebarRow(tag: ref.id, selected: selected == ref.id)
             case .draft(let draft):
                 let key = RequestKey.draft(draft.id)
                 DraftRow(draft: draft, collectionId: row.collectionId, parentFolderId: row.parentFolderId,
                          depth: row.depth, isDirty: model.isDirty(key),
-                         status: model.lastStatusByOperation[key], selected: selected == key)
+                         status: model.lastStatusByOperation[key])
+                    .sidebarRow(tag: key, selected: selected == key)
             }
         }
     }
@@ -323,10 +323,21 @@ private struct SidebarRows: View {
     }
 }
 
-/// Opening or closing a big subtree inserts many rows at once; animating that in
-/// the outline view stutters, so only small ones animate (the chevron always does).
+private extension View {
+    /// A sidebar List row's selection tag and glass selection bubble. Set on the
+    /// row itself in `SidebarRows`, outside `.equatable()`: inside it the List
+    /// doesn't see them (no bubble), and a selection change then re-renders only
+    /// this modifier, not the row.
+    func sidebarRow(tag: String, selected: Bool) -> some View {
+        self.tag(tag)
+            .listRowBackground(SelectionBubble(selected: selected))
+    }
+}
+
+/// Opens or closes a collection or folder, animated at the Animations speed
+/// (chevron, double-click and the rows alike).
 private func toggleExpansion(descendants: Int, _ toggle: () -> Void) {
-    if descendants <= 40 { withMotion(toggle) } else { toggle() }
+    withMotion(toggle)
 }
 
 /// A collection's header row.
@@ -337,11 +348,10 @@ private struct CollectionHeaderRow: View, Equatable {
     let isExpanded: Bool
     let descendants: Int
     let hasRemote: Bool
-    let selected: Bool
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.collection == b.collection && a.isExpanded == b.isExpanded && a.descendants == b.descendants
-            && a.hasRemote == b.hasRemote && a.selected == b.selected
+            && a.hasRemote == b.hasRemote
     }
 
     var body: some View {
@@ -364,8 +374,6 @@ private struct CollectionHeaderRow: View, Equatable {
         .padding(.vertical, DS.space1)
         .contentShape(Rectangle())
         .toggleExpansionOnDoubleClick { toggle() }
-        .tag(SidebarTag.collection(collection.id))
-        .listRowBackground(SelectionBubble(selected: selected))
         .accessibilityLabel("Collection \(collection.name)")
         .sidebarDropTarget(collectionId: collection.id, folderId: nil)
         .contextMenu { contextMenu }
@@ -549,7 +557,6 @@ private struct DraftRow: View {
     let depth: Int
     let isDirty: Bool
     let status: Int?
-    let selected: Bool
 
     /// Show the working copy so the row tracks unsaved renames and URL edits.
     /// (Drafts are rare since the migration, so this per-row read stays.)
@@ -575,8 +582,6 @@ private struct DraftRow: View {
         .padding(.vertical, DS.space0)
         .padding(.leading, CGFloat(depth) * DS.space3)
         .contentShape(Rectangle())
-        .tag(RequestKey.draft(draft.id))
-        .listRowBackground(SelectionBubble(selected: selected))
         .accessibilityLabel("\(shown.method.uppercased()) \(shown.name)")
         .draggable(SidebarDragPayload(kind: .draft, collectionId: collectionId, itemId: draft.id))
         .sidebarDropTarget(collectionId: collectionId, folderId: parentFolderId, beforeItemId: draft.id)
@@ -604,12 +609,11 @@ private struct RequestRow: View, Equatable {
     let hasOperation: Bool
     let isDirty: Bool
     let status: Int?
-    let selected: Bool
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.reference == b.reference && a.collectionId == b.collectionId && a.parentFolderId == b.parentFolderId
             && a.depth == b.depth && a.summary == b.summary && a.hasOperation == b.hasOperation
-            && a.isDirty == b.isDirty && a.status == b.status && a.selected == b.selected
+            && a.isDirty == b.isDirty && a.status == b.status
     }
 
     var body: some View {
@@ -631,8 +635,6 @@ private struct RequestRow: View, Equatable {
         .padding(.vertical, DS.space0)
         .padding(.leading, CGFloat(depth) * DS.space3)
         .contentShape(Rectangle())
-        .tag(reference.id)
-        .listRowBackground(SelectionBubble(selected: selected))
         .accessibilityLabel("\(reference.method.uppercased()) \(reference.path)")
         .accessibilityHint(summary ?? "")
         .draggable(SidebarDragPayload(kind: .request, collectionId: collectionId, itemId: reference.id))
