@@ -5,14 +5,11 @@ import ContractKit
 /// OpenAPI Overlay immediately; the request then opens in the normal editor where
 /// further edits stay in memory until saved.
 struct RequestCreationSheet: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
     @State var creation: AppModel.RequestCreation
 
-    private let methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
-
-    private var folders: [(id: String, name: String)] {
-        guard let collection = model.clientData.collections.first(where: { $0.id == creation.collectionId }) else { return [] }
-        return folderOptions(collection.items)
+    private var folders: [FolderOption] {
+        model.clientData.collections.first { $0.id == creation.collectionId }?.items.folderOptions() ?? []
     }
 
     var body: some View {
@@ -26,7 +23,7 @@ struct RequestCreationSheet: View {
 
             Form {
                 Picker("Method", selection: $creation.method) {
-                    ForEach(methods, id: \.self) { Text($0).tag($0) }
+                    ForEach(HTTPMethod.all, id: \.self) { Text($0).tag($0) }
                 }
                 TextField("/path/{param}", text: $creation.path)
                     .font(.system(.body, design: .monospaced))
@@ -61,13 +58,5 @@ struct RequestCreationSheet: View {
         .padding(DS.space4)
         .frame(width: 480)
         .noInitialFocus()
-    }
-
-    private func folderOptions(_ items: [ClientData.Collection.Item], depth: Int = 0) -> [(id: String, name: String)] {
-        items.flatMap { item -> [(id: String, name: String)] in
-            guard case .folder(let folder) = item else { return [] }
-            return [(folder.id, String(repeating: "  ", count: depth) + folder.name)]
-                + folderOptions(folder.items, depth: depth + 1)
-        }
     }
 }

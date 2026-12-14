@@ -4,9 +4,9 @@ import ContractKit
 /// Postman-style collection variables. Values substitute into {{name}} at execution
 /// time (runtime > environment > collection). Secrets live in the Keychain.
 struct CollectionVariablesSheet: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
     let collectionId: String
-    @Binding var isPresented: Bool
 
     @State private var newName = ""
     @State private var newValue = ""
@@ -21,7 +21,7 @@ struct CollectionVariablesSheet: View {
             HStack {
                 Text("Variables — \(collection?.name ?? "Collection")").font(.headline)
                 Spacer()
-                Button("Done") { isPresented = false }
+                Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)
             }
             Text("Use {{name}} in URLs, headers and bodies. Secrets are stored in the Keychain.")
@@ -33,10 +33,9 @@ struct CollectionVariablesSheet: View {
                     ForEach(collection.variables.sorted(by: { $0.key < $1.key }), id: \.key) { name, value in
                         variableRow(name: name, value: value, secret: false)
                     }
+                    let secrets = model.collectionVariables(collectionId)
                     ForEach(collection.secretVariableNames.sorted(), id: \.self) { name in
-                        variableRow(name: name,
-                                    value: KeychainStore.read(account: "collection.\(collectionId).\(name)") ?? "",
-                                    secret: true)
+                        variableRow(name: name, value: secrets[name] ?? "", secret: true)
                     }
                     if collection.variables.isEmpty && collection.secretVariableNames.isEmpty {
                         Text("No variables yet. Add one below — e.g. baseUrl = https://api.example.com")

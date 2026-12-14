@@ -5,7 +5,7 @@ import ContractKit
 /// response below. Contract edits compile to Overlay actions; runtime values
 /// stay client state.
 struct OperationDetailView: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
     let operation: ApiOperation
     @State private var tab = EditorTab.documentation
     @State private var showServerPopover = false
@@ -64,13 +64,8 @@ struct OperationDetailView: View {
         }
     }
 
-    private var isCustomized: Bool {
-        let target = OverlayAuthor.operationTarget(method: operation.method, path: operation.path)
-        return model.overlay.actions.contains { $0.target.hasPrefix(target) }
-    }
-
     private var hasAuth: Bool {
-        if case .none = model.auth(for: operation) { return false }
+        if case .none = model.auth(forKey: operation.id) { return false }
         return true
     }
 
@@ -105,7 +100,7 @@ struct OperationDetailView: View {
                       ? "Target belongs to another workspace-created request — open it instead"
                       : "Save edits to the OpenAPI Overlay (⌘S)")
             }
-            if model.isExecuting {
+            if model.isExecutingCurrent {
                 ProgressView().controlSize(.small)
             }
             editBar
@@ -130,18 +125,9 @@ struct OperationDetailView: View {
                     model.beginDuplicate(op: operation, collectionId: collectionId)
                 }
             }
-            Button("Copy URL") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(model.previewURL(for: operation), forType: .string)
-                model.statusMessage = "URL copied"
-            }
+            Button("Copy URL", action: copyURL)
             Button("Copy as cURL") {
-                let inputs = model.runtime(for: operation)
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(
-                    model.cURL(method: operation.method, url: model.previewURL(for: operation),
-                               headers: inputs.headers, body: inputs.body),
-                    forType: .string)
+                Pasteboard.copy(model.cURL(for: operation))
                 model.statusMessage = "cURL copied"
             }
             Divider()
@@ -161,7 +147,7 @@ struct OperationDetailView: View {
     private var urlLine: some View {
         HStack(spacing: DS.space2) {
             Menu {
-                ForEach(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"], id: \.self) { method in
+                ForEach(HTTPMethod.all, id: \.self) { method in
                     Button(method) {
                         mutateEdits { $0.method = method == operation.method ? nil : method }
                     }
@@ -178,16 +164,13 @@ struct OperationDetailView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .help("Editable URL — saving retargets the request via the Overlay")
-            Button {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(model.previewURL(for: operation), forType: .string)
-                model.statusMessage = "URL copied"
-            } label: {
+            Button(action: copyURL) {
                 Image(systemName: "doc.on.doc")
                     .font(.caption)
             }
             .buttonStyle(.borderless)
             .help("Copy URL")
+            .accessibilityLabel("Copy URL")
             if let existing = urlConflictOp {
                 Badge("workspace→workspace", .orange)
                 Button("Open \(existing.id)") {
@@ -239,6 +222,11 @@ struct OperationDetailView: View {
         }
         .padding(.horizontal, DS.gutter)
         .padding(.bottom, DS.space2)
+    }
+
+    private func copyURL() {
+        Pasteboard.copy(model.previewURL(for: operation))
+        model.statusMessage = "URL copied"
     }
 
     private func applyServer() {
@@ -411,7 +399,7 @@ struct OperationDetailView: View {
     private var requestKey: String { model.currentRequestKey ?? operation.id }
     private var edits: AppModel.RequestEdits { model.edits(for: requestKey) }
 
-    private func mutateEdits(_ mutate: @escaping (inout AppModel.RequestEdits) -> Void) {
+    private func mutateEdits(_ mutate: (inout AppModel.RequestEdits) -> Void) {
         model.mutateEdits(for: requestKey, mutate)
     }
 
@@ -560,11 +548,11 @@ struct OperationDetailView: View {
         }
     }
 
-    private var extraHeadersBinding: Binding<[(String, String)]> {
+    private var extraHeadersBinding: Binding<[String: String]> {
         Binding {
-            edits.addedHeaders.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
-        } set: { pairs in
-            mutateEdits { $0.addedHeaders = Dictionary(pairs, uniquingKeysWith: { _, last in last }) }
+            edits.addedHeaders
+        } set: { headers in
+            mutateEdits { $0.addedHeaders = headers }
         }
     }
 
@@ -602,121 +590,11 @@ struct OperationDetailView: View {
     }
 }
 
-struct HeaderListEditor: View {
-    @Binding var headers: [(String, String)]
-    @State private var newName = ""
-    @State private var newValue = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: DS.space2) {
-            ForEach(Array(headers.enumerated()), id: \.offset) { index, pair in
-                HStack(spacing: DS.space2) {
-                    MonoText(pair.0, size: 11).frame(width: 180, alignment: .leading)
-                    TextField("value", text: Binding {
-                        headers[index].1
-                    } set: { headers[index].1 = $0 })
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(.caption, design: .monospaced))
-                    Button { headers.remove(at: index) } label: { Image(systemName: "minus.circle") }
-                        .buttonStyle(.borderless)
-                }
-            }
-            HStack(spacing: DS.space2) {
-                TextField("Header name", text: $newName)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(.caption, design: .monospaced))
-                    .frame(width: 180)
-                TextField("Value", text: $newValue)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(.caption, design: .monospaced))
-                Button {
-                    guard !newName.isEmpty else { return }
-                    headers.append((newName, newValue))
-                    newName = ""; newValue = ""
-                } label: { Image(systemName: "plus.circle") }
-                .buttonStyle(.borderless)
-            }
-        }
-        .contentCard()
-    }
-}
-
-struct AuthEditor: View {
-    @EnvironmentObject var model: AppModel
-    let authKey: String
-    @State private var kind = "none"
-    @State private var token = ""
-    @State private var username = ""
-    @State private var password = ""
-    @State private var apiKeyHeader = ""
-    @State private var apiKeyValue = ""
-    @State private var persistToken = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: DS.space3) {
-            Picker("Type", selection: $kind) {
-                Text("None").tag("none")
-                Text("Bearer token").tag("bearer")
-                Text("Basic").tag("basic")
-                Text("API key (header)").tag("apiKey")
-            }
-            .pickerStyle(.segmented)
-            .onChange(of: kind) { _, _ in apply() }
-
-            switch kind {
-            case "bearer":
-                SecureField("Token", text: $token)
-                    .textFieldStyle(.roundedBorder)
-                    .onChange(of: token) { _, _ in apply() }
-                Toggle("Remember in Keychain", isOn: $persistToken)
-                    .onChange(of: persistToken) { _, on in
-                        if on { KeychainStore.save(token, account: keychainAccount) }
-                        else { KeychainStore.delete(account: keychainAccount) }
-                    }
-            case "basic":
-                TextField("Username", text: $username).textFieldStyle(.roundedBorder)
-                    .onChange(of: username) { _, _ in apply() }
-                SecureField("Password", text: $password).textFieldStyle(.roundedBorder)
-                    .onChange(of: password) { _, _ in apply() }
-            case "apiKey":
-                TextField("Header name (e.g. X-API-Key)", text: $apiKeyHeader).textFieldStyle(.roundedBorder)
-                    .onChange(of: apiKeyHeader) { _, _ in apply() }
-                SecureField("Value", text: $apiKeyValue).textFieldStyle(.roundedBorder)
-                    .onChange(of: apiKeyValue) { _, _ in apply() }
-            default: EmptyView()
-            }
-            Text("Secrets are stored in the Keychain.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        .contentCard()
-        .onAppear {
-            if let saved = KeychainStore.read(account: keychainAccount), !saved.isEmpty {
-                token = saved
-                persistToken = true
-                kind = "bearer"
-                apply()
-            }
-        }
-    }
-
-    private var keychainAccount: String { "auth.\(authKey)" }
-
-    private func apply() {
-        switch kind {
-        case "bearer":
-            model.setAuth(forKey: authKey, .bearer(token: token))
-            if persistToken { KeychainStore.save(token, account: keychainAccount) }
-        case "basic": model.setAuth(forKey: authKey, .basic(username: username, password: password))
-        case "apiKey": model.setAuth(forKey: authKey, .apiKey(header: apiKeyHeader, value: apiKeyValue))
-        default: model.setAuth(forKey: authKey, .none)
-        }
-    }
-}
 /// One Value field per parameter, prefilled from the effective example.
 /// Edits stay in memory (third layer) until ⌘S / Save writes them to the Overlay
 /// as `example`. Clearing the field restores the provider's value on save.
 private struct ParameterCard: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
     let operation: ApiOperation
     let param: ApiParameter
 

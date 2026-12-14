@@ -120,9 +120,7 @@ enum AppAppearance: String, CaseIterable, Identifiable {
 extension View {
     /// Windows and sheets open calm: no focus ring, no blinking cursor.
     func noInitialFocus() -> some View {
-        self.onAppear {
-            DispatchQueue.main.async { NSApp.keyWindow?.makeFirstResponder(nil) }
-        }
+        self.task { NSApp.keyWindow?.makeFirstResponder(nil) }
     }
 }
 
@@ -189,5 +187,26 @@ struct Badge: View {
             .padding(.vertical, 3)
             .background(color.opacity(prominent ? 0.22 : 0.14), in: Capsule())
             .foregroundStyle(color)
+    }
+}
+
+/// Accent dot marking a request with unsaved edits.
+struct UnsavedDot: View {
+    var size: CGFloat = 6
+
+    var body: some View {
+        Circle()
+            .fill(Color.accentColor)
+            .frame(width: size, height: size)
+            .help("Unsaved changes")
+            .accessibilityLabel("Unsaved changes")
+    }
+}
+
+/// The general pasteboard, as plain text.
+enum Pasteboard {
+    @MainActor static func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 }

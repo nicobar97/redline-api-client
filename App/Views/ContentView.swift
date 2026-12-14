@@ -3,11 +3,10 @@ import ContractKit
 import UniformTypeIdentifiers
 
 struct ContentView: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
     @State private var showFileImporter = false
     @State private var newCollectionName = ""
     @State private var showNewCollection = false
-    @State private var showAddPopover = false
     @State private var addInput = ""
     @State private var showNewFolderSheet = false
 
@@ -16,44 +15,9 @@ struct ContentView: View {
     }
 
     var body: some View {
+        @Bindable var model = model
         NavigationSplitView {
-            SidebarView(
-                showNewCollection: $showNewCollection,
-                newCollectionName: $newCollectionName,
-                showAddPopover: $showAddPopover,
-                addPopoverContent: AnyView(AddMenuPopover(
-                    input: $addInput,
-                    onImportFile: {
-                        showAddPopover = false
-                        showFileImporter = true
-                    },
-                    onImport: importUnified,
-                    onNewEmptyRequest: {
-                        showAddPopover = false
-                        model.beginEmptyRequest()
-                    },
-                    onNewOperation: {
-                        showAddPopover = false
-                        if let collectionId = preferredCollectionId {
-                            model.beginNewRequest(collectionId: collectionId)
-                        } else {
-                            model.errorMessage = "Create or import a collection before adding an OpenAPI operation."
-                        }
-                    },
-                    onNewCollection: {
-                        showAddPopover = false
-                        showNewCollection = true
-                    },
-                    onNewFolder: {
-                        showAddPopover = false
-                        guard !model.clientData.collections.isEmpty else {
-                            model.errorMessage = "Create a collection before adding a folder."
-                            return
-                        }
-                        showNewFolderSheet = true
-                    }
-                ))
-            ) { showAddPopover.toggle() }
+            SidebarView { addMenu }
         } detail: {
             VStack(spacing: 0) {
                 if !model.openTabs.isEmpty {
@@ -72,72 +36,12 @@ struct ContentView: View {
             Button("Close Without Saving", role: .destructive) { model.resolvePendingClose(save: false) }
             Button("Cancel", role: .cancel) { model.pendingClose = nil }
         } message: {
-            Text("One or more drafts have unsaved changes. Save them to the collection, or discard the edits.")
+            Text("One or more requests have unsaved changes. Save them, or discard the edits.")
         }
-        .toolbar {
-            ToolbarItemGroup {
-                Menu {
-                    Button("No Environment") {
-                        model.clientData.activeEnvironmentId = nil
-                        model.saveClientData()
-                    }
-                    if !model.clientData.environments.isEmpty { Divider() }
-                    ForEach(model.clientData.environments) { env in
-                        Button {
-                            model.clientData.activeEnvironmentId = env.id
-                            model.saveClientData()
-                        } label: {
-                            if model.clientData.activeEnvironmentId == env.id {
-                                Label(env.name, systemImage: "checkmark")
-                            } else {
-                                Text(env.name)
-                            }
-                        }
-                    }
-                    Divider()
-                    SettingsLink { Text("Manage Environments…") }
-                } label: {
-                    Label("Environment", systemImage: "slider.horizontal.3")
-                }
-                .help("Active environment for {{variables}}")
-
-                Button {
-                    Task { await model.syncCurrentSource() }
-                } label: {
-                    // Spinner lives inside the button so it stays within the glass toolbar.
-                    if model.isSyncing {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Label("Sync", systemImage: "arrow.triangle.2.circlepath")
-                    }
-                }
-                .disabled(model.currentSource?.remoteURL == nil || model.isSyncing)
-                .help("Sync remote source (⌘⇧R)")
-
-                Button {
-                    model.showDiagnostics = true
-                } label: {
-                    Label("Diagnostics", systemImage: model.diagnosticCount > 0 ? "exclamationmark.triangle.fill" : "checkmark.seal")
-                        .overlay(alignment: .topTrailing) {
-                            if model.diagnosticCount > 0 {
-                                Text("\(model.diagnosticCount)")
-                                    .font(.caption2.bold())
-                                    .foregroundStyle(.white)
-                                    .padding(4)
-                                    .background(.red, in: Circle())
-                                    .offset(x: 8, y: -8)
-                            }
-                        }
-                }
-                .tint(model.diagnosticCount > 0 ? .orange : nil)
-                .help("Overlay and projection diagnostics")
-
-                ExportMenu(sourceId: model.selectedSourceId)
-            }
-        }
+        .toolbar { MainToolbar() }
         .navigationTitle(model.currentCollection?.name ?? "Redline")
         .navigationSubtitle(model.projection.map { "\($0.operations.count) operations · OpenAPI \($0.openapiVersion)" } ?? "OpenAPI-first API client")
-        .overlay(alignment: .bottom) { statusBar }
+        .overlay(alignment: .bottom) { StatusToast() }
         .fileImporter(isPresented: $showFileImporter,
                       allowedContentTypes: [UTType.json, UTType.yaml, UTType.plainText],
                       allowsMultipleSelection: false) { result in
@@ -149,16 +53,12 @@ struct ContentView: View {
         .sheet(isPresented: $showNewFolderSheet) {
             NewFolderSheet(preferredCollectionId: preferredCollectionId)
         }
-        .sheet(isPresented: Binding(get: { model.draftSaveRequestedId != nil },
-                                    set: { if !$0 { model.cancelTransientDraftSave() } })) {
-            if let id = model.draftSaveRequestedId, let draft = model.transientDrafts[id] {
+        .sheet(item: $model.draftSaveRequest, onDismiss: {
+            // Dismissed without saving (Esc / Cancel): stop the pending close-after-save.
+            if model.draftSaveRequest == nil { model.pendingCloseAfterTransientSave = nil }
+        }) { request in
+            if let draft = model.transientDrafts[request.id] {
                 SaveDraftSheet(draft: draft, preferredCollectionId: preferredCollectionId)
-            }
-        }
-        .sheet(isPresented: Binding(get: { model.fixingActionIndex != nil },
-                                    set: { if !$0 { model.fixingActionIndex = nil } })) {
-            if let index = model.fixingActionIndex {
-                OverlayActionFixSheet(index: index)
             }
         }
         .sheet(isPresented: $model.showDiagnostics) { DiagnosticsSheet() }
@@ -166,15 +66,12 @@ struct ContentView: View {
         .alert("New Collection", isPresented: $showNewCollection) {
             TextField("Name", text: $newCollectionName)
             Button("Create") {
-                if !newCollectionName.isEmpty { model.addCollection(name: newCollectionName) }
+                let name = newCollectionName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { model.addCollection(name: name) }
                 newCollectionName = ""
             }
             Button("Cancel", role: .cancel) { newCollectionName = "" }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .importFile)) { _ in showAddPopover = true }
-        .onReceive(NotificationCenter.default.publisher(for: .importURL)) { _ in showAddPopover = true }
-        .onReceive(NotificationCenter.default.publisher(for: .importPaste)) { _ in showAddPopover = true }
-        .onReceive(NotificationCenter.default.publisher(for: .showAddMenu)) { _ in showAddPopover = true }
         .alert("Error", isPresented: Binding(get: { model.errorMessage != nil },
                                              set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
@@ -183,42 +80,62 @@ struct ContentView: View {
         }
     }
 
+    /// The add/import popover content, shown from the sidebar's + button.
+    private var addMenu: AddMenuPopover {
+        AddMenuPopover(
+            input: $addInput,
+            onImportFile: {
+                model.isAddMenuPresented = false
+                showFileImporter = true
+            },
+            onImport: importUnified,
+            onNewEmptyRequest: {
+                model.isAddMenuPresented = false
+                model.beginEmptyRequest()
+            },
+            onNewOperation: {
+                model.isAddMenuPresented = false
+                if let collectionId = preferredCollectionId {
+                    model.beginNewRequest(collectionId: collectionId)
+                } else {
+                    model.errorMessage = "Create or import a collection before adding an OpenAPI operation."
+                }
+            },
+            onNewCollection: {
+                model.isAddMenuPresented = false
+                showNewCollection = true
+            },
+            onNewFolder: {
+                model.isAddMenuPresented = false
+                guard !model.clientData.collections.isEmpty else {
+                    model.errorMessage = "Create a collection before adding a folder."
+                    return
+                }
+                showNewFolderSheet = true
+            }
+        )
+    }
+
+    /// Each editor is identified by its request so switching requests gives it fresh
+    /// `@State` (selected tab, media type, half-typed fields) instead of leaking the
+    /// previous request's state into the next one.
     @ViewBuilder private var detailContent: some View {
         if let draft = model.currentDraft {
             DraftEditorView(draft: draft)
+                .id(RequestKey.draft(draft.id))
         } else if let op = model.selectedOperation {
             OperationDetailView(operation: op)
+                .id(model.currentRequestKey ?? op.id)
         } else if let collection = model.currentCollection {
             CollectionOverviewView(collection: collection)
+                .id(collection.id)
         } else {
-            VStack(spacing: 14) {
-                Image(systemName: "doc.text.magnifyingglass")
-                    .font(.system(size: 44)).foregroundStyle(.secondary)
-                Text("Import an OpenAPI document to begin").font(.title3)
-                Button("Add or Import…") { showAddPopover = true }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-
-    /// Floating Liquid Glass toast, bottom center.
-    @ViewBuilder private var statusBar: some View {
-        if let message = model.statusMessage {
-            HStack(spacing: DS.space2) {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.secondary)
-                Text(message).font(.callout)
-                Button { model.statusMessage = nil } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain).foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, DS.space4)
-            .padding(.vertical, DS.space2)
-            .glassPanel()
-            .padding(.bottom, DS.space4)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
-            .task(id: message) {
-                try? await Task.sleep(nanoseconds: 6_000_000_000)
-                if model.statusMessage == message { model.statusMessage = nil }
+            ContentUnavailableView {
+                Label("No Collection", systemImage: "doc.text.magnifyingglass")
+            } description: {
+                Text("Import an OpenAPI document to begin.")
+            } actions: {
+                Button("Add or Import…") { model.isAddMenuPresented = true }
             }
         }
     }
@@ -229,7 +146,7 @@ struct ContentView: View {
         if value.lowercased().hasPrefix("curl ") || value.lowercased() == "curl" {
             do {
                 let draft = try CurlRequestParser.parse(value)
-                showAddPopover = false
+                model.isAddMenuPresented = false
                 model.openTransientDraft(draft)
                 addInput = ""
             } catch {
@@ -238,12 +155,101 @@ struct ContentView: View {
         } else if let url = URL(string: value),
                   ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
                   url.host != nil, !value.contains(where: \.isWhitespace) {
-            showAddPopover = false
+            model.isAddMenuPresented = false
             addInput = ""
             Task { await model.importURL(value) }
         } else if model.importPastedText(value, displayName: "") {
-            showAddPopover = false
+            model.isAddMenuPresented = false
             addInput = ""
+        }
+    }
+}
+
+/// Main-window toolbar: environment switcher, sync, diagnostics, export.
+private struct MainToolbar: ToolbarContent {
+    @Environment(AppModel.self) private var model
+
+    var body: some ToolbarContent {
+        ToolbarItemGroup {
+            Menu {
+                Button("No Environment") { model.setActiveEnvironment(nil) }
+                if !model.clientData.environments.isEmpty { Divider() }
+                Picker("Environment", selection: Binding(
+                    get: { model.clientData.activeEnvironmentId },
+                    set: { model.setActiveEnvironment($0) })) {
+                    ForEach(model.clientData.environments) { env in
+                        Text(env.name).tag(Optional(env.id))
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+                Divider()
+                SettingsLink { Text("Manage Environments…") }
+            } label: {
+                Label("Environment", systemImage: "slider.horizontal.3")
+            }
+            .help("Active environment for {{variables}}")
+
+            Button {
+                Task { await model.syncCurrentSource() }
+            } label: {
+                // Spinner lives inside the button so it stays within the glass toolbar.
+                if model.isSyncing {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Label("Sync", systemImage: "arrow.triangle.2.circlepath")
+                }
+            }
+            .disabled(model.currentSource?.remoteURL == nil || model.isSyncing)
+            .help("Sync remote source (⌘⇧R)")
+
+            Button {
+                model.showDiagnostics = true
+            } label: {
+                Label("Diagnostics", systemImage: model.diagnosticCount > 0 ? "exclamationmark.triangle.fill" : "checkmark.seal")
+                    .overlay(alignment: .topTrailing) {
+                        if model.diagnosticCount > 0 {
+                            Text("\(model.diagnosticCount)")
+                                .font(.caption2.bold())
+                                .foregroundStyle(.white)
+                                .padding(4)
+                                .background(.red, in: Circle())
+                                .offset(x: 8, y: -8)
+                        }
+                    }
+            }
+            .tint(model.diagnosticCount > 0 ? .orange : nil)
+            .help("Overlay and projection diagnostics")
+
+            ExportMenu(model: model, sourceId: model.selectedSourceId)
+        }
+    }
+}
+
+/// Floating Liquid Glass toast, bottom center. Its own view so status changes
+/// re-render only the toast.
+private struct StatusToast: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let message = model.statusMessage {
+            HStack(spacing: DS.space2) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.secondary)
+                Text(message).font(.callout)
+                Button { model.statusMessage = nil } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .accessibilityLabel("Dismiss")
+            }
+            .padding(.horizontal, DS.space4)
+            .padding(.vertical, DS.space2)
+            .glassPanel()
+            .padding(.bottom, DS.space4)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .task(id: message) {
+                try? await Task.sleep(for: .seconds(6))
+                if !Task.isCancelled, model.statusMessage == message { model.statusMessage = nil }
+            }
         }
     }
 }

@@ -4,14 +4,14 @@ import ContractKit
 /// Repair one Overlay action: retarget it (with a live match count against the
 /// source), edit its update payload, or delete it outright.
 struct OverlayActionFixSheet: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
     let index: Int
     @State private var target = ""
     @State private var payload = ""
     @State private var payloadError = false
+    @State private var matches = 0
 
     private var action: OverlayDocument.Action? { model.overlayAction(at: index) }
-    private var matches: Int { model.matchCount(forTarget: target) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.space3) {
@@ -61,14 +61,14 @@ struct OverlayActionFixSheet: View {
                         model.deleteOverlayAction(at: index)
                     }
                     Spacer()
-                    Button("Done") { model.fixingActionIndex = nil }
+                    Button("Done") { model.fixingAction = nil }
                         .keyboardShortcut(.defaultAction)
                 }
             } else {
                 Text("This action no longer exists.").foregroundStyle(.secondary)
                 HStack {
                     Spacer()
-                    Button("Close") { model.fixingActionIndex = nil }
+                    Button("Close") { model.fixingAction = nil }
                 }
             }
         }
@@ -77,6 +77,12 @@ struct OverlayActionFixSheet: View {
         .onAppear {
             target = action?.target ?? ""
             payload = action?.update?.serialized() ?? ""
+        }
+        // Evaluate the JSONPath once typing pauses, not on every render.
+        .task(id: target) {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            matches = model.matchCount(forTarget: target)
         }
     }
 }

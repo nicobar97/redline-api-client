@@ -68,7 +68,7 @@ struct AddMenuPopover: View {
 }
 
 struct SaveDraftSheet: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     let draft: ClientData.DraftRequest
     @State private var collectionId: String
     @State private var folderId: String?
@@ -78,9 +78,8 @@ struct SaveDraftSheet: View {
         _collectionId = State(initialValue: preferredCollectionId ?? "")
     }
 
-    private var folders: [(id: String, name: String)] {
-        guard let collection = model.clientData.collections.first(where: { $0.id == collectionId }) else { return [] }
-        return folderOptions(collection.items)
+    private var folders: [FolderOption] {
+        model.clientData.collections.first { $0.id == collectionId }?.items.folderOptions() ?? []
     }
 
     var body: some View {
@@ -113,7 +112,7 @@ struct SaveDraftSheet: View {
             }
             HStack {
                 Spacer()
-                Button("Cancel") { model.draftSaveRequestedId = nil }
+                Button("Cancel") { model.cancelTransientDraftSave() }
                     .keyboardShortcut(.cancelAction)
                 Button("Save") {
                     model.saveTransientDraft(draft.id, toCollection: collectionId, folderId: folderId)
@@ -126,18 +125,10 @@ struct SaveDraftSheet: View {
         .frame(width: 420)
         .onChange(of: collectionId) { _, _ in folderId = nil }
     }
-
-    private func folderOptions(_ items: [ClientData.Collection.Item], depth: Int = 0) -> [(id: String, name: String)] {
-        items.flatMap { item -> [(id: String, name: String)] in
-            guard case .folder(let folder) = item else { return [] }
-            return [(folder.id, String(repeating: "  ", count: depth) + folder.name)]
-                + folderOptions(folder.items, depth: depth + 1)
-        }
-    }
 }
 
 struct NewFolderSheet: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var collectionId: String
@@ -147,9 +138,8 @@ struct NewFolderSheet: View {
         _collectionId = State(initialValue: preferredCollectionId ?? "")
     }
 
-    private var folders: [(id: String, name: String)] {
-        guard let collection = model.clientData.collections.first(where: { $0.id == collectionId }) else { return [] }
-        return folderOptions(collection.items)
+    private var folders: [FolderOption] {
+        model.clientData.collections.first { $0.id == collectionId }?.items.folderOptions() ?? []
     }
 
     var body: some View {
@@ -185,13 +175,5 @@ struct NewFolderSheet: View {
         .padding(20)
         .frame(width: 420)
         .onChange(of: collectionId) { _, _ in parentFolderId = nil }
-    }
-
-    private func folderOptions(_ items: [ClientData.Collection.Item], depth: Int = 0) -> [(id: String, name: String)] {
-        items.flatMap { item -> [(id: String, name: String)] in
-            guard case .folder(let folder) = item else { return [] }
-            return [(folder.id, String(repeating: "  ", count: depth) + folder.name)]
-                + folderOptions(folder.items, depth: depth + 1)
-        }
     }
 }

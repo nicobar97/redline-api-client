@@ -1,6 +1,6 @@
 import AppKit
-import Combine
 import Foundation
+import Observation
 
 struct RedlineRelease: Identifiable {
     let tagName: String
@@ -14,12 +14,13 @@ struct RedlineRelease: Identifiable {
 }
 
 @MainActor
-final class GitHubReleaseCatalog: ObservableObject {
-    @Published private(set) var availableReleases: [RedlineRelease] = []
-    @Published var selectedTag: String?
-    @Published private(set) var isBusy = false
-    @Published private(set) var statusMessage: String?
-    @Published private(set) var errorMessage: String?
+@Observable
+final class GitHubReleaseCatalog {
+    private(set) var availableReleases: [RedlineRelease] = []
+    var selectedTag: String?
+    private(set) var isBusy = false
+    private(set) var statusMessage: String?
+    private(set) var errorMessage: String?
 
     var selectedRelease: RedlineRelease? {
         availableReleases.first { $0.tagName == selectedTag }

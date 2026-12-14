@@ -1,0 +1,280 @@
+import Foundation
+import Observation
+import ContractKit
+
+/// The app-side view model. All spec logic lives in ContractKit; this layer only
+/// wires UI state to the engine and persists client data.
+///
+/// Product model: a **collection owns its source** (immutable snapshots + remote
+/// URL + polling). Deleting a collection deletes its source. Each source has its
+/// own Overlay, so customizations never leak between collections.
+///
+/// `@Observable` (not `ObservableObject`): SwiftUI tracks the properties each view
+/// actually reads, so typing in one editor field no longer re-renders the sidebar,
+/// the response pane and every sheet. Behavior is split by feature into
+/// `AppModel+*.swift` extensions; all stored state lives here.
+@MainActor
+@Observable
+final class AppModel {
+    // MARK: Dependencies (injected; not observed)
+
+    @ObservationIgnored let store: WorkspaceStore
+    @ObservationIgnored let secrets: SecretStoring
+    @ObservationIgnored let preferences: AppPreferences
+    @ObservationIgnored let saveLocationPicker: SaveLocationPicking
+
+    // MARK: Derived contract state (for the selected collection's source)
+
+    var sources: [SourceStore.SourceRecord] = []
+    var selectedSourceId: String?
+    var overlay: OverlayDocument
+    var projection: ApiProjection? {
+        didSet { operationIndex = Dictionary(projection?.operations.map { ($0.id, $0) } ?? [],
+                                             uniquingKeysWith: { first, _ in first }) }
+    }
+    /// `projection.operations` keyed by id: sidebar rows and selection look up
+    /// operations here instead of scanning the array once per row per render.
+    private(set) var operationIndex: [String: ApiOperation] = [:]
+    var applicationReport: OverlayEngine.ApplicationReport?
+
+    // MARK: Selection
+
+    var clientData: ClientData
+    var selectedCollectionId: String?
+    var selectedOperationId: String?
+    var selectedDraftId: String?
+    /// Identity of the open contract request (reference id) — runtime values and
+    /// auth are per request, so duplicates behave independently.
+    var selectedRequestId: String?
+
+    // MARK: Open-request tabs
+
+    var openTabs: [RequestTab] = []
+    var activeTabId: String?
+    var pendingClose: PendingClose?
+    /// Drafts not yet saved into any collection.
+    var transientDrafts: [String: ClientData.DraftRequest] = [:]
+    /// Unsaved working copies of drafts that already live in a collection. Kept out
+    /// of `clientData` so an unrelated `saveClientData()` never persists them.
+    var draftEdits: [String: ClientData.DraftRequest] = [:]
+    var draftSaveRequest: DraftSaveRequest?
+    var pendingCloseAfterTransientSave: [String]?
+
+    // MARK: In-app edits (third layer: source → Overlay → edits until saved)
+
+    var pendingEdits: [String: RequestEdits] = [:]
+
+    // MARK: Runtime (never written into the contract or Overlay)
+
+    var runtimeByOperation: [String: RuntimeInputs] = [:]
+    var authByKey: [String: AuthProfile] = [:]
+    /// Executions are per request, so switching requests switches the response pane.
+    var executionByRequest: [String: RequestRun] = [:]
+    /// Request keys with a send in flight (per request: concurrent sends no longer
+    /// clear each other's spinner).
+    var executingKeys: Set<String> = []
+    /// Last status per operation id / draft key — shown as a dot in the sidebar.
+    var lastStatusByOperation: [String: Int] = [:]
+
+    // MARK: UI state
+
+    var statusMessage: String?
+    var errorMessage: String?
+    var syncReport: Reconciler.ReconciliationReport?
+    var isSyncing = false
+    var showDiagnostics = false
+    var showSyncReport = false
+    var isAddMenuPresented = false
+    var pendingCreation: RequestCreation?
+    var fixingAction: OverlayActionTarget?
+    var sidebarExpansion: [String: Bool] = [:]
+    // Sidebar dialogs live at model level, OUTSIDE List rows (presenting them from
+    // recycled rows re-fires them repeatedly).
+    var uiDeleteCollectionId: String?
+    var uiDeleteFolder: FolderRef?
+    var uiNewFolder: NewFolderTarget?
+    var uiVariables: VariablesTarget?
+    var uiRename: RenameTarget?
+
+    // MARK: Internal bookkeeping (not observed)
+
+    @ObservationIgnored var executionTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored var pollTask: Task<Void, Never>?
+    /// Parsed source snapshots keyed by "<sourceId>@<hash>". Snapshots are
+    /// immutable, so entries never go stale; they are dropped with their source.
+    @ObservationIgnored var snapshotCache: [String: JSONValue] = [:]
+
+    init(store: WorkspaceStore,
+         secrets: SecretStoring = CachedSecretStore(backing: KeychainStore()),
+         preferences: AppPreferences = AppPreferences(),
+         saveLocationPicker: SaveLocationPicking = SavePanelPicker()) {
+        self.store = store
+        self.secrets = secrets
+        self.preferences = preferences
+        self.saveLocationPicker = saveLocationPicker
+        self.overlay = .emptyCustomizations
+        self.clientData = (try? store.loadClientData()) ?? ClientData()
+        self.sources = (try? store.sources.listSources()) ?? []
+        migrateSourceCollectionLinks()
+        if let first = clientData.collections.first {
+            selectCollection(first.id)
+        }
+        startPolling()
+    }
+
+    /// Opens (migrating if needed) the default on-disk workspace.
+    static func openDefaultWorkspace() throws -> AppModel {
+        WorkspaceStore.migrateLegacyWorkspaceIfNeeded()
+        let root = WorkspaceStore.defaultRoot().appendingPathComponent("Default", isDirectory: true)
+        let store = try WorkspaceStore(directory: root)
+        store.migrateLegacyOverlayIfNeeded()
+        return AppModel(store: store)
+    }
+
+    // MARK: Selection
+
+    var currentCollection: ClientData.Collection? {
+        clientData.collections.first { $0.id == selectedCollectionId }
+    }
+
+    var currentSource: SourceStore.SourceRecord? {
+        source(withId: selectedSourceId)
+    }
+
+    func source(withId id: String?) -> SourceStore.SourceRecord? {
+        guard let id else { return nil }
+        return sources.first { $0.id == id }
+    }
+
+    var selectedOperation: ApiOperation? {
+        selectedOperationId.flatMap { operationIndex[$0] }
+    }
+
+    /// The projected operation for a method + path in the selected source.
+    func operation(method: String, path: String) -> ApiOperation? {
+        operationIndex["\(method.uppercased()) \(path)"]
+    }
+
+    /// Key for per-request runtime state: the open reference, else the draft.
+    var currentRequestKey: String? {
+        if let draft = selectedDraftId { return RequestKey.draft(draft) }
+        return selectedRequestId ?? selectedOperationId
+    }
+
+    var currentExecution: RequestRun? {
+        currentRequestKey.flatMap { executionByRequest[$0] }
+    }
+
+    var isExecutingCurrent: Bool {
+        currentRequestKey.map(executingKeys.contains) ?? false
+    }
+
+    func selectCollection(_ id: String) {
+        selectedCollectionId = id
+        selectedOperationId = nil
+        selectedDraftId = nil
+        selectedRequestId = nil
+        activeTabId = nil
+        let sourceId = currentCollection?.sourceId
+        selectedSourceId = sourceId
+        overlay = sourceId.flatMap { try? store.loadOverlay(sourceId: $0) } ?? .emptyCustomizations
+        refreshEffective()
+    }
+
+    func clearSelection() {
+        selectedCollectionId = nil
+        selectedSourceId = nil
+        selectedOperationId = nil
+        selectedDraftId = nil
+        selectedRequestId = nil
+        projection = nil
+        applicationReport = nil
+        overlay = .emptyCustomizations
+    }
+
+    // MARK: Derived pipeline: snapshot + overlay → effective → projection
+
+    func refreshEffective() {
+        guard let sourceId = selectedSourceId else {
+            projection = nil
+            applicationReport = nil
+            return
+        }
+        do {
+            let (document, report) = try store.effectiveDocument(sourceId: sourceId, overlay: overlay)
+            applicationReport = report
+            projection = try Projector.project(document)
+            if let selected = selectedOperationId, operationIndex[selected] == nil {
+                selectedOperationId = nil
+            }
+        } catch {
+            projection = nil
+            errorMessage = "Could not build effective document: \(error)"
+        }
+    }
+
+    /// The current snapshot of a source, parsed once and cached.
+    func snapshotValue(sourceId: String) -> JSONValue? {
+        guard let hash = source(withId: sourceId)?.currentSnapshot else { return nil }
+        let key = "\(sourceId)@\(hash)"
+        if let cached = snapshotCache[key] { return cached }
+        guard let value = try? store.sources.snapshotValue(sourceId: sourceId, hash: hash) else { return nil }
+        snapshotCache[key] = value
+        return value
+    }
+
+    func reloadSources() {
+        sources = (try? store.sources.listSources()) ?? []
+        let live = Set(sources.flatMap { source in source.snapshots.map { "\(source.id)@\($0.hash)" } })
+        snapshotCache = snapshotCache.filter { live.contains($0.key) }
+    }
+
+    // MARK: Persistence
+
+    func saveClientData() {
+        do { try store.saveClientData(clientData) }
+        catch { errorMessage = "Could not save workspace data: \(error)" }
+    }
+
+    /// Mutates one collection in place and persists. No-op for unknown ids.
+    func updateCollection(_ id: String, _ mutate: (inout ClientData.Collection) -> Void) {
+        guard let index = clientData.collections.firstIndex(where: { $0.id == id }) else { return }
+        mutate(&clientData.collections[index])
+        saveClientData()
+    }
+
+    // MARK: Diagnostics summary
+
+    var diagnosticCount: Int {
+        (applicationReport?.orphanedActions.count ?? 0)
+        + (applicationReport?.failedActions.count ?? 0)
+        + (projection?.diagnostics.count ?? 0)
+        + (projection?.externalRefs.count ?? 0)
+    }
+
+    // MARK: Legacy migration
+
+    /// Legacy workspaces had standalone sources and collections without links.
+    /// Link them (by name where possible), and give any unowned source a collection.
+    private func migrateSourceCollectionLinks() {
+        var linked = Set(clientData.collections.compactMap(\.sourceId))
+        for i in clientData.collections.indices where clientData.collections[i].sourceId == nil {
+            let name = clientData.collections[i].name
+            let match = sources.first { !linked.contains($0.id) && $0.displayName == name }
+                ?? sources.first { !linked.contains($0.id) }
+            if let match {
+                clientData.collections[i].sourceId = match.id
+                linked.insert(match.id)
+            }
+        }
+        for source in sources where !linked.contains(source.id) {
+            createCollectionForImport(source)
+            linked.insert(source.id)
+        }
+        saveClientData()
+    }
+}
+
+extension OverlayDocument {
+    static var emptyCustomizations: OverlayDocument { .empty(title: "Collection customizations") }
+}

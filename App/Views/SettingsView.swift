@@ -4,7 +4,7 @@ import ContractKit
 
 /// Native Settings window: toolbar tabs, one grouped Form per tab, instant apply.
 struct SettingsView: View {
-    @AppStorage("redline.settingsTab") private var tab = SettingsTab.appearance.rawValue
+    @AppStorage(PreferenceKey.settingsTab) private var tab = SettingsTab.appearance.rawValue
 
     enum SettingsTab: String, CaseIterable {
         case appearance, environments, importExport, workspace, shortcuts, updates, about
@@ -88,16 +88,13 @@ private final class SettingsTitleView: NSView {
 // MARK: - Updates
 
 struct UpdateSettings: View {
-    @StateObject private var releases = GitHubReleaseCatalog()
-
-    private var version: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "Unknown"
-    }
+    @State private var releases = GitHubReleaseCatalog()
 
     var body: some View {
+        @Bindable var releases = releases
         Form {
             Section {
-                LabeledContent("Installed version", value: version)
+                LabeledContent("Installed version", value: AppVersion.marketing)
                 Button("Check for Updates…") {
                     RedlineUpdater.shared.checkForUpdates()
                 }
@@ -151,9 +148,9 @@ struct UpdateSettings: View {
 // MARK: - Appearance
 
 struct AppearanceSettings: View {
-    @AppStorage("redline.appearance") private var appearance = AppAppearance.system.rawValue
-    @AppStorage("redline.accent") private var accent = AppAccent.blue.rawValue
-    @AppStorage("redline.prettyResponses") private var pretty = true
+    @AppStorage(PreferenceKey.appearance) private var appearance = AppAppearance.system.rawValue
+    @AppStorage(PreferenceKey.accent) private var accent = AppAccent.blue.rawValue
+    @AppStorage(PreferenceKey.prettyResponses) private var pretty = true
 
     var body: some View {
         Form {
@@ -203,7 +200,7 @@ struct AppearanceSettings: View {
 // MARK: - Import & Export
 
 struct ImportExportSettings: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
     @State private var collectionId = ""
 
     private var sourceId: String? {
@@ -241,9 +238,7 @@ struct ImportExportSettings: View {
             }
             Section {
                 Text("Import").font(.headline)
-                Button("Import OpenAPI File…") { NotificationCenter.default.post(name: .importFile, object: nil) }
-                Button("Paste OpenAPI…") { NotificationCenter.default.post(name: .importPaste, object: nil) }
-                Button("Import from URL…") { NotificationCenter.default.post(name: .importURL, object: nil) }
+                Button("Import, Paste or Add URL…") { model.isAddMenuPresented = true }
             } footer: {
                 Text("Import dialogs open in the main window.")
             }
@@ -261,10 +256,10 @@ struct ImportExportSettings: View {
 // MARK: - Workspace
 
 struct WorkspaceSettings: View {
-    @EnvironmentObject var model: AppModel
-    @AppStorage("redline.pollOnLaunch") private var pollOnLaunch = true
-    @AppStorage("redline.allowInsecureHTTP") private var allowInsecureHTTP = true
-    @AppStorage("redline.allowPrivateNetworks") private var allowPrivateNetworks = true
+    @Environment(AppModel.self) private var model
+    @AppStorage(PreferenceKey.pollOnLaunch) private var pollOnLaunch = true
+    @AppStorage(PreferenceKey.allowInsecureHTTP) private var allowInsecureHTTP = true
+    @AppStorage(PreferenceKey.allowPrivateNetworks) private var allowPrivateNetworks = true
     @State private var confirmReset = false
 
     var body: some View {
@@ -356,20 +351,13 @@ struct ShortcutsSettings: View {
 // MARK: - About
 
 struct AboutSettings: View {
-    @EnvironmentObject var model: AppModel
-
-    private var version: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
-    }
-    private var build: String {
-        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
-    }
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         Form {
             Section {
-                LabeledContent("Version", value: version)
-                LabeledContent("Build", value: build)
+                LabeledContent("Version", value: AppVersion.marketing)
+                LabeledContent("Build", value: AppVersion.build)
                 LabeledContent("Engine", value: "ContractKit")
                 LabeledContent("OpenAPI", value: "3.0 / 3.1")
                 LabeledContent("Overlay specification", value: OverlayDocument.supportedVersion)
@@ -378,16 +366,11 @@ struct AboutSettings: View {
                 Text("Redline is an OpenAPI-first API client. The provider's specification stays immutable; your customizations live in a per-collection OpenAPI Overlay that survives API evolution.")
                     .font(.callout)
                 Button("Copy Version") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString("Redline \(version) (\(build))", forType: .string)
+                    Pasteboard.copy("Redline \(AppVersion.marketing) (\(AppVersion.build))")
                     model.statusMessage = "Version copied"
                 }
-                Button("Redline on GitHub") {
-                        NSWorkspace.shared.open(URL(string: "https://github.com/nicobar97/redline-api-client")!)
-                }
-                Button("OpenAPI Overlay Specification") {
-                    NSWorkspace.shared.open(URL(string: "https://spec.openapis.org/overlay/latest.html")!)
-                }
+                Link("Redline on GitHub", destination: AppLinks.repository)
+                Link("OpenAPI Overlay Specification", destination: AppLinks.overlaySpecification)
             } footer: {
                 Text("Built native for macOS with SwiftUI and Liquid Glass.")
             }
@@ -400,7 +383,7 @@ struct AboutSettings: View {
 // MARK: - Environments (unchanged behavior, restyled container)
 
 struct EnvironmentsSettings: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
     @State private var selection: String?
     @State private var newEnvName = ""
     @State private var newVarName = ""
@@ -433,25 +416,23 @@ struct EnvironmentsSettings: View {
 
             Divider()
 
-            if let env = selectedEnv, let index = model.clientData.environments.firstIndex(where: { $0.id == env.id }) {
+            if let env = selectedEnv {
                 VStack(alignment: .leading, spacing: DS.space3) {
                     HStack {
                         Text(env.name).font(.headline)
                         Spacer()
                         Button(model.clientData.activeEnvironmentId == env.id ? "Active" : "Set Active") {
-                            model.clientData.activeEnvironmentId = env.id
-                            model.saveClientData()
+                            model.setActiveEnvironment(env.id)
                         }
                         .disabled(model.clientData.activeEnvironmentId == env.id)
                     }
                     List {
                         ForEach(env.variables.sorted(by: { $0.key < $1.key }), id: \.key) { name, value in
-                            variableRow(name: name, value: value, secret: false, envIndex: index)
+                            variableRow(name: name, value: value, secret: false, environmentId: env.id)
                         }
+                        let resolved = model.environmentVariables(env)
                         ForEach(env.secretVariableNames, id: \.self) { name in
-                            variableRow(name: name,
-                                        value: KeychainStore.read(account: "\(env.id).\(name)") ?? "",
-                                        secret: true, envIndex: index)
+                            variableRow(name: name, value: resolved[name] ?? "", secret: true, environmentId: env.id)
                         }
                     }
                     HStack {
@@ -477,7 +458,7 @@ struct EnvironmentsSettings: View {
     }
 
     @ViewBuilder
-    private func variableRow(name: String, value: String, secret: Bool, envIndex: Int) -> some View {
+    private func variableRow(name: String, value: String, secret: Bool, environmentId: String) -> some View {
         HStack {
             Image(systemName: secret ? "lock.fill" : "textformat")
                 .foregroundStyle(.secondary).font(.caption)
@@ -487,39 +468,24 @@ struct EnvironmentsSettings: View {
                 .foregroundStyle(.secondary)
             Spacer()
             Button {
-                if secret {
-                    KeychainStore.delete(account: "\(model.clientData.environments[envIndex].id).\(name)")
-                    model.clientData.environments[envIndex].secretVariableNames.removeAll { $0 == name }
-                } else {
-                    model.clientData.environments[envIndex].variables.removeValue(forKey: name)
-                }
-                model.saveClientData()
+                model.removeEnvironmentVariable(environmentId, name: name)
             } label: { Image(systemName: "trash") }
             .buttonStyle(.plain).font(.caption)
+            .accessibilityLabel("Remove variable \(name)")
         }
     }
 
     private func addEnvironment() {
-        guard !newEnvName.isEmpty else { return }
-        let env = ClientData.Environment(name: newEnvName)
-        model.clientData.environments.append(env)
-        model.saveClientData()
-        selection = env.id
+        let name = newEnvName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        selection = model.addEnvironment(named: name)
         newEnvName = ""
     }
 
     private func addVariable() {
-        guard let env = selectedEnv,
-              let index = model.clientData.environments.firstIndex(where: { $0.id == env.id }) else { return }
-        if newVarSecret {
-            KeychainStore.save(newVarValue, account: "\(env.id).\(newVarName)")
-            if !model.clientData.environments[index].secretVariableNames.contains(newVarName) {
-                model.clientData.environments[index].secretVariableNames.append(newVarName)
-            }
-        } else {
-            model.clientData.environments[index].variables[newVarName] = newVarValue
-        }
-        model.saveClientData()
+        let name = newVarName.trimmingCharacters(in: .whitespaces)
+        guard let env = selectedEnv, !name.isEmpty else { return }
+        model.setEnvironmentVariable(env.id, name: name, value: newVarValue, secret: newVarSecret)
         newVarName = ""; newVarValue = ""; newVarSecret = false
     }
 }

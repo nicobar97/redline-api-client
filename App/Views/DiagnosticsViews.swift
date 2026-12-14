@@ -5,7 +5,7 @@ import ContractKit
 /// external refs. Brief §5: successful application is NOT proof every customization
 /// landed — this sheet is where that truth surfaces.
 struct DiagnosticsSheet: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -43,6 +43,11 @@ struct DiagnosticsSheet: View {
             }
         }
         .frame(width: 640, height: 480)
+        // Presented from here, stacked on Diagnostics: a second sheet on the same
+        // parent as Diagnostics cannot appear while Diagnostics is showing.
+        .sheet(item: Bindable(model).fixingAction) { target in
+            OverlayActionFixSheet(index: target.id)
+        }
     }
 
     @ViewBuilder
@@ -59,7 +64,7 @@ struct DiagnosticsSheet: View {
                             }
                         }
                         Spacer()
-                        Button("Fix…") { model.fixingActionIndex = report.actionIndex }
+                        Button("Fix…") { model.fixingAction = .init(id: report.actionIndex) }
                             .font(.caption)
                     }
                     .padding(DS.space2)
@@ -91,7 +96,7 @@ struct DiagnosticsSheet: View {
 /// Post-sync reconciliation report (brief §9): what changed in the source, and what
 /// happened to every user customization. Nothing is silently discarded.
 struct SyncReportSheet: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

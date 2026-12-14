@@ -5,7 +5,9 @@ import ContractKit
 /// Original in the source's own format is byte-for-byte; the other format is a
 /// semantic conversion. Overlay-only exports just the customization layer.
 struct ExportMenu: View {
-    @EnvironmentObject var model: AppModel
+    /// Passed explicitly: this menu is also used from `Commands`, which has no
+    /// view environment to read the model from.
+    let model: AppModel
     let sourceId: String?
 
     var body: some View {

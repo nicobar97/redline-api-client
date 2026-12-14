@@ -1,0 +1,312 @@
+import Foundation
+import ContractKit
+
+/// Runtime values, variables, auth and sending. Session/client data only — never
+/// written into the contract or the Overlay.
+extension AppModel {
+    // MARK: Runtime inputs (undeclared path vars, server override)
+
+    func runtime(for op: ApiOperation) -> RuntimeInputs {
+        runtimeByOperation[op.id] ?? RuntimeInputs()
+    }
+
+    func updateRuntime(for op: ApiOperation, _ mutate: (inout RuntimeInputs) -> Void) {
+        var inputs = runtime(for: op)
+        mutate(&inputs)
+        runtimeByOperation[op.id] = inputs
+    }
+
+    // MARK: Auth
+
+    /// Session auth for a request key; falls back to a bearer token remembered in
+    /// the Keychain, so a remembered token applies even before the Auth tab is opened.
+    func auth(forKey key: String) -> AuthProfile {
+        if let auth = authByKey[key] { return auth }
+        if let token = secrets.read(account: SecretAccount.auth(key)), !token.isEmpty {
+            return .bearer(token: token)
+        }
+        return .none
+    }
+
+    func setAuth(forKey key: String, _ auth: AuthProfile) {
+        authByKey[key] = auth
+    }
+
+    func isAuthTokenRemembered(forKey key: String) -> Bool {
+        !(secrets.read(account: SecretAccount.auth(key)) ?? "").isEmpty
+    }
+
+    func rememberAuthToken(_ token: String?, forKey key: String) {
+        if let token, !token.isEmpty {
+            secrets.save(token, account: SecretAccount.auth(key))
+        } else {
+            secrets.delete(account: SecretAccount.auth(key))
+        }
+    }
+
+    // MARK: Variables
+
+    var activeEnvironment: ClientData.Environment? {
+        clientData.environments.first { $0.id == clientData.activeEnvironmentId }
+    }
+
+    func setActiveEnvironment(_ id: String?) {
+        clientData.activeEnvironmentId = id
+        saveClientData()
+    }
+
+    var activeEnvironmentVariables: [String: String] {
+        guard let env = activeEnvironment else { return [:] }
+        return environmentVariables(env)
+    }
+
+    func environmentVariables(_ env: ClientData.Environment) -> [String: String] {
+        var vars = env.variables
+        for name in env.secretVariableNames {
+            if let secret = secrets.read(account: SecretAccount.environment(env.id, name)) { vars[name] = secret }
+        }
+        return vars
+    }
+
+    /// Collection variables (including Keychain-backed secrets).
+    func collectionVariables(_ collectionId: String) -> [String: String] {
+        guard let collection = clientData.collections.first(where: { $0.id == collectionId }) else { return [:] }
+        var vars = collection.variables
+        for name in collection.secretVariableNames {
+            if let secret = secrets.read(account: SecretAccount.collection(collectionId, name)) { vars[name] = secret }
+        }
+        return vars
+    }
+
+    /// Postman-like precedence: collection < environment. Runtime values are merged
+    /// on top of this at send time.
+    var activeVariables: [String: String] {
+        var vars = selectedCollectionId.map(collectionVariables) ?? [:]
+        vars.merge(activeEnvironmentVariables) { _, environment in environment }
+        return vars
+    }
+
+    func setCollectionVariable(_ collectionId: String, name: String, value: String, secret: Bool) {
+        let account = SecretAccount.collection(collectionId, name)
+        updateCollection(collectionId) { collection in
+            if secret {
+                secrets.save(value, account: account)
+                collection.variables.removeValue(forKey: name)
+                if !collection.secretVariableNames.contains(name) { collection.secretVariableNames.append(name) }
+            } else {
+                secrets.delete(account: account)
+                collection.secretVariableNames.removeAll { $0 == name }
+                collection.variables[name] = value
+            }
+        }
+    }
+
+    func removeCollectionVariable(_ collectionId: String, name: String) {
+        secrets.delete(account: SecretAccount.collection(collectionId, name))
+        updateCollection(collectionId) { collection in
+            collection.variables.removeValue(forKey: name)
+            collection.secretVariableNames.removeAll { $0 == name }
+        }
+    }
+
+    @discardableResult
+    func addEnvironment(named name: String) -> String {
+        let env = ClientData.Environment(name: name)
+        clientData.environments.append(env)
+        saveClientData()
+        return env.id
+    }
+
+    func setEnvironmentVariable(_ environmentId: String, name: String, value: String, secret: Bool) {
+        guard let i = clientData.environments.firstIndex(where: { $0.id == environmentId }) else { return }
+        let account = SecretAccount.environment(environmentId, name)
+        if secret {
+            secrets.save(value, account: account)
+            clientData.environments[i].variables.removeValue(forKey: name)
+            if !clientData.environments[i].secretVariableNames.contains(name) {
+                clientData.environments[i].secretVariableNames.append(name)
+            }
+        } else {
+            secrets.delete(account: account)
+            clientData.environments[i].secretVariableNames.removeAll { $0 == name }
+            clientData.environments[i].variables[name] = value
+        }
+        saveClientData()
+    }
+
+    func removeEnvironmentVariable(_ environmentId: String, name: String) {
+        guard let i = clientData.environments.firstIndex(where: { $0.id == environmentId }) else { return }
+        secrets.delete(account: SecretAccount.environment(environmentId, name))
+        clientData.environments[i].variables.removeValue(forKey: name)
+        clientData.environments[i].secretVariableNames.removeAll { $0 == name }
+        saveClientData()
+    }
+
+    // MARK: Effective inputs & preview
+
+    /// Session runtime values + unsaved edits (edits win for declared parameters).
+    func effectiveInputs(for op: ApiOperation) -> RuntimeInputs {
+        var inputs = runtime(for: op)
+        let edits = edits(for: currentRequestKey ?? op.id)
+        for (paramKey, value) in edits.parameterValues {
+            let parts = paramKey.split(separator: ":", maxSplits: 1).map(String.init)
+            guard parts.count == 2, !value.isEmpty else { continue }
+            switch parts[0] {
+            case "path": inputs.pathParameters[parts[1]] = value
+            case "query": inputs.queryParameters[parts[1]] = value
+            case "header": inputs.headers[parts[1]] = value
+            default: break
+            }
+        }
+        for (name, value) in edits.addedQuery { inputs.queryParameters[name] = value }
+        for (name, value) in edits.addedHeaders { inputs.headers[name] = value }
+        let media = edits.bodyMediaType ?? op.requestBody?.content.first?.mediaType
+        if let body = edits.body {
+            inputs.body = body
+        } else if inputs.body == nil {
+            let mediaValue = op.requestBody?.content.first(where: { $0.mediaType == media })?.value
+            if let example = mediaValue?["example"] {
+                inputs.body = example.serialized()
+            } else if let schema = mediaValue?["schema"] {
+                inputs.body = SchemaExample.generate(schema).serialized()
+            }
+        }
+        if let media { inputs.contentType = media }
+        inputs.variables = activeVariables.merging(inputs.variables) { _, runtime in runtime }
+        inputs.sourceRetrievalURL = currentSource?.remoteURL
+        return inputs
+    }
+
+    /// Lenient live preview of the URL that Send will produce (unresolved path
+    /// tokens stay visible instead of throwing).
+    func previewURL(for op: ApiOperation, includeURLEdit: Bool = true) -> String {
+        if includeURLEdit, let edited = edits(for: currentRequestKey ?? op.id).url {
+            return RequestBuilder.substitute(edited, variables: activeVariables)
+        }
+        let inputs = effectiveInputs(for: op)
+        let serverRaw = inputs.serverURL ?? op.servers.first?["url"]?.stringValue ?? ""
+        var base = RequestBuilder.resolveServerURL(serverRaw, variables: inputs.variables,
+                                                  relativeTo: inputs.sourceRetrievalURL) ?? serverRaw
+        while base.hasSuffix("/") { base.removeLast() }
+
+        var path = op.path
+        for param in op.parameters where param.location == "path" {
+            if let value = inputs.pathParameters[param.name] ?? param.example?.scalarText
+                ?? param.schema?["default"]?.scalarText ?? inputs.variables[param.name] {
+                let substituted = RequestBuilder.substitute(value, variables: inputs.variables)
+                let encoded = substituted.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? substituted
+                path = path.replacingOccurrences(of: "{\(param.name)}", with: encoded)
+                path = PathSyntax.replacingColonParameter(param.name, with: encoded, in: path)
+            }
+        }
+        path = RequestBuilder.substitute(path, variables: inputs.variables)
+
+        var query: [String] = []
+        var handled = Set<String>()
+        for (name, raw) in inputs.queryParameters.sorted(by: { $0.key < $1.key }) where !raw.isEmpty {
+            query.append("\(name)=\(RequestBuilder.substitute(raw, variables: inputs.variables))")
+            handled.insert(name)
+        }
+        for param in op.parameters where param.location == "query" && !handled.contains(param.name) {
+            if let example = param.example?.scalarText ?? param.schema?["default"]?.scalarText, !example.isEmpty {
+                query.append("\(param.name)=\(RequestBuilder.substitute(example, variables: inputs.variables))")
+            }
+        }
+        return base + path + (query.isEmpty ? "" : "?" + query.joined(separator: "&"))
+    }
+
+    /// cURL for the request as Send would issue it (effective headers and body).
+    func cURL(for op: ApiOperation) -> String {
+        let inputs = effectiveInputs(for: op)
+        var headers = inputs.headers
+        if let contentType = inputs.contentType, inputs.body != nil { headers["Content-Type"] = contentType }
+        return CurlFormatter.command(method: edits(for: currentRequestKey ?? op.id).method ?? op.method,
+                                     url: previewURL(for: op), headers: headers, body: inputs.body)
+    }
+
+    // MARK: Sending
+
+    /// Sends whatever is open: the current draft, else the selected operation.
+    func sendCurrent() {
+        if let draft = currentDraft {
+            sendDraft(draft)
+        } else if let op = selectedOperation {
+            send(op)
+        }
+    }
+
+    var canSendCurrent: Bool { currentDraft != nil || selectedOperation != nil }
+
+    func send(_ op: ApiOperation) {
+        let key = currentRequestKey ?? op.id
+        let edits = edits(for: key)
+        let inputs = effectiveInputs(for: op)
+        let auth = auth(forKey: op.id)
+        let method = edits.method ?? op.method
+        execute(key: key, statusKey: op.id) {
+            var request: URLRequest
+            if let editedURL = edits.url {
+                request = try RequestComposer.editedURLRequest(url: editedURL, method: method, inputs: inputs, auth: auth)
+            } else {
+                request = try RequestBuilder.build(operation: op, inputs: inputs, auth: auth)
+            }
+            request.httpMethod = method
+            return request
+        }
+    }
+
+    func sendDraft(_ draft: ClientData.DraftRequest) {
+        let key = RequestKey.draft(draft.id)
+        let variables = activeVariables
+        let auth = auth(forKey: key)
+        execute(key: key, statusKey: key) {
+            try RequestComposer.draftRequest(draft, variables: variables, auth: auth)
+        }
+    }
+
+    func cancelExecution(for key: String) {
+        executionTasks.removeValue(forKey: key)?.cancel()
+        executingKeys.remove(key)
+    }
+
+    /// Runs one send for `key`. A newer send for the same request cancels the older
+    /// one; the task holds the model weakly and is dropped when it finishes.
+    private func execute(key: String, statusKey: String, build: () throws -> URLRequest) {
+        cancelExecution(for: key)
+        let request: URLRequest
+        do {
+            request = try build()
+        } catch {
+            finishExecution(key: key, statusKey: statusKey,
+                            result: ExecutionResult(statusCode: 0, headers: [], body: Data(), duration: 0,
+                                                    url: "", error: (error as? LocalizedError)?.errorDescription ?? String(describing: error)))
+            return
+        }
+        let allowInsecureHTTP = preferences.allowsInsecureHTTP
+        executingKeys.insert(key)
+        executionTasks[key] = Task { [weak self] in
+            let result = await RequestExecutor.execute(request, allowInsecureHTTP: allowInsecureHTTP)
+            guard !Task.isCancelled else { return }
+            self?.finishExecution(key: key, statusKey: statusKey, result: result)
+        }
+    }
+
+    private func finishExecution(key: String, statusKey: String, result: ExecutionResult) {
+        executionTasks.removeValue(forKey: key)
+        executingKeys.remove(key)
+        executionByRequest[key] = RequestRun(result: result)
+        lastStatusByOperation[statusKey] = result.statusCode
+    }
+}
+
+private extension JSONValue {
+    /// Scalar values as they appear in a URL; nil for objects, arrays and null.
+    var scalarText: String? {
+        switch self {
+        case .string(let s): return s
+        case .number(let n): return n
+        case .bool(let b): return b ? "true" : "false"
+        default: return nil
+        }
+    }
+}

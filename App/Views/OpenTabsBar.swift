@@ -3,19 +3,25 @@ import ContractKit
 
 /// Scrollable bar of open requests above the editor. Tabs close individually,
 /// via context menu (Close / Close Others / Close All), or the trailing menu.
-/// Unsaved drafts prompt before closing.
+/// Tabs with unsaved edits prompt before closing.
 struct OpenTabsBar: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         HStack(spacing: DS.space2) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: DS.space1) {
-                    ForEach(model.openTabs) { tab in
-                        TabChip(tab: tab)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: DS.space1) {
+                        ForEach(model.openTabs) { tab in
+                            TabChip(tab: tab).id(tab.id)
+                        }
                     }
+                    .padding(.horizontal, DS.space1)
                 }
-                .padding(.horizontal, DS.space1)
+                .onChange(of: model.activeTabId) { _, id in
+                    guard let id else { return }
+                    withAnimation(.snappy) { proxy.scrollTo(id) }
+                }
             }
             Menu {
                 Button("Close All") { model.requestCloseAll() }
@@ -38,47 +44,40 @@ struct OpenTabsBar: View {
 }
 
 private struct TabChip: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
     let tab: AppModel.RequestTab
 
     private var isActive: Bool { model.activeTabId == tab.id }
-    private var isDirty: Bool { model.dirtyDraftIds.contains(tab.id) }
-    private var isDraft: Bool {
-        if case .draft = tab.kind { return true }
-        return false
-    }
+    /// Operation tabs with unsaved Overlay edits count too (previously only drafts did).
+    private var isDirty: Bool { model.isDirty(tab.id) }
 
     var body: some View {
+        let method = model.tabMethod(tab)
         HStack(spacing: DS.space2) {
             Button {
                 model.activateTab(tab)
             } label: {
                 HStack(spacing: DS.space2) {
-                    if isDraft {
+                    if tab.isDraft {
                         Image(systemName: "square.and.pencil")
                             .font(.caption2)
-                            .foregroundStyle(DS.methodColor(model.tabMethod(tab)))
+                            .foregroundStyle(DS.methodColor(method))
                     } else {
-                        Text(model.tabMethod(tab))
+                        Text(method)
                             .font(.system(.caption2, design: .monospaced).weight(.bold))
-                            .foregroundStyle(DS.methodColor(model.tabMethod(tab)))
+                            .foregroundStyle(DS.methodColor(method))
                     }
                     Text(model.tabTitle(tab))
                         .font(.caption)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .frame(maxWidth: 200)
-                    if isDirty {
-                        Circle()
-                            .fill(Color.accentColor)
-                            .frame(width: 6, height: 6)
-                            .help("Unsaved changes")
-                    }
+                    if isDirty { UnsavedDot() }
                 }
             }
             .buttonStyle(.plain)
             Button {
-                _ = model.requestCloseTab(tab.id)
+                model.requestCloseTab(tab.id)
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .bold))
@@ -86,6 +85,7 @@ private struct TabChip: View {
             }
             .buttonStyle(.plain)
             .help("Close tab")
+            .accessibilityLabel("Close \(model.tabTitle(tab))")
         }
         .padding(.horizontal, DS.space2)
         .padding(.vertical, DS.space1)
@@ -93,14 +93,12 @@ private struct TabChip: View {
                     in: RoundedRectangle(cornerRadius: DS.cornerSmall))
         .contentShape(RoundedRectangle(cornerRadius: DS.cornerSmall))
         .contextMenu {
-            Button("Close") { _ = model.requestCloseTab(tab.id) }
+            Button("Close") { model.requestCloseTab(tab.id) }
             Button("Close Others") { model.requestCloseOthers(tab.id) }
             Button("Close All") { model.requestCloseAll() }
             if isDirty {
                 Divider()
-                Button("Save") {
-                    if case .draft(let id) = tab.kind { model.saveDraft(id) }
-                }
+                Button("Save") { model.save(key: tab.id) }
             }
         }
     }

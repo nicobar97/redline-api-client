@@ -4,18 +4,18 @@ import ContractKit
 /// Collection overview: the source is an attribute of the collection, so its
 /// contract info, base URL, remote sync and polling configuration live here.
 struct CollectionOverviewView: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
     let collection: ClientData.Collection
     @State private var showVariables = false
     @State private var confirmDelete = false
 
     private var source: SourceStore.SourceRecord? {
-        collection.sourceId.flatMap { id in model.sources.first { $0.id == id } }
+        model.source(withId: collection.sourceId)
     }
 
+    /// From the in-memory source record (this used to read the store on every render).
     private var snapshotInfo: SourceStore.SnapshotInfo? {
-        guard let source else { return nil }
-        return try? model.store.sources.currentSnapshotInfo(source.id)
+        source.flatMap { source in source.snapshots.first { $0.hash == source.currentSnapshot } }
     }
 
     var body: some View {
@@ -63,7 +63,7 @@ struct CollectionOverviewView: View {
                                     }
                                     .disabled(model.isSyncing)
                                 }
-                                ExportMenu(sourceId: source.id)
+                                ExportMenu(model: model, sourceId: source.id)
                                     .menuStyle(.borderlessButton)
                                     .fixedSize()
                             }
@@ -113,7 +113,7 @@ struct CollectionOverviewView: View {
 
                 VStack(alignment: .leading, spacing: DS.space2) {
                     Text("Requests").sectionHeader()
-                    Text("\(requestCount(in: collection.items)) requests · \(folderCount(in: collection.items)) folders")
+                    Text("\(collection.items.requestCount) requests · \(collection.items.folderCount) folders")
                         .font(.caption).foregroundStyle(.secondary)
                         .contentCard()
                 }
@@ -133,7 +133,7 @@ struct CollectionOverviewView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(isPresented: $showVariables) {
-            CollectionVariablesSheet(collectionId: collection.id, isPresented: $showVariables)
+            CollectionVariablesSheet(collectionId: collection.id)
         }
         .confirmationDialog("Delete “\(collection.name)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete Collection and Source", role: .destructive) {
@@ -153,37 +153,15 @@ struct CollectionOverviewView: View {
         }
     }
 
-    private func requestCount(in items: [ClientData.Collection.Item]) -> Int {
-        items.reduce(0) { count, item in
-            switch item {
-            case .request, .draft: return count + 1
-            case .folder(let c): return count + requestCount(in: c.items)
-            }
-        }
-    }
-
-    private func folderCount(in items: [ClientData.Collection.Item]) -> Int {
-        items.reduce(0) { count, item in
-            switch item {
-            case .request, .draft: return count
-            case .folder(let c): return count + 1 + folderCount(in: c.items)
-            }
-        }
-    }
 }
 
 /// Base-URL editing the OpenAPI way: the override is an Overlay customization of the
 /// contract's `servers`, so it survives sync and appears in customized exports.
 struct BaseURLEditor: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
     @State private var draft = ""
 
-    private var isCustomized: Bool {
-        model.overlay.actions.contains { action in
-            action.target == "$.servers[0].url" || action.target == "$.servers"
-            || (action.target == "$" && action.update?["servers"] != nil)
-        }
-    }
+    private var isCustomized: Bool { model.isBaseURLCustomized }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.space2) {

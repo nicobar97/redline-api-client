@@ -1,20 +1,22 @@
 import SwiftUI
+import AppKit
 import ContractKit
 
 @main
 struct RedlineApp: App {
-    @StateObject private var model: AppModel
-    @AppStorage("redline.appearance") private var appearance = AppAppearance.system.rawValue
-    @AppStorage("redline.accent") private var accent = AppAccent.blue.rawValue
+    @State private var model: AppModel
+    @AppStorage(PreferenceKey.appearance) private var appearance = AppAppearance.system.rawValue
+    @AppStorage(PreferenceKey.accent) private var accent = AppAccent.blue.rawValue
 
     init() {
-        let model: AppModel
         do {
-            model = try AppModel()
+            _model = State(initialValue: try AppModel.openDefaultWorkspace())
         } catch {
             fatalError("Could not open workspace: \(error)")
         }
-        _model = StateObject(wrappedValue: model)
+        // Start Sparkle at launch so scheduled update checks run without first
+        // visiting Settings (it was previously created lazily on button press).
+        _ = RedlineUpdater.shared
     }
 
     private var colorScheme: ColorScheme? { AppAppearance(rawValue: appearance)?.colorScheme }
@@ -23,150 +25,165 @@ struct RedlineApp: App {
     var body: some Scene {
         WindowGroup("Redline") {
             ContentView()
-                .environmentObject(model)
-                .background(WindowShortcutMonitor(model: model).frame(width: 0, height: 0))
+                .environment(model)
+                .background(CloseTabShortcut(model: model).frame(width: 0, height: 0))
                 .frame(minWidth: 1000, minHeight: 650)
                 .preferredColorScheme(colorScheme)
                 .tint(tint)
         }
         Settings {
             SettingsView()
-                .environmentObject(model)
+                .environment(model)
                 .preferredColorScheme(colorScheme)
                 .tint(tint)
         }
-        .commands {
-            CommandGroup(replacing: .appInfo) {
-                Button("About Redline") { showAboutPanel() }
+        .commands { RedlineCommands(model: model, appearance: $appearance) }
+    }
+}
+
+/// Menu-bar commands. They act on the model directly instead of broadcasting
+/// `NotificationCenter` events that only a mounted view could observe.
+private struct RedlineCommands: Commands {
+    let model: AppModel
+    @Binding var appearance: String
+
+    var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("About Redline") { AboutPanel.show() }
+            Button("Check for Updates…") { RedlineUpdater.shared.checkForUpdates() }
+        }
+        CommandGroup(after: .sidebar) {
+            Menu("Appearance") {
+                Picker("Appearance", selection: $appearance) {
+                    ForEach(AppAppearance.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
             }
-            CommandMenu("View") {
-                Menu("Appearance") {
-                    ForEach(AppAppearance.allCases) { mode in
-                        Button {
-                            appearance = mode.rawValue
-                        } label: {
-                            if appearance == mode.rawValue {
-                                Label(mode.label, systemImage: "checkmark")
-                            } else {
-                                Text(mode.label)
-                            }
-                        }
-                    }
-                }
-                Divider()
-                Button("Expand All Collections") {
-                    NotificationCenter.default.post(name: .expandAll, object: nil)
-                }
-                Button("Collapse All Collections") {
-                    NotificationCenter.default.post(name: .collapseAll, object: nil)
-                }
+            Divider()
+            Button("Expand All Collections") { model.setAllExpanded(true) }
+            Button("Collapse All Collections") { model.setAllExpanded(false) }
+        }
+        ToolbarCommands()
+        CommandGroup(replacing: .help) {
+            Button("Keyboard Shortcuts") {
+                UserDefaults.standard.set(SettingsView.SettingsTab.shortcuts.rawValue, forKey: PreferenceKey.settingsTab)
+                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
             }
-            ToolbarCommands()
-            CommandGroup(replacing: .help) {
-                Button("Keyboard Shortcuts") {
-                    UserDefaults.standard.set(SettingsView.SettingsTab.shortcuts.rawValue, forKey: "redline.settingsTab")
-                    NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-                }
-                Button("Redline on GitHub") {
-                    NSWorkspace.shared.open(URL(string: "https://github.com/nicobar97/redline-api-client")!)
-                }
-            }
-            CommandMenu("Request") {
-                Button("Send") {
-                    if let draft = model.currentDraft {
-                        model.sendDraft(draft)
-                    } else {
-                        model.sendSelected()
-                    }
-                }
+            Link("Redline on GitHub", destination: AppLinks.repository)
+        }
+        CommandMenu("Request") {
+            Button("Send") { model.sendCurrent() }
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(model.selectedOperation == nil && model.currentDraft == nil)
-                Button("New Request") {
-                    model.beginNewRequest(collectionId: model.selectedCollectionId)
-                }
+                .disabled(!model.canSendCurrent)
+            Button("New Request") { model.beginNewRequest(collectionId: model.selectedCollectionId) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
-                Button("New Empty Request") { model.beginEmptyRequest() }
-                    .keyboardShortcut("t", modifiers: .command)
-                Button("Save") { model.saveActiveRequest() }
-                    .keyboardShortcut("s", modifiers: .command)
-                    .disabled(!model.activeIsDirty || model.activeURLConflict)
-                Divider()
-                Button("Close Tab") {
-                    if let id = model.activeTabId { _ = model.requestCloseTab(id) }
-                }
-                Button("Close All Tabs") { model.requestCloseAll() }
-                    .disabled(model.openTabs.isEmpty)
+            Button("New Empty Request") { model.beginEmptyRequest() }
+                .keyboardShortcut("t", modifiers: .command)
+            Button("Save") { model.saveActiveRequest() }
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(!model.activeIsDirty || model.activeURLConflict)
+            Divider()
+            Button("Close Tab") {
+                if let id = model.activeTabId { model.requestCloseTab(id) }
             }
-            CommandGroup(after: .newItem) {
-                Button("Import OpenAPI File…") { NotificationCenter.default.post(name: .importFile, object: nil) }
-                    .keyboardShortcut("i", modifiers: [.command, .shift])
-                Button("Paste OpenAPI…") { NotificationCenter.default.post(name: .importPaste, object: nil) }
-                    .keyboardShortcut("v", modifiers: [.command, .shift])
-                Button("Import from URL…") { NotificationCenter.default.post(name: .importURL, object: nil) }
-                    .keyboardShortcut("u", modifiers: [.command, .shift])
-                Divider()
-                Button("Sync Remote Source") {
-                    Task { await model.syncCurrentSource() }
-                }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
-                Divider()
-                ExportMenu(sourceId: model.currentSource?.id)
-            }
-            CommandGroup(replacing: .newItem) {
-                Button("Add or Import…") {
-                    NotificationCenter.default.post(name: .showAddMenu, object: nil)
-                }
+            .disabled(model.activeTabId == nil)
+            Button("Close All Tabs") { model.requestCloseAll() }
+                .disabled(model.openTabs.isEmpty)
+        }
+        CommandGroup(replacing: .newItem) {
+            Button("Add or Import…") { model.isAddMenuPresented = true }
                 .keyboardShortcut("n", modifiers: .command)
+        }
+        CommandGroup(after: .newItem) {
+            // All three entry points open the unified add/import popover.
+            Button("Import OpenAPI File…") { model.isAddMenuPresented = true }
+                .keyboardShortcut("i", modifiers: [.command, .shift])
+            Button("Paste OpenAPI…") { model.isAddMenuPresented = true }
+                .keyboardShortcut("v", modifiers: [.command, .shift])
+            Button("Import from URL…") { model.isAddMenuPresented = true }
+                .keyboardShortcut("u", modifiers: [.command, .shift])
+            Divider()
+            Button("Sync Remote Source") {
+                Task { await model.syncCurrentSource() }
             }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .disabled(model.currentSource?.remoteURL == nil || model.isSyncing)
+            Divider()
+            ExportMenu(model: model, sourceId: model.currentSource?.id)
         }
     }
+}
 
-    private func showAboutPanel() {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+enum AppLinks {
+    static let repository = URL(string: "https://github.com/nicobar97/redline-api-client")!
+    static let overlaySpecification = URL(string: "https://spec.openapis.org/overlay/latest.html")!
+}
+
+enum AppVersion {
+    static var marketing: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0" }
+    static var build: String { Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1" }
+}
+
+private enum AboutPanel {
+    @MainActor static func show() {
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: "Redline",
-            .applicationVersion: version,
-            .version: build,
+            .applicationVersion: AppVersion.marketing,
+            .version: AppVersion.build,
             .credits: NSAttributedString(string: "An OpenAPI-first API client for macOS.\nThe provider's contract stays immutable; your redlines live in an OpenAPI Overlay."),
         ])
     }
 }
 
-private struct WindowShortcutMonitor: NSViewRepresentable {
+/// ⌘W closes the active request tab instead of the window — but only for key
+/// events aimed at the window hosting this view. (It used to compare against
+/// whatever window was key, so ⌘W in Settings closed a request tab.)
+private struct CloseTabShortcut: NSViewRepresentable {
     let model: AppModel
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
-    func makeNSView(context: Context) -> NSView { NSView(frame: .zero) }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        context.coordinator.model = model
-        context.coordinator.installIfNeeded()
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        context.coordinator.install(hostedIn: view)
+        return view
     }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
         coordinator.removeMonitor()
     }
 
+    @MainActor
     final class Coordinator {
-        var model: AppModel
+        private let model: AppModel
+        private weak var hostView: NSView?
         private var monitor: Any?
 
         init(model: AppModel) { self.model = model }
 
-        func installIfNeeded() {
+        func install(hostedIn view: NSView) {
+            hostView = view
             guard monitor == nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard event.keyCode == 13,
-                      event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.command),
-                      let self,
-                      let window = NSApp.keyWindow,
-                      window.windowNumber == event.windowNumber,
-                      let tabId = self.model.activeTabId else { return event }
-                _ = self.model.requestCloseTab(tabId)
-                return nil
+                let isCommandW = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
+                    && event.charactersIgnoringModifiers == "w"
+                guard isCommandW else { return event }
+                let windowNumber = event.windowNumber
+                // Local monitors are delivered on the main thread.
+                let handled = MainActor.assumeIsolated { self?.closeActiveTab(inWindowNumber: windowNumber) ?? false }
+                return handled ? nil : event
             }
+        }
+
+        /// Closes the active tab when the shortcut targets this view's window.
+        private func closeActiveTab(inWindowNumber windowNumber: Int) -> Bool {
+            guard let window = hostView?.window, window.windowNumber == windowNumber,
+                  let tabId = model.activeTabId else { return false }
+            model.requestCloseTab(tabId)
+            return true
         }
 
         func removeMonitor() {
@@ -174,13 +191,4 @@ private struct WindowShortcutMonitor: NSViewRepresentable {
             monitor = nil
         }
     }
-}
-
-extension Notification.Name {
-    static let showAddMenu = Notification.Name("Redline.showAddMenu")
-    static let importFile = Notification.Name("Redline.importFile")
-    static let importURL = Notification.Name("Redline.importURL")
-    static let importPaste = Notification.Name("Redline.importPaste")
-    static let expandAll = Notification.Name("Redline.expandAll")
-    static let collapseAll = Notification.Name("Redline.collapseAll")
 }

@@ -3,12 +3,13 @@ import ContractKit
 
 /// Editor for workspace-owned draft requests: fully editable method/URL/headers/body.
 /// Client data only — drafts never touch the contract or Overlay.
+///
+/// Every field writes straight into the draft's working copy. (Name and URL used
+/// to commit only on Enter, so ⌘↩ sent the stale URL and the tab title lagged.)
 struct DraftEditorView: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
     let draft: ClientData.DraftRequest
     @State private var tab = Tab.body
-    @State private var urlDraft = ""
-    @State private var nameDraft = ""
 
     enum Tab: String, CaseIterable, Identifiable {
         case body = "Body"
@@ -16,6 +17,8 @@ struct DraftEditorView: View {
         case auth = "Auth"
         var id: String { rawValue }
     }
+
+    private var key: String { RequestKey.draft(draft.id) }
 
     var body: some View {
         VSplitView {
@@ -39,7 +42,7 @@ struct DraftEditorView: View {
                         switch tab {
                         case .body: bodyTab
                         case .headers: headersTab
-                        case .auth: AuthEditor(authKey: "draft:\(draft.id)")
+                        case .auth: AuthEditor(authKey: key)
                         }
                     }
                     .padding(.horizontal, DS.gutter)
@@ -52,25 +55,26 @@ struct DraftEditorView: View {
             ResponseView()
                 .frame(minHeight: 160)
         }
-        .onAppear { syncDrafts() }
-        .onChange(of: draft.id) { _, _ in syncDrafts() }
     }
 
-    private func syncDrafts() {
-        urlDraft = draft.url
-        nameDraft = draft.name
+    /// A two-way binding to one field of the draft's working copy.
+    private func field<Value>(_ keyPath: WritableKeyPath<ClientData.DraftRequest, Value>) -> Binding<Value> {
+        Binding {
+            draft[keyPath: keyPath]
+        } set: { newValue in
+            model.updateDraft(draft.id) { $0[keyPath: keyPath] = newValue }
+        }
     }
 
     private var requestLine: some View {
         HStack(spacing: DS.space3) {
             MethodPill(method: draft.method)
 
-            TextField("Request name", text: $nameDraft)
+            TextField("Request name", text: field(\.name))
                 .textFieldStyle(.plain)
                 .font(.title3.weight(.semibold))
-                .onSubmit { model.updateDraft(draft.id) { $0.name = nameDraft } }
             Spacer()
-            if model.activeDraftIsDirty {
+            if model.isDirty(key) {
                 Button {
                     model.saveDraft(draft.id)
                 } label: {
@@ -80,7 +84,7 @@ struct DraftEditorView: View {
                 .buttonStyle(.bordered)
                 .help("Save draft to collection (⌘S)")
             }
-            if model.isExecuting { ProgressView().controlSize(.small) }
+            if model.executingKeys.contains(key) { ProgressView().controlSize(.small) }
             Menu {
                 Button("Duplicate") {
                     if let collectionId = model.selectedCollectionId {
@@ -88,21 +92,20 @@ struct DraftEditorView: View {
                     }
                 }
                 Button("Copy URL") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(draft.url, forType: .string)
+                    Pasteboard.copy(draft.url)
                     model.statusMessage = "URL copied"
                 }
                 Button("Copy as cURL") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(
-                        model.cURL(method: draft.method, url: draft.url, headers: draft.headers, body: draft.body),
-                        forType: .string)
+                    Pasteboard.copy(CurlFormatter.command(method: draft.method, url: draft.url,
+                                                          headers: draft.headers, body: draft.body))
                     model.statusMessage = "cURL copied"
                 }
                 Divider()
                 Button("Delete", role: .destructive) {
-                    if let collectionId = model.selectedCollectionId {
+                    if let collectionId = model.clientData.collections.collection(containing: draft.id)?.id {
                         model.removeDraft(draft.id, collectionId: collectionId)
+                    } else {
+                        model.performClose([key])
                     }
                 }
             } label: {
@@ -127,10 +130,8 @@ struct DraftEditorView: View {
     private var urlLine: some View {
         HStack(spacing: DS.space2) {
             Menu {
-                ForEach(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"], id: \.self) { method in
-                    Button(method) {
-                        model.updateDraft(draft.id) { $0.method = method }
-                    }
+                ForEach(HTTPMethod.all, id: \.self) { method in
+                    Button(method) { model.updateDraft(draft.id) { $0.method = method } }
                 }
             } label: {
                 MethodPill(method: draft.method, compact: true)
@@ -138,19 +139,10 @@ struct DraftEditorView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .help("HTTP method")
-            TextField("https://api.example.com/path?query={{variable}}", text: $urlDraft)
+            TextField("https://api.example.com/path?query={{variable}}", text: field(\.url))
                 .textFieldStyle(.plain)
                 .font(.system(.caption, design: .monospaced))
-                .onSubmit { model.updateDraft(draft.id) { $0.url = urlDraft } }
-            Button {
-                model.updateDraft(draft.id) { $0.url = urlDraft }
-            } label: {
-                Image(systemName: "checkmark.circle")
-                    .font(.caption)
-            }
-            .buttonStyle(.borderless)
-            .disabled(urlDraft == draft.url)
-            .help("Apply URL")
+                .onSubmit { model.sendDraft(draft) }
             Spacer()
         }
         .padding(.horizontal, DS.gutter)
@@ -176,13 +168,7 @@ struct DraftEditorView: View {
     private var headersTab: some View {
         VStack(alignment: .leading, spacing: DS.space2) {
             Text("Headers").sectionHeader()
-            HeaderListEditor(headers: Binding {
-                draft.headers.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
-            } set: { pairs in
-                model.updateDraft(draft.id) {
-                    $0.headers = Dictionary(pairs, uniquingKeysWith: { _, last in last })
-                }
-            })
+            HeaderListEditor(headers: field(\.headers))
         }
     }
 }

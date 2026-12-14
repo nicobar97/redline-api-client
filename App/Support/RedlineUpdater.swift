@@ -1,7 +1,9 @@
 import Foundation
 import Sparkle
 
-/// Owns the Sparkle controller for the lifetime of the app.
+/// Owns the Sparkle controller for the lifetime of the app. Created at launch
+/// (see `RedlineApp.init`) so Sparkle's scheduled background checks run.
+@MainActor
 final class RedlineUpdater {
     static let shared = RedlineUpdater()
 
