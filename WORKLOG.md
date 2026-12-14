@@ -560,3 +560,17 @@ line breaks.
 - Harness: 55 checks pass. The new ones cover partial and completion detection, both
   at the end of the text and mid-text, the suggestion sources, and every clipboard
   format with round trips. Not tried in the GUI.
+
+### + popover: open reliably, also from a focused `{{` field
+
+- Reported: the sidebar + popover didn't open, and with focus in a request's URL
+  field it closed right away.
+- `AddMenu.present(model)` is now the one way to open it: + button, ⌘N, the menu
+  commands, Settings, and the empty-state button. It ends editing in the focused
+  field (`makeFirstResponder(nil)`), then opens the popover on the next run-loop turn.
+  Suspected cause: the URL field's `.textInputSuggestions`. Not confirmed by a
+  reproduction.
+- The + button is its own `AddMenuButton` view. Clicking it while the popover is
+  open closes it: a click within 0.3 s of the popover's own outside-click dismissal
+  doesn't reopen it.
+- Build succeeds. GUI check left to the user, because the machine was in use.

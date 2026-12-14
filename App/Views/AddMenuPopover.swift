@@ -1,6 +1,19 @@
 import SwiftUI
 import ContractKit
 
+/// Presenting the add/import popover (+ button, ⌘N, menu commands).
+@MainActor
+enum AddMenu {
+    /// Ends editing in the focused field first, then opens the popover on the next
+    /// run-loop turn. A focused `{{` field (the request URL) owns a suggestion
+    /// window; presenting while it still held focus left the popover unopened or
+    /// closed it right away.
+    static func present(_ model: AppModel) {
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        Task { @MainActor in model.isAddMenuPresented = true }
+    }
+}
+
 struct AddMenuPopover: View {
     @Binding var input: String
     let onImportFile: () -> Void

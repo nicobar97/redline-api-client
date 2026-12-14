@@ -70,11 +70,7 @@ struct SidebarView<AddMenu: View>: View {
         .listStyle(.sidebar)
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                Button { model.isAddMenuPresented.toggle() } label: { Image(systemName: "plus") }
-                    .labelStyle(.iconOnly)
-                    .help("Add or import (⌘N)")
-                    .accessibilityLabel("Add or import")
-                    .popover(isPresented: $model.isAddMenuPresented, arrowEdge: .top, content: addMenu)
+                AddMenuButton(content: addMenu)
             }
         }
         .searchable(text: $searchText, placement: .sidebar, prompt: "Filter requests")
@@ -154,6 +150,35 @@ struct SidebarView<AddMenu: View>: View {
             }
         }
         model.uiRename = nil
+    }
+}
+
+/// The sidebar's + button. Clicking it while the popover is open closes it: the
+/// popover's own outside-click dismissal runs first (mouse down), so a click right
+/// after that dismissal must not reopen it.
+private struct AddMenuButton<Content: View>: View {
+    @Environment(AppModel.self) private var model
+    @ViewBuilder let content: () -> Content
+    @State private var dismissedAt = Date.distantPast
+
+    var body: some View {
+        @Bindable var model = model
+        Button {
+            if model.isAddMenuPresented {
+                model.isAddMenuPresented = false
+            } else if Date.now.timeIntervalSince(dismissedAt) > 0.3 {
+                AddMenu.present(model)
+            }
+        } label: {
+            Image(systemName: "plus")
+        }
+        .labelStyle(.iconOnly)
+        .help("Add or import (⌘N)")
+        .accessibilityLabel("Add or import")
+        .popover(isPresented: $model.isAddMenuPresented, arrowEdge: .top, content: content)
+        .onChange(of: model.isAddMenuPresented) { _, presented in
+            if !presented { dismissedAt = .now }
+        }
     }
 }
 

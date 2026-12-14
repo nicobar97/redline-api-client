@@ -238,7 +238,7 @@ struct ImportExportSettings: View {
             }
             Section {
                 Text("Import").font(.headline)
-                Button("Import, Paste or Add URL…") { model.isAddMenuPresented = true }
+                Button("Import, Paste or Add URL…") { AddMenu.present(model) }
             } footer: {
                 Text("Import dialogs open in the main window.")
             }

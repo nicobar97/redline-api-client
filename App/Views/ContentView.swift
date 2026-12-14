@@ -123,7 +123,7 @@ struct ContentView: View {
             } description: {
                 Text("Import an OpenAPI document to begin.")
             } actions: {
-                Button("Add or Import…") { model.isAddMenuPresented = true }
+                Button("Add or Import…") { AddMenu.present(model) }
             }
         }
     }

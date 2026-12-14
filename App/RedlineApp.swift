@@ -92,16 +92,16 @@ private struct RedlineCommands: Commands {
                 .disabled(model.openTabs.isEmpty)
         }
         CommandGroup(replacing: .newItem) {
-            Button("Add or Import…") { model.isAddMenuPresented = true }
+            Button("Add or Import…") { AddMenu.present(model) }
                 .keyboardShortcut("n", modifiers: .command)
         }
         CommandGroup(after: .newItem) {
             // All three entry points open the unified add/import popover.
-            Button("Import OpenAPI File…") { model.isAddMenuPresented = true }
+            Button("Import OpenAPI File…") { AddMenu.present(model) }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
-            Button("Paste OpenAPI…") { model.isAddMenuPresented = true }
+            Button("Paste OpenAPI…") { AddMenu.present(model) }
                 .keyboardShortcut("v", modifiers: [.command, .shift])
-            Button("Import from URL…") { model.isAddMenuPresented = true }
+            Button("Import from URL…") { AddMenu.present(model) }
                 .keyboardShortcut("u", modifiers: [.command, .shift])
             Divider()
             Button("Sync Remote Source") {
