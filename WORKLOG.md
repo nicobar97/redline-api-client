@@ -720,3 +720,25 @@ Remaining costs:
 - Send still sends what the body editor shows. An untouched body is the generated
   skeleton, which is now a real payload instead of `""`.
 - Tests: 22 new; 137 pass. Harness: all checks pass. App build succeeds.
+
+### `{{` autocomplete: a real completion list
+
+- User request: a window listing every match, navigable with the arrow keys or the
+  mouse. `.textInputSuggestions` didn't give a usable list, and it only completed at
+  the end of the text.
+- New `View.variableCompletion(text:)` (`VariableCompletionPanel.swift`), used by both
+  `VariableTextField` and `VariableTextEditor`:
+  - one shared borderless, non-activating `NSPanel` (menu material), placed under the
+    caret through `firstRect(forCharacterRange:)` of the focused text view, the field
+    editor or the editor's `NSTextView`;
+  - the caret comes from that text view, so `{{` completes mid-text too, and after a
+    pick the caret is placed after `}}`;
+  - a local key monitor while the list is showing: ↑/↓ move, ↩/⌤/⇥ insert, Esc
+    closes, ←/→ close and pass through;
+  - clicks in the window, losing key status and losing focus all close it;
+  - hovering selects, a click inserts (`acceptsFirstMouse`);
+  - it opens above the caret when there's no room below.
+- The body editor's strip of variable buttons is gone; the editor uses the same list.
+- `.textInputSuggestions` is no longer used. It also cost about 6 ms to build per
+  field.
+- Build succeeds. Not tried in the GUI: the machine was in use.
