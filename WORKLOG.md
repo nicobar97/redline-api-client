@@ -454,3 +454,52 @@ diagnostics then treat it like any imported request.
 - The draft editor stays only for legacy drafts with a method+path collision. It can
   be removed once none are left.
 - "Reset customizations" is a no-op for created operations. Hide it there.
+
+### Session — Postman import; import on paste
+
+**Postman import.** A Postman collection (v2.0 or v2.1) can be imported from a file, a
+paste or a URL. It becomes a new collection that owns an empty OpenAPI source, like any
+collection made in the app.
+
+- `ContractKit/PostmanCollection` parses the export into a neutral tree:
+  - folders, and requests with their enabled headers;
+  - URLs: the raw URL, or one rebuilt from host/path/query;
+  - path variables;
+  - bodies: raw, with the media type taken from `options.raw.language`; urlencoded;
+    formdata (text fields only); graphql.
+- Auth inheritance (request → folder → collection, `inherit` / `noauth`) is resolved
+  in the parser. Bearer, basic and header API keys become auth profiles. A query-string
+  API key is appended to the URL, so it isn't lost.
+- `OperationDraftConverter` maps Postman's `:id` segments to OpenAPI `{id}` path
+  parameters, using Postman's example value.
+- `AppModel+Postman`:
+  - writes every request into the Overlay with a single save;
+  - stores auth per request in the Keychain;
+  - keeps plain variables as collection variables and puts `secret` variables in the
+    Keychain.
+- If several requests share a method and path, which Postman allows and OpenAPI
+  doesn't, the first becomes an operation and the rest stay drafts. The import message
+  reports them.
+- File, paste and URL imports detect Postman before falling back to OpenAPI.
+
+**Import on paste.** In the + popover, a paste (many characters arriving at once) that
+`ImportInput.recognize` accepts imports right away. Accepted input:
+- a parseable cURL command;
+- an http(s) URL;
+- a Postman collection;
+- an OpenAPI 3.x document in JSON or YAML.
+
+Typing never triggers an import. The field is now multi-line, so pasted YAML keeps its
+line breaks.
+
+**Verified**
+- 115 engine tests pass (3 new for Postman).
+- The headless model harness passes 38 checks. On the Postman side:
+  - the collection imports through the real paste path;
+  - variables and the secret variable are stored correctly;
+  - the colliding request is kept as a draft;
+  - the Overlay applies clean;
+  - after a relaunch the request sends `https://api.shop.test/users/42` with the
+    inherited `Bearer {{token}}` resolved.
+- The paste recognizer rejects partial and garbage input.
+- Not tried in the GUI.

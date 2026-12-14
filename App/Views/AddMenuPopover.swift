@@ -15,9 +15,17 @@ struct AddMenuPopover: View {
             HStack(spacing: 8) {
                 Image(systemName: "text.insert")
                     .foregroundStyle(.secondary)
-                TextField("Paste OpenAPI, cURL, or URL", text: $input)
+                // Vertical so pasted multi-line JSON/YAML keeps its line breaks.
+                TextField("Paste OpenAPI, Postman, cURL, or URL", text: $input, axis: .vertical)
                     .textFieldStyle(.plain)
+                    .lineLimit(1...4)
                     .onSubmit { onImport(input) }
+                    // A paste (many characters at once) of something importable is
+                    // imported right away; typing never triggers it.
+                    .onChange(of: input) { old, new in
+                        guard new.count - old.count > 1, ImportInput.recognize(new) != nil else { return }
+                        onImport(new)
+                    }
                 Button { onImport(input) } label: {
                     Image(systemName: "arrow.down.circle.fill")
                 }
@@ -28,7 +36,7 @@ struct AddMenuPopover: View {
             .padding(10)
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
 
-            Text("OpenAPI creates a collection · cURL creates a request · URL imports a collection")
+            Text("Imports as soon as you paste: OpenAPI or Postman creates a collection · cURL creates a request · a URL imports a collection")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -57,7 +65,7 @@ struct AddMenuPopover: View {
             .buttonStyle(.plain)
 
             Button(action: onImportFile) {
-                Label("Import OpenAPI File…", systemImage: "square.and.arrow.down")
+                Label("Import File (OpenAPI or Postman)…", systemImage: "square.and.arrow.down")
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(.plain)

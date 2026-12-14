@@ -1,0 +1,94 @@
+import Foundation
+import ContractKit
+
+/// Postman import: a Postman collection becomes a Redline collection with its own
+/// empty OpenAPI source. Folders stay folders and every request becomes an
+/// Overlay-created operation, so it opens in the same editor as an OpenAPI request.
+///
+/// - Auth (after Postman's inheritance) goes to the Keychain per request.
+/// - Collection variables become collection variables; `secret` ones go to the Keychain.
+/// - A request whose method + path is already taken in the collection (Postman allows
+///   several, OpenAPI doesn't) is kept as a draft and reported — never dropped.
+extension AppModel {
+    @discardableResult
+    func importPostman(_ postman: PostmanCollection) -> String? {
+        guard let sourceId = createWorkspaceSource(named: postman.name) else { return nil }
+        var author = OverlayAuthor(document: .emptyCustomizations)
+        var taken = Set<String>()
+        var auths: [(key: String, auth: AuthProfile)] = []
+        var created = 0
+        var kept: [String] = []
+
+        func convert(_ items: [PostmanCollection.Item]) -> [CollectionItem] {
+            items.map { item in
+                switch item {
+                case .folder(let name, let children):
+                    return .folder(ClientData.Collection(name: name, items: convert(children)))
+                case .request(let request):
+                    let converted = OperationDraftConverter.convert(
+                        name: request.name, method: request.method, url: request.url,
+                        headers: request.headers, body: request.body, pathVariables: request.pathVariables)
+                    let auth = request.auth ?? converted.authorization.map(AuthProfile.init(authorizationHeader:))
+                    guard taken.insert("\(converted.method) \(converted.path)").inserted else {
+                        let draft = ClientData.DraftRequest(name: request.name, method: request.method, url: request.url,
+                                                            headers: request.headers, body: request.body)
+                        if let auth { auths.append((RequestKey.draft(draft.id), auth)) }
+                        kept.append(request.name)
+                        return .draft(draft)
+                    }
+                    author.setCreatedOperation(converted.operation, method: converted.method, path: converted.path)
+                    let ref = ClientData.RequestReference(sourceId: sourceId, method: converted.method,
+                                                          path: converted.path, displayName: request.name)
+                    if let auth { auths.append((ref.id, auth)) }
+                    created += 1
+                    return .request(ref)
+                }
+            }
+        }
+
+        let items = convert(postman.items)
+        do {
+            try store.saveOverlay(author.document, sourceId: sourceId)
+        } catch {
+            try? store.sources.deleteSource(sourceId)
+            reloadSources()
+            errorMessage = "Could not import the Postman collection: \(error)"
+            return nil
+        }
+
+        var collection = ClientData.Collection(name: postman.name, items: items, sourceId: sourceId)
+        for variable in postman.variables {
+            if variable.isSecret {
+                secrets.save(variable.value, account: SecretAccount.collection(collection.id, variable.key))
+                collection.secretVariableNames.append(variable.key)
+            } else {
+                collection.variables[variable.key] = variable.value
+            }
+        }
+        clientData.collections.append(collection)
+        saveClientData()
+        for (key, auth) in auths { setAuth(forKey: key, auth) }
+        selectCollection(collection.id)
+
+        var message = "Imported \(created) request\(created == 1 ? "" : "s") from Postman into \(postman.name)"
+        if !kept.isEmpty {
+            message += " · \(kept.count) kept as draft\(kept.count == 1 ? "" : "s") (same method and path as another request)"
+        }
+        statusMessage = message
+        return collection.id
+    }
+
+    /// Imports `data` when it is a Postman collection. Returns false (doing nothing)
+    /// for anything else, so callers fall through to OpenAPI import.
+    func importPostmanIfRecognized(_ data: Data) -> Bool {
+        guard let document = try? JSONValue.parse(data), PostmanCollection.isPostmanCollection(document) else {
+            return false
+        }
+        do {
+            importPostman(try PostmanCollection.parse(document))
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        return true
+    }
+}

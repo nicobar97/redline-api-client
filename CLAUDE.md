@@ -80,6 +80,12 @@ Toolchain notes for this machine:
   source, named from `info.title`. OpenAPI **tags become folders** inside it;
   operations go into their first tag's folder, untagged ones at the collection root.
 - Removing a request removes the reference only — never contract data.
+- **Postman collections (v2.0/v2.1) import too** (file, paste, URL): a new collection
+  with an empty OpenAPI source; folders stay folders, requests become Overlay-created
+  operations, auth (after inheritance) and `secret` variables go to the Keychain, and
+  method+path collisions are kept as drafts (reported, never dropped).
+- Pasting into the + field imports immediately when the paste is complete, valid
+  OpenAPI / Postman / cURL / URL (`ImportInput.recognize`); typing never auto-imports.
 - Paste mode is a first-class import path (⌘⇧V): raw JSON/YAML text, auto-detected,
   validated live, stored byte-for-byte as the snapshot.
 - **Collection parameterization**: collections own variables (secrets in Keychain).

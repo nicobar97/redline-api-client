@@ -102,16 +102,30 @@ public enum OperationDraftConverter {
         public var authorization: String?
     }
 
+    /// `pathVariables` gives example values for Postman-style `:name` segments, which
+    /// become OpenAPI `{name}` path parameters.
     public static func convert(name: String, method: String, url: String,
-                               headers: [String: String], body: String?) -> Result {
-        let parts = RequestURLParts.parse(url)
+                               headers: [String: String], body: String?,
+                               pathVariables: [String: String] = [:]) -> Result {
+        var parts = RequestURLParts.parse(url)
         var operation = JSONObject()
         operation.set("summary", .string(name))
         if let server = parts.server {
             operation.set("servers", [["url": .string(server)]])
         }
 
-        var parameters: [JSONValue] = parts.query.map { parameter(name: $0.name, location: "query", example: $0.value) }
+        var parameters: [JSONValue] = []
+        var segments = parts.path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        for i in segments.indices where segments[i].hasPrefix(":") && segments[i].count > 1 {
+            let name = String(segments[i].dropFirst())
+            segments[i] = "{\(name)}"
+            var param = parameter(name: name, location: "path", example: pathVariables[name] ?? "").objectValue!
+            param.set("required", true)
+            if (pathVariables[name] ?? "").isEmpty { param.remove("example") }
+            parameters.append(.object(param))
+        }
+        parts.path = segments.joined(separator: "/")
+        parameters += parts.query.map { parameter(name: $0.name, location: "query", example: $0.value) }
         var authorization: String?
         var contentType: String?
         for (name, value) in headers.sorted(by: { $0.key.lowercased() < $1.key.lowercased() }) {

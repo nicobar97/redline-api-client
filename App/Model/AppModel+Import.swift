@@ -15,6 +15,7 @@ extension AppModel {
             let accessing = url.startAccessingSecurityScopedResource()
             defer { if accessing { url.stopAccessingSecurityScopedResource() } }
             let data = try Data(contentsOf: url)
+            if importPostmanIfRecognized(data) { return }
             let record = try store.sources.addSource(displayName: url.deletingPathExtension().lastPathComponent, data: data)
             finishImport(record, message: "Imported \(record.displayName) into a new collection")
         } catch {
@@ -32,6 +33,7 @@ extension AppModel {
             return false
         }
         let data = Data(trimmed.utf8)
+        if importPostmanIfRecognized(data) { return errorMessage == nil }
         do {
             let value: JSONValue
             switch SourceStore.Format.detect(from: data) {
@@ -60,6 +62,7 @@ extension AppModel {
                 errorMessage = "Unexpected 304 for a first import"
                 return
             }
+            if importPostmanIfRecognized(data) { return }
             let name = URL(string: urlString)?.host ?? urlString
             let record = try store.sources.addSource(displayName: name, data: data, remoteURL: urlString,
                                                      etag: etag, lastModified: lastModified, origin: .remote)
