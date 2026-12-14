@@ -91,6 +91,17 @@ extension View {
             .groupedBox()
     }
 
+    /// A label pill (method, badge, count) in Liquid Glass tinted with `color`; a
+    /// soft capsule fill before macOS 26.
+    @ViewBuilder
+    func glassPill(_ color: Color, opacity: Double) -> some View {
+        if #available(macOS 26.0, *) {
+            self.glassEffect(.regular.tint(color.opacity(opacity)), in: .capsule)
+        } else {
+            self.background(color.opacity(opacity), in: Capsule())
+        }
+    }
+
     /// The box of a grouped macOS form: a quiet fill and a hairline border, not
     /// glass (glass is for bars and controls that float over content).
     func groupedBox(cornerRadius: CGFloat = DS.cornerMedium) -> some View {
@@ -161,10 +172,19 @@ extension View {
     /// accent, for the main action); bordered before.
     @ViewBuilder
     func glassButton(prominent: Bool = false) -> some View {
+        // Capsules, like the tabs and pills (the default shape is a rounded rectangle).
         if #available(macOS 26.0, *) {
-            if prominent { self.buttonStyle(.glassProminent) } else { self.buttonStyle(.glass) }
+            if prominent {
+                self.buttonStyle(.glassProminent).buttonBorderShape(.capsule)
+            } else {
+                self.buttonStyle(.glass).buttonBorderShape(.capsule)
+            }
         } else {
-            if prominent { self.buttonStyle(.borderedProminent) } else { self.buttonStyle(.bordered) }
+            if prominent {
+                self.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+            } else {
+                self.buttonStyle(.bordered).buttonBorderShape(.capsule)
+            }
         }
     }
 }
@@ -267,7 +287,7 @@ struct MethodBubble: View {
             .foregroundStyle(selected ? Color.white : color)
             .padding(.horizontal, 5)
             .padding(.vertical, DS.space0)
-            .background(selected ? Color.white.opacity(0.22) : color.opacity(0.14), in: Capsule())
+            .glassPill(selected ? Color.white : color, opacity: selected ? 0.22 : 0.25)
     }
 }
 
@@ -282,8 +302,7 @@ struct CountBubble: View {
             .foregroundStyle(prominence == .increased ? Color.white : Color.secondary)
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
-            .background(prominence == .increased ? AnyShapeStyle(Color.white.opacity(0.22)) : AnyShapeStyle(.quaternary),
-                        in: Capsule())
+            .glassPill(prominence == .increased ? Color.white : Color.gray, opacity: prominence == .increased ? 0.22 : 0.18)
     }
 }
 
@@ -303,9 +322,9 @@ struct MethodPill: View {
                     .foregroundStyle(.white.opacity(0.85))
             }
         }
-        .padding(.horizontal, compact ? DS.space1 : DS.space2)
-        .padding(.vertical, compact ? 2 : 3)
-        .background(DS.methodColor(method), in: RoundedRectangle(cornerRadius: DS.cornerSmall))
+        .padding(.horizontal, compact ? DS.space2 : DS.space3)
+        .padding(.vertical, compact ? 2 : 4)
+        .glassPill(DS.methodColor(method), opacity: 0.8)
     }
 }
 
@@ -326,8 +345,8 @@ struct Badge: View {
             .font(.caption2.weight(.bold))
             .padding(.horizontal, DS.space2)
             .padding(.vertical, 3)
-            .background(color.opacity(prominent ? 0.22 : 0.14), in: Capsule())
             .foregroundStyle(color)
+            .glassPill(color, opacity: prominent ? 0.35 : 0.22)
     }
 }
 

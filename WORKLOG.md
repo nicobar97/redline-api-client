@@ -933,3 +933,18 @@ Remaining costs:
 - Harness: 13 new checks (filtering, last-tab return, filter follows the active tab,
   close within the collection, close per collection, stale filter, modes). All pass.
   App build succeeds. Not yet tried in the GUI.
+
+### Glass label pills; capsule glass buttons
+
+- User report: the method labels (GET, POST…) in the request view weren't glass,
+  and all label pills should be; the Send button was a rounded rectangle.
+- New `View.glassPill(_:opacity:)`: Liquid Glass tinted with the color, in a
+  capsule; a soft capsule fill before macOS 26. Now used by:
+  - `MethodPill` (request and draft header; capsule now, 80 % tint, white text);
+  - `Badge` (query/path/required/unsaved/status…; 22 %, prominent 35 %);
+  - `MethodBubble` (sidebar, 25 %) and `CountBubble` (gray 18 %);
+  - the home's per-method counts;
+  - the response's language label.
+- `glassButton(prominent:)` sets `.buttonBorderShape(.capsule)`: Send, New Request,
+  Sync and the environment menu are capsules like the tabs and pills.
+- Build succeeds. Not seen on screen (glass doesn't render offscreen).

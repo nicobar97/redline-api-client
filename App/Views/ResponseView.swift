@@ -71,8 +71,8 @@ struct ResponseView: View {
                     Text(language.rawValue)
                         .font(.caption2.weight(.semibold))
                         .padding(.horizontal, DS.space2).padding(.vertical, DS.space0)
-                        .background(.quaternary.opacity(0.6), in: Capsule())
                         .foregroundStyle(.secondary)
+                        .glassPill(.gray, opacity: 0.18)
                 }
                 Spacer()
                 Button {

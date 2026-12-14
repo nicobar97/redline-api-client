@@ -581,7 +581,7 @@ private struct MethodCounts: View {
                     .foregroundStyle(DS.methodColor(method))
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
-                    .background(DS.methodColor(method).opacity(0.12), in: Capsule())
+                    .glassPill(DS.methodColor(method), opacity: 0.25)
             }
         }
     }
