@@ -19,13 +19,8 @@ struct ContentView: View {
         NavigationSplitView {
             SidebarView { addMenu }
         } detail: {
-            VStack(spacing: 0) {
-                if !model.openTabs.isEmpty {
-                    OpenTabsBar()
-                }
-                detailContent
-            }
-            .frame(minWidth: DS.detailMinWidth, maxWidth: .infinity)
+            DetailColumn()
+                .frame(minWidth: DS.detailMinWidth, maxWidth: .infinity)
         }
         .confirmationDialog(
             "Unsaved changes",
@@ -105,30 +100,6 @@ struct ContentView: View {
         )
     }
 
-    /// Each editor is identified by its request so switching requests gives it fresh
-    /// `@State` (selected tab, media type, half-typed fields) instead of leaking the
-    /// previous request's state into the next one.
-    @ViewBuilder private var detailContent: some View {
-        if let draft = model.currentDraft {
-            DraftEditorView(draft: draft)
-                .id(RequestKey.draft(draft.id))
-        } else if let op = model.selectedOperation {
-            OperationDetailView(operation: op)
-                .id(model.currentRequestKey ?? op.id)
-        } else if let collection = model.currentCollection {
-            CollectionOverviewView(collection: collection)
-                .id(collection.id)
-        } else {
-            ContentUnavailableView {
-                Label("No Collection", systemImage: "doc.text.magnifyingglass")
-            } description: {
-                Text("Import an OpenAPI document to begin.")
-            } actions: {
-                Button("Add or Import…") { AddMenu.present(model) }
-            }
-        }
-    }
-
     private func importUnified(_ input: String) {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
@@ -149,6 +120,45 @@ struct ContentView: View {
         } else if model.importPastedText(value, displayName: "") {
             model.isAddMenuPresented = false
             addInput = ""
+        }
+    }
+}
+
+/// The detail column: open tabs + the selected item's editor. Its own view so a
+/// selection change re-evaluates only this column, not the window-level body
+/// (split view, toolbar, title, every sheet and alert).
+private struct DetailColumn: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if !model.openTabs.isEmpty {
+                OpenTabsBar()
+            }
+            detailContent
+        }
+    }
+
+    /// Drafts are identified by their item, so switching gives them fresh `@State`.
+    /// The request editor and the collection overview are NOT re-identified:
+    /// rebuilding their AppKit-backed controls cost ~100 ms per switch, so they reuse
+    /// their views and reset their own per-item state instead.
+    @ViewBuilder private var detailContent: some View {
+        if let draft = model.currentDraft {
+            DraftEditorView(draft: draft)
+                .id(RequestKey.draft(draft.id))
+        } else if let op = model.selectedOperation {
+            OperationDetailView(operation: op)
+        } else if let collection = model.currentCollection {
+            CollectionOverviewView(collection: collection)
+        } else {
+            ContentUnavailableView {
+                Label("No Collection", systemImage: "doc.text.magnifyingglass")
+            } description: {
+                Text("Import an OpenAPI document to begin.")
+            } actions: {
+                Button("Add or Import…") { AddMenu.present(model) }
+            }
         }
     }
 }

@@ -13,6 +13,7 @@ struct OperationDetailView: View {
     @State private var serverDraft = ""
     @State private var newQueryName = ""
     @State private var newQueryValue = ""
+    @State private var scroll = ScrollPosition(edge: .top)
 
     enum EditorTab: String, CaseIterable, Identifiable {
         case documentation = "Docs"
@@ -31,6 +32,9 @@ struct OperationDetailView: View {
                     requestLine
                     urlLine
                 }
+                // A fresh header per request: the URL field can never keep request A's
+                // text (or its field editor) while its binding already points at B.
+                .id(requestKey)
                 Divider()
                 Picker("", selection: $tab) {
                     ForEach(EditorTab.allCases) { Text($0.rawValue).tag($0) }
@@ -54,12 +58,27 @@ struct OperationDetailView: View {
                     .padding(.horizontal, DS.gutter)
                     .padding(.bottom, DS.space5)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    // Field-level state inside the tabs (half-typed header, auth form,
+                    // body caret) starts fresh for each request.
+                    .id(requestKey)
                 }
+                .scrollPosition($scroll)
             }
             .frame(minHeight: 320)
 
             ResponseView()
                 .frame(minHeight: 160)
+        }
+        // The editor is reused across requests (the chrome is costly to rebuild), so
+        // its own per-request state resets here when the request changes.
+        .onChange(of: requestKey) { _, _ in
+            scroll.scrollTo(edge: .top)
+            tab = .documentation
+            showServerPopover = false
+            selectedMedia = ""
+            serverDraft = ""
+            newQueryName = ""
+            newQueryValue = ""
         }
     }
 

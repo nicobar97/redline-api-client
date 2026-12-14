@@ -8,6 +8,7 @@ struct CollectionOverviewView: View {
     let collection: ClientData.Collection
     @State private var showVariables = false
     @State private var confirmDelete = false
+    @State private var scroll = ScrollPosition(edge: .top)
 
     private var source: SourceStore.SourceRecord? {
         model.source(withId: collection.sourceId)
@@ -73,7 +74,8 @@ struct CollectionOverviewView: View {
 
                     VStack(alignment: .leading, spacing: DS.space2) {
                         Text("Base URL").sectionHeader()
-                        BaseURLEditor()
+                        // Fresh per collection, so a half-typed URL never carries over.
+                        BaseURLEditor().id(collection.id)
                             .contentCard()
                     }
 
@@ -137,6 +139,14 @@ struct CollectionOverviewView: View {
             .frame(maxWidth: 720, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .scrollPosition($scroll)
+        // The view is reused across collections (see ContentView): start each one at
+        // the top with its dialogs closed.
+        .onChange(of: collection.id) { _, _ in
+            scroll.scrollTo(edge: .top)
+            showVariables = false
+            confirmDelete = false
+        }
         .sheet(isPresented: $showVariables) {
             CollectionVariablesSheet(collectionId: collection.id)
         }

@@ -54,11 +54,16 @@ final class AppModel {
     var pendingClose: PendingClose?
     /// Unsaved working copies of drafts that already live in a collection. Kept out
     /// of `clientData` so an unrelated `saveClientData()` never persists them.
-    var draftEdits: [String: ClientData.DraftRequest] = [:]
+    var draftEdits: [String: ClientData.DraftRequest] = [:] { didSet { syncDirtyKeys() } }
 
     // MARK: In-app edits (third layer: source → Overlay → edits until saved)
 
-    var pendingEdits: [String: RequestEdits] = [:]
+    var pendingEdits: [String: RequestEdits] = [:] { didSet { syncDirtyKeys() } }
+    /// Request keys with unsaved edits. Views that only show the unsaved dot (sidebar
+    /// rows, tabs) read this instead of the edits: observation tracks a dictionary
+    /// as one value, so reading `pendingEdits` redrew every row on every keystroke,
+    /// while this set changes only when a request turns dirty or clean.
+    private(set) var dirtyKeys: Set<String> = []
 
     // MARK: Runtime (never written into the contract or Overlay)
 
@@ -147,6 +152,14 @@ final class AppModel {
         selectedOperationId.flatMap { operationIndex[$0] }
     }
 
+    /// Recomputes `dirtyKeys`, assigning only on a real change so its readers
+    /// aren't invalidated by edits to a request that was already dirty.
+    private func syncDirtyKeys() {
+        var keys = Set(pendingEdits.keys)
+        for draftId in draftEdits.keys { keys.insert(RequestKey.draft(draftId)) }
+        if keys != dirtyKeys { dirtyKeys = keys }
+    }
+
     /// The projected operation for a method + path in the selected source.
     func operation(method: String, path: String) -> ApiOperation? {
         operationIndex["\(method.uppercased()) \(path)"]
@@ -198,7 +211,12 @@ final class AppModel {
             return
         }
         do {
-            let (document, report) = try store.effectiveDocument(sourceId: sourceId, overlay: overlay)
+            // Apply to the cached parsed snapshot (immutable, so never stale) instead of
+            // re-reading and re-parsing it on every collection switch and save. The
+            // store path stays as the fallback so a read/parse failure still surfaces.
+            let (document, report) = try snapshotValue(sourceId: sourceId)
+                .map { OverlayEngine.apply(overlay, to: $0) }
+                ?? store.effectiveDocument(sourceId: sourceId, overlay: overlay)
             applicationReport = report
             projection = try Projector.project(document)
             if let selected = selectedOperationId, operationIndex[selected] == nil {

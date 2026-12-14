@@ -134,6 +134,9 @@ struct AuthEditor: View {
         }
         // Leaving the tab mid-debounce must not lose the last keystrokes.
         .onDisappear { if loadedKey == authKey { model.persistAuth(forKey: authKey) } }
+        // Same when the view is reused for another collection/request: the key change
+        // restarts (cancels) the debounce task above, so write the previous key now.
+        .onChange(of: authKey) { old, _ in if loadedKey == old { model.persistAuth(forKey: old) } }
     }
 
     private func load() {

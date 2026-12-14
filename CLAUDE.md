@@ -120,8 +120,14 @@ How to apply:
 
 ## Conventions
 
-- SwiftUI state: views read the model via `@Environment(AppModel.self)`; editors that
-  hold `@State` are `.id`-ed by their request key; closing a tab evicts its unsaved
+- SwiftUI state: views read the model via `@Environment(AppModel.self)`. The request
+  editor and the collection overview are **reused** across selections, not `.id`-ed:
+  rebuilding their AppKit-backed controls cost ~100 ms per switch. They reset their
+  own `@State` in `.onChange(of: key)`. Parts holding field-level state are still
+  `.id`-ed by their key: the editor's header (URL field) and tab content, and
+  `BaseURLEditor`. Views that only need "is it dirty?" read
+  `dirtyKeys`, never `pendingEdits`/`draftEdits`: observation tracks a dictionary as
+  one value, so reading it re-renders on every keystroke anywhere. Closing a tab evicts its unsaved
   edits, last response and in-flight send, but NOT runtime values or auth (those are
   request settings; auth persists in the Keychain keyed by the reference id). Auth is
   two-level: a collection auth (`AuthKey.collection`) that requests inherit by default,

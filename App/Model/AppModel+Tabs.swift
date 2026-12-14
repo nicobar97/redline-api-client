@@ -74,9 +74,7 @@ extension AppModel {
     // MARK: Dirty state
 
     func isDirty(_ key: String) -> Bool {
-        if pendingEdits[key] != nil { return true }
-        guard let draftId = RequestKey.draftId(key) else { return false }
-        return draftEdits[draftId] != nil
+        dirtyKeys.contains(key)
     }
 
     var activeIsDirty: Bool {

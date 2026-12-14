@@ -613,3 +613,66 @@ line breaks.
   bubble's padding was outside the select button. The whole capsule now takes the
   click (`contentShape(Capsule())` + `onTapGesture`). The close button still handles
   its own clicks.
+
+### Performance: typing and switching
+
+Measured with an offscreen probe that hosts the real views on a copy of the user's
+workspace, with the 102-request Business Account collection. App code was compiled
+`-O` and ContractKit in release.
+
+| Action | Before | After |
+|---|---|---|
+| One keystroke in the URL field (edit + frame) | 48 ms | 13.7 ms (13.4–14.8) |
+| Switch request | ~200 ms | 111 ms (108–121) |
+| Switch collection | ~210 ms | 174 ms (168–191) |
+| `refreshEffective` (big collection) | 8.4 ms | 0.35 ms |
+
+"After" figures are medians of 5 runs, with the range. One earlier run had a 203 ms
+request-switch outlier.
+
+What changed:
+- **Sidebar no longer redraws on every keystroke.** Each row read the whole
+  `pendingEdits` dictionary to draw its unsaved dot, so every keystroke re-rendered
+  all rows (27 ms). Rows and tabs now read `dirtyKeys`, a set kept in sync from
+  `pendingEdits`/`draftEdits` and assigned only when membership changes. The sidebar's
+  share of a keystroke fell to about 1 ms.
+- **The request editor is reused, not rebuilt, on switch.** `ContentView` used to
+  `.id` it by request, which threw away and rebuilt the `VSplitView` (~10 ms), the
+  segmented tab picker (~11 ms), the scroll view (~8 ms), the response pane and the
+  `{{` URL field (~8 ms; `.textInputSuggestions` costs about 6 ms per field).
+  Building the editor took 107 ms; now it's about 33 ms. It resets its own state on
+  a request change: tab, server popover, media type, half-typed query, scroll
+  position. The header (name + `{{` URL field) and the tab content are still `.id`-ed
+  by request. That way a focused URL field can never keep request A's text while its
+  binding already points at B, for example after switching tabs by mouse or ⌘W
+  without focus moving. The header rebuild costs about 15 ms per switch.
+- **The collection overview is reused the same way** (~87 ms to build). It resets
+  its scroll position and dialogs. `BaseURLEditor` is `.id`-ed by collection, so a
+  half-typed draft can't carry over.
+  `AuthEditor` now writes the previous key's auth to the Keychain when its key
+  changes, because the key change cancels the 400 ms debounce task (before, its
+  `onDisappear` did this).
+- **`DetailColumn` is its own view**, so a selection change no longer re-evaluates
+  the window-level body: split view, toolbar, title, and every sheet and alert.
+- **`refreshEffective` applies the Overlay to the cached parsed snapshot** instead of
+  re-reading and re-parsing it from disk. The store path remains the fallback, so a
+  read or parse failure still surfaces.
+
+Memory: the running app uses 83 MB (96 MB peak). Nothing large stands out, and
+responses are dropped when their tab closes.
+
+Checks:
+- engine tests: 115 pass;
+- harness: all checks pass, including 6 new dirty-tracking checks and a check that
+  `refreshEffective` is idempotent. The cached snapshot now feeds
+  `OverlayEngine.apply`; `JSONValue` / `JSONObject` are pure value types, and on the
+  real data 5 refreshes leave the same 102 operations;
+- app build succeeds.
+
+Not checked in the GUI: scroll reset on switch.
+
+Remaining costs:
+- the editor's body re-evaluates on every keystroke (~11 ms), because `pendingEdits`
+  is observed as one value per request;
+- the sidebar re-renders the open collection's rows when the projection changes
+  (~50 ms on collection switch).
