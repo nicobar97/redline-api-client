@@ -40,6 +40,9 @@ public struct PostmanCollection: Sendable {
 
     public var name: String
     public var variables: [Variable]
+    /// The collection-level auth (nil when none, or when it is a query-string API key,
+    /// which is folded into each request's URL instead).
+    public var auth: AuthProfile?
     public var items: [Item]
 
     /// True for a JSON document that is a Postman collection export.
@@ -63,9 +66,12 @@ public struct PostmanCollection: Sendable {
                             isSecret: variable["type"]?.stringValue == "secret")
         }
         let rootAuth = auth(document["auth"], inherited: .none)
+        var collectionAuth: AuthProfile?
+        if case .profile(let profile) = rootAuth { collectionAuth = profile }
         return PostmanCollection(
             name: document["info"]?["name"]?.stringValue ?? "Postman Collection",
             variables: variables,
+            auth: collectionAuth,
             items: items(document["item"]?.arrayValue ?? [], inheritedAuth: rootAuth))
     }
 

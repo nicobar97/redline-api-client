@@ -63,7 +63,7 @@ final class AppModel {
     // MARK: Runtime (never written into the contract or Overlay)
 
     var runtimeByOperation: [String: RuntimeInputs] = [:]
-    var authByKey: [String: AuthProfile] = [:]
+    var authByKey: [String: RequestAuth] = [:]
     /// Executions are per request, so switching requests switches the response pane.
     var executionByRequest: [String: RequestRun] = [:]
     /// Request keys with a send in flight (per request: concurrent sends no longer

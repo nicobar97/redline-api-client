@@ -510,3 +510,21 @@ line breaks.
   handler is a simultaneous `TapGesture(count: 2)`, so a single click still selects
   through the `List`.
 - Not tried in the GUI.
+
+### Session — Collection-level auth, overridable per request
+
+- Auth now lives at two levels, both in the Keychain:
+  - The collection's auth is stored under `auth.collection:<id>` and is edited in the
+    collection overview under "Authorization".
+  - A request's setting is `.inherit` (the default) or `.custom`, which overrides the
+    collection. `.custom(.none)` is an explicit "No auth".
+  - Send uses the request's override, or else its collection's auth.
+- The request Auth tab gains "Inherit", which shows what the collection provides.
+- The Keychain format gains `{"type":"inherit"}`. Old per-request tokens still decode
+  as overrides, so nothing changes for existing requests.
+- Deleting a collection deletes its auth.
+- Postman import: the collection's auth becomes the collection auth. A request gets
+  an override only when its effective auth differs (folder auth, `noauth`, or its own).
+- Harness: 44 checks pass, covering inheritance, a change to the collection's auth,
+  an override, an explicit "No auth" override and switching back to inherit, each
+  across a relaunch. Not tried in the GUI.

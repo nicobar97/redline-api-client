@@ -18,24 +18,55 @@ extension AppModel {
 
     // MARK: Auth
 
-    /// Auth is a per-request setting persisted in the Keychain (rule 8), keyed by the
-    /// request reference id. `legacyKey` is the operation id older versions keyed a
-    /// remembered bearer token by; it is read once and moved to the reference key.
-    func auth(forKey key: String, legacyKey: String? = nil) -> AuthProfile {
+    /// Auth lives at two levels, both persisted in the Keychain (rule 8):
+    /// - the collection's auth, applied to every request that inherits it;
+    /// - a request's own setting: `.inherit` (the default) or `.custom`, which
+    ///   overrides the collection — `.custom(.none)` is an explicit "No auth".
+    ///
+    /// Request settings are keyed by the reference id. `legacyKey` is the operation
+    /// id older versions keyed a remembered bearer token by.
+    func requestAuth(forKey key: String, legacyKey: String? = nil) -> RequestAuth {
         if let auth = authByKey[key] { return auth }
         if let stored = StoredAuth.decode(secrets.read(account: SecretAccount.auth(key))) { return stored }
         if let legacyKey, legacyKey != key,
            let stored = StoredAuth.decode(secrets.read(account: SecretAccount.auth(legacyKey))) {
             return stored
         }
+        return .inherit
+    }
+
+    /// The auth Send uses for a request: its override, else its collection's.
+    func auth(forKey key: String, legacyKey: String? = nil) -> AuthProfile {
+        switch requestAuth(forKey: key, legacyKey: legacyKey) {
+        case .custom(let profile): return profile
+        case .inherit: return collectionId(forRequestKey: key).map(collectionAuth) ?? .none
+        }
+    }
+
+    func collectionAuth(_ collectionId: String) -> AuthProfile {
+        if case .custom(let profile) = requestAuth(forKey: AuthKey.collection(collectionId)) { return profile }
         return .none
     }
 
-    /// Updates the in-memory auth; `persist` writes it to the Keychain (the editor
+    /// The collection a request (reference or legacy draft) lives in.
+    func collectionId(forRequestKey key: String) -> String? {
+        clientData.collections.collection(containing: RequestKey.draftId(key) ?? key)?.id
+    }
+
+    /// Updates the in-memory setting; `persist` writes it to the Keychain (the editor
     /// debounces that so typing doesn't write once per keystroke).
-    func setAuth(forKey key: String, _ auth: AuthProfile, persist: Bool = true) {
+    func setAuth(forKey key: String, _ auth: RequestAuth, persist: Bool = true) {
         authByKey[key] = auth
         if persist { persistAuth(forKey: key) }
+    }
+
+    /// A concrete profile for a request (cURL/Postman import): an override.
+    func setAuth(forKey key: String, _ profile: AuthProfile) {
+        setAuth(forKey: key, .custom(profile))
+    }
+
+    func setCollectionAuth(_ collectionId: String, _ profile: AuthProfile, persist: Bool = true) {
+        setAuth(forKey: AuthKey.collection(collectionId), .custom(profile), persist: persist)
     }
 
     func persistAuth(forKey key: String) {
@@ -322,35 +353,48 @@ private extension JSONValue {
     }
 }
 
-/// Keychain encoding of a whole auth profile. Older versions stored a bare bearer
-/// token string under the same account; that still decodes as `.bearer`. "No auth"
-/// is stored explicitly, so turning auth off isn't undone by a legacy fallback.
+/// A request's auth setting: inherit the collection's, or its own override.
+enum RequestAuth {
+    case inherit
+    case custom(AuthProfile)
+}
+
+/// Keys for auth settings that aren't a request reference.
+enum AuthKey {
+    static func collection(_ id: String) -> String { "collection:\(id)" }
+}
+
+/// Keychain encoding of an auth setting. Older versions stored a bare bearer token
+/// string under the same account; that still decodes as a bearer override. "No auth"
+/// and "inherit" are stored explicitly, so neither is undone by the legacy fallback.
 enum StoredAuth {
-    static func encode(_ auth: AuthProfile) -> String {
+    static func encode(_ auth: RequestAuth) -> String {
         let object: JSONValue
         switch auth {
-        case .none: object = ["type": "none"]
-        case .bearer(let token): object = ["type": "bearer", "token": .string(token)]
-        case .basic(let username, let password):
+        case .inherit: object = ["type": "inherit"]
+        case .custom(.none): object = ["type": "none"]
+        case .custom(.bearer(let token)): object = ["type": "bearer", "token": .string(token)]
+        case .custom(.basic(let username, let password)):
             object = ["type": "basic", "username": .string(username), "password": .string(password)]
-        case .apiKey(let header, let value):
+        case .custom(.apiKey(let header, let value)):
             object = ["type": "apiKey", "header": .string(header), "value": .string(value)]
         }
         return object.serialized(pretty: false)
     }
 
-    static func decode(_ stored: String?) -> AuthProfile? {
+    static func decode(_ stored: String?) -> RequestAuth? {
         guard let stored, !stored.isEmpty else { return nil }
         guard stored.hasPrefix("{"), let value = try? JSONValue.parse(stored),
               let type = value["type"]?.stringValue else {
-            return .bearer(token: stored)
+            return .custom(.bearer(token: stored))
         }
         let field = { (name: String) in value[name]?.stringValue ?? "" }
         switch type {
-        case "none": return AuthProfile.none // not `.none`: that would be Optional.none
-        case "bearer": return .bearer(token: field("token"))
-        case "basic": return .basic(username: field("username"), password: field("password"))
-        case "apiKey": return .apiKey(header: field("header"), value: field("value"))
+        case "inherit": return .inherit
+        case "none": return .custom(AuthProfile.none)
+        case "bearer": return .custom(.bearer(token: field("token")))
+        case "basic": return .custom(.basic(username: field("username"), password: field("password")))
+        case "apiKey": return .custom(.apiKey(header: field("header"), value: field("value")))
         default: return nil
         }
     }

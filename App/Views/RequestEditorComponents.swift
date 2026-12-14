@@ -55,22 +55,46 @@ struct HeaderListEditor: View {
     }
 }
 
-/// Auth for one request key. The form is loaded *from the model* whenever the key
-/// changes, so the editor always shows what Send will use. (It used to start at
-/// "None" every time the Auth tab appeared, and could write request A's fields
-/// under request B's key when the selection changed underneath it.)
+/// Auth for a request or a collection. The form is loaded *from the model* whenever
+/// the key changes, so the editor always shows what Send will use. A request can
+/// inherit its collection's auth (the default) or override it; a collection's auth
+/// is what its inheriting requests send.
 struct AuthEditor: View {
+    enum Scope: Equatable {
+        /// `legacyKey`: the operation id older versions stored a request's token under.
+        case request(key: String, legacyKey: String?)
+        case collection(String)
+    }
+
     @Environment(AppModel.self) private var model
-    let authKey: String
-    /// Key older versions stored this request's token under (its operation id).
-    var legacyKey: String?
+    let scope: Scope
     @State private var form = AuthForm()
     @State private var loadedKey: String?
+
+    init(authKey: String, legacyKey: String? = nil) {
+        scope = .request(key: authKey, legacyKey: legacyKey)
+    }
+
+    init(collectionId: String) {
+        scope = .collection(collectionId)
+    }
+
+    private var authKey: String {
+        switch scope {
+        case .request(let key, _): return key
+        case .collection(let id): return AuthKey.collection(id)
+        }
+    }
+
+    private var kinds: [AuthForm.Kind] {
+        if case .collection = scope { return AuthForm.Kind.allCases.filter { $0 != .inherit } }
+        return AuthForm.Kind.allCases
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.space3) {
             Picker("Type", selection: $form.kind) {
-                ForEach(AuthForm.Kind.allCases) { Text($0.label).tag($0) }
+                ForEach(kinds) { Text($0.label).tag($0) }
             }
             .pickerStyle(.segmented)
 
@@ -84,17 +108,22 @@ struct AuthEditor: View {
             case .apiKey:
                 TextField("Header name (e.g. X-API-Key)", text: $form.apiKeyHeader).textFieldStyle(.roundedBorder)
                 SecureField("Value", text: $form.apiKeyValue).textFieldStyle(.roundedBorder)
+            case .inherit:
+                Text(inheritedSummary).font(.callout).foregroundStyle(.secondary)
             case .none:
-                EmptyView()
+                if case .request = scope {
+                    Text("No auth for this request, even if the collection has some.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
-            Text("Saved with this request; secrets are stored in the Keychain.")
+            Text(scopeNote)
                 .font(.caption).foregroundStyle(.secondary)
         }
         .contentCard()
         .task(id: authKey) { load() }
         .onChange(of: form) { _, newForm in
             guard loadedKey == authKey else { return }
-            model.setAuth(forKey: authKey, newForm.profile, persist: false)
+            model.setAuth(forKey: authKey, newForm.setting, persist: false)
         }
         // Keychain writes are debounced: one write after typing pauses, not one per keystroke.
         .task(id: PersistIntent(key: authKey, form: form)) {
@@ -108,8 +137,29 @@ struct AuthEditor: View {
     }
 
     private func load() {
-        form = AuthForm(model.auth(forKey: authKey, legacyKey: legacyKey))
+        switch scope {
+        case .request(let key, let legacyKey): form = AuthForm(model.requestAuth(forKey: key, legacyKey: legacyKey))
+        case .collection(let id): form = AuthForm(.custom(model.collectionAuth(id)))
+        }
         loadedKey = authKey
+    }
+
+    private var inheritedSummary: String {
+        guard case .request(let key, _) = scope, let collectionId = model.collectionId(forRequestKey: key) else {
+            return "Uses the collection's auth."
+        }
+        let inherited = AuthForm(.custom(model.collectionAuth(collectionId)))
+        let name = model.clientData.collections.first { $0.id == collectionId }?.name ?? "the collection"
+        return inherited.kind == .none
+            ? "Uses \(name)'s auth — none is set. Set it in the collection's overview."
+            : "Uses \(name)'s auth: \(inherited.kind.label)."
+    }
+
+    private var scopeNote: String {
+        if case .collection = scope {
+            return "Every request in this collection uses this unless it sets its own. Secrets are stored in the Keychain."
+        }
+        return "Saved with this request; secrets are stored in the Keychain."
     }
 
     private struct PersistIntent: Equatable {
@@ -121,10 +171,11 @@ struct AuthEditor: View {
 /// Value-type form state for `AuthEditor`, convertible to and from `AuthProfile`.
 struct AuthForm: Equatable {
     enum Kind: String, CaseIterable, Identifiable {
-        case none, bearer, basic, apiKey
+        case inherit, none, bearer, basic, apiKey
         var id: String { rawValue }
         var label: String {
             switch self {
+            case .inherit: return "Inherit"
             case .none: return "None"
             case .bearer: return "Bearer token"
             case .basic: return "Basic"
@@ -142,6 +193,17 @@ struct AuthForm: Equatable {
 
     init() {}
 
+    init(_ setting: RequestAuth) {
+        switch setting {
+        case .inherit: self.init(); kind = .inherit
+        case .custom(let profile): self.init(profile)
+        }
+    }
+
+    var setting: RequestAuth {
+        kind == .inherit ? .inherit : .custom(profile)
+    }
+
     init(_ profile: AuthProfile) {
         switch profile {
         case .none: kind = .none
@@ -153,7 +215,7 @@ struct AuthForm: Equatable {
 
     var profile: AuthProfile {
         switch kind {
-        case .none: return .none
+        case .none, .inherit: return .none
         case .bearer: return .bearer(token: token)
         case .basic: return .basic(username: username, password: password)
         case .apiKey: return .apiKey(header: apiKeyHeader, value: apiKeyValue)

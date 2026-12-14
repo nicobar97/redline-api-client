@@ -5,7 +5,8 @@ import ContractKit
 /// empty OpenAPI source. Folders stay folders and every request becomes an
 /// Overlay-created operation, so it opens in the same editor as an OpenAPI request.
 ///
-/// - Auth (after Postman's inheritance) goes to the Keychain per request.
+/// - Postman's collection auth becomes the collection's auth; a request only gets its
+///   own override when its effective auth differs (folder auth, `noauth`, its own).
 /// - Collection variables become collection variables; `secret` ones go to the Keychain.
 /// - A request whose method + path is already taken in the collection (Postman allows
 ///   several, OpenAPI doesn't) is kept as a draft and reported — never dropped.
@@ -16,6 +17,7 @@ extension AppModel {
         var author = OverlayAuthor(document: .emptyCustomizations)
         var taken = Set<String>()
         var auths: [(key: String, auth: AuthProfile)] = []
+        let inherited = StoredAuth.encode(.custom(postman.auth ?? .none))
         var created = 0
         var kept: [String] = []
 
@@ -28,7 +30,9 @@ extension AppModel {
                     let converted = OperationDraftConverter.convert(
                         name: request.name, method: request.method, url: request.url,
                         headers: request.headers, body: request.body, pathVariables: request.pathVariables)
-                    let auth = request.auth ?? converted.authorization.map(AuthProfile.init(authorizationHeader:))
+                    // nil: same as the collection's → the request just inherits it.
+                    let effective = request.auth ?? converted.authorization.map(AuthProfile.init(authorizationHeader:)) ?? .none
+                    let auth: AuthProfile? = StoredAuth.encode(.custom(effective)) == inherited ? nil : effective
                     guard taken.insert("\(converted.method) \(converted.path)").inserted else {
                         let draft = ClientData.DraftRequest(name: request.name, method: request.method, url: request.url,
                                                             headers: request.headers, body: request.body)
@@ -67,6 +71,7 @@ extension AppModel {
         }
         clientData.collections.append(collection)
         saveClientData()
+        if let collectionAuth = postman.auth { setCollectionAuth(collection.id, collectionAuth) }
         for (key, auth) in auths { setAuth(forKey: key, auth) }
         selectCollection(collection.id)
 

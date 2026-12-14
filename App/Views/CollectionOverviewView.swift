@@ -102,6 +102,11 @@ struct CollectionOverviewView: View {
                 }
 
                 VStack(alignment: .leading, spacing: DS.space2) {
+                    Text("Authorization").sectionHeader()
+                    AuthEditor(collectionId: collection.id)
+                }
+
+                VStack(alignment: .leading, spacing: DS.space2) {
                     Text("Variables").sectionHeader()
                     VStack(alignment: .leading, spacing: DS.space2) {
                         Text("\(collection.variables.count + collection.secretVariableNames.count) variable(s) — substitute with {{name}} at send time.")

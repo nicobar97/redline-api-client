@@ -35,6 +35,8 @@ extension AppModel {
     /// Deleting a collection deletes its source (snapshots, overlay, remote config).
     func deleteCollection(_ collectionId: String) {
         guard let collection = clientData.collections.first(where: { $0.id == collectionId }) else { return }
+        secrets.delete(account: SecretAccount.auth(AuthKey.collection(collectionId)))
+        authByKey.removeValue(forKey: AuthKey.collection(collectionId))
         if let sourceId = collection.sourceId {
             do {
                 try store.sources.deleteSource(sourceId)

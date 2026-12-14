@@ -123,7 +123,9 @@ How to apply:
 - SwiftUI state: views read the model via `@Environment(AppModel.self)`; editors that
   hold `@State` are `.id`-ed by their request key; closing a tab evicts its unsaved
   edits, last response and in-flight send, but NOT runtime values or auth (those are
-  request settings; auth persists in the Keychain keyed by the reference id); never do
+  request settings; auth persists in the Keychain keyed by the reference id). Auth is
+  two-level: a collection auth (`AuthKey.collection`) that requests inherit by default,
+  and a per-request override (`RequestAuth.custom`, including explicit "No auth"); never do
   disk/Keychain/parse work in `body` (use the model's caches or `.task(id:)`).
 - **One request model.** Every request — imported, ⌘T, cURL, duplicated — is an
   OpenAPI operation edited in `OperationDetailView` and saved via
