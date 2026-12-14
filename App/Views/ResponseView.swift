@@ -45,11 +45,7 @@ struct ResponseView: View {
                 } else if sending {
                     SendingView { cancel() }
                 } else {
-                    ContentUnavailableView {
-                        Label("No Response Yet", systemImage: "paperplane")
-                    } description: {
-                        Text("Send the request (⌘↩) to see its response, its headers and exactly what was sent.")
-                    }
+                    emptyState
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -106,36 +102,42 @@ struct ResponseView: View {
 
     private func header(_ run: AppModel.RequestRun?) -> some View {
         VStack(alignment: .leading, spacing: DS.space2) {
+            // The same two rows before the first send, so the panel doesn't change
+            // shape when a response arrives.
             HStack(spacing: DS.space3) {
+                GlassTabBar(selection: $side, tabs: Side.allCases) { $0.rawValue }
+                    .controlSize(.small)
+                Spacer(minLength: DS.space2)
                 if let run {
-                    GlassTabBar(selection: $side, tabs: Side.allCases) { $0.rawValue }
-                        .controlSize(.small)
-                    Spacer(minLength: DS.space2)
                     summary(run)
+                } else if model.isExecutingCurrent {
+                    Text("Sending…").font(.caption).foregroundStyle(.secondary)
                 } else {
-                    Text("Response").font(.headline)
-                    Spacer()
+                    Text("Not sent yet").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if let run {
-                HStack(spacing: DS.space3) {
-                    switch side {
-                    case .response:
-                        SubTabBar(selection: $tab, tabs: ResponseTab.allCases) { tab in
-                            tab == .headers && !run.result.headers.isEmpty
-                                ? "Headers \(run.result.headers.count)" : tab.rawValue
+            HStack(spacing: DS.space3) {
+                switch side {
+                case .response:
+                    SubTabBar(selection: $tab, tabs: ResponseTab.allCases) { tab in
+                        if let run, tab == .headers, !run.result.headers.isEmpty {
+                            return "Headers \(run.result.headers.count)"
                         }
-                    case .request:
+                        return tab.rawValue
+                    }
+                case .request:
+                    // Before any send, row 1 already says "Not sent yet".
+                    if let run {
                         Text(run.request.map { "Sent \($0.sentAt.formatted(date: .omitted, time: .standard))" }
                              ?? "Not sent")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
-                    Spacer(minLength: DS.space2)
-                    actions(run)
                 }
-                .frame(minHeight: 22)
+                Spacer(minLength: DS.space2)
+                if let run { actions(run) }
             }
+            .frame(minHeight: 22)
         }
         .padding(.horizontal, DS.gutter)
         .padding(.vertical, DS.space2)
@@ -235,6 +237,35 @@ struct ResponseView: View {
         } catch {
             model.errorMessage = "Couldn't save the body: \(error.localizedDescription)"
         }
+    }
+
+    // MARK: Empty
+
+    /// Before the first send: what each tab will show, and a way to send.
+    @ViewBuilder private var emptyState: some View {
+        let (title, image, text) = switch (side, tab) {
+        case (.response, .body):
+            ("No Response Yet", "paperplane",
+             "Send the request (⌘↩) to see the response body here.")
+        case (.response, .headers):
+            ("No Headers Yet", "list.bullet.rectangle",
+             "The response's headers show here once you send the request.")
+        case (.request, _):
+            ("Not Sent Yet", "arrow.up.forward.square",
+             "Once you send, this shows exactly what went out: method, URL, query, headers and body, after variables and auth.")
+        }
+        ContentUnavailableView {
+            Label(title, systemImage: image)
+        } description: {
+            Text(text)
+        } actions: {
+            Button("Send") { model.sendCurrent() }
+                .glassButton(prominent: true)
+                .disabled(!model.canSendCurrent)
+        }
+        .transition(.opacity)
+        .motion(value: side)
+        .motion(value: tab)
     }
 
     // MARK: Body

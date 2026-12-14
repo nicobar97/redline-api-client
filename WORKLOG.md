@@ -1573,3 +1573,19 @@ Remaining costs:
   0.3.0).
 - Harness: 5 new checks (plus 5 for 3.2 tag nesting); app build succeeds.
   Not tried in the GUI: whether List's scroll animates on macOS.
+
+### Sidebar reveal scrolls exactly; response empty state
+
+- User: revealing a far row (top to the very bottom) stopped short of it.
+  SwiftUI's `scrollTo` places never-drawn rows by estimated heights. The
+  sidebar now scrolls its AppKit table itself (handed over by
+  `NativeHighlightRemover`): the row's real rect, an 8 pt margin, the
+  toolbar/search inset, clamped to the document (`SidebarScrollGeometry`,
+  pure); animated with `NSAnimationContext` at the Motion speed (instant when
+  Off / Reduce Motion), and checked again once the animation ends. Falls back
+  to `scrollTo` if the table's rows don't line up with the List's.
+- User: before the first send the panel still had the old bar. The empty
+  state keeps the two-row layout (Response | Request, Body | Headers, "Not
+  sent yet" where the status goes) and each tab says what it will show, with
+  a Send button.
+- Harness: 5 geometry checks; app build succeeds. Not tried in the GUI.
