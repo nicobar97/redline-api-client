@@ -19,7 +19,7 @@ enum CurlTransport {
         (request.httpMethod ?? "GET").uppercased() == "GET" && !(request.httpBody?.isEmpty ?? true)
     }
 
-    static func execute(_ request: URLRequest) async -> ExecutionResult {
+    static func execute(_ request: URLRequest, verifiesCertificates: Bool = true) async -> ExecutionResult {
         let start = Date()
         let url = request.url?.absoluteString ?? ""
         func failure(_ message: String) -> ExecutionResult {
@@ -42,7 +42,7 @@ enum CurlTransport {
         let headersFile = work.appendingPathComponent("headers")
         let outputFile = work.appendingPathComponent("output")
         let configFile = work.appendingPathComponent("config")
-        let config = Self.config(for: request, body: bodyFile, headers: headersFile, output: outputFile)
+        let config = Self.config(for: request, body: bodyFile, headers: headersFile, output: outputFile, verifiesCertificates: verifiesCertificates)
         guard fm.createFile(atPath: bodyFile.path, contents: request.httpBody ?? Data(),
                             attributes: [.posixPermissions: 0o600]),
               fm.createFile(atPath: configFile.path, contents: Data(config.utf8),
@@ -97,7 +97,8 @@ enum CurlTransport {
     // MARK: Pieces (internal for tests)
 
     /// curl's config for the request: one option per line, values quoted.
-    static func config(for request: URLRequest, body: URL, headers: URL, output: URL) -> String {
+    static func config(for request: URLRequest, body: URL, headers: URL, output: URL,
+                       verifiesCertificates: Bool = true) -> String {
         var lines = [
             "silent", "show-error", "location", "compressed",
             "url = \(quoted(request.url?.absoluteString ?? ""))",
@@ -108,6 +109,7 @@ enum CurlTransport {
             "write-out = \(quoted("%{http_code}"))",
             "max-time = \(Int(max(request.timeoutInterval, 1)))",
         ]
+        if !verifiesCertificates { lines.append("insecure") }
         let fields = request.allHTTPHeaderFields ?? [:]
         for (name, value) in fields.sorted(by: { $0.key.lowercased() < $1.key.lowercased() }) {
             lines.append("header = \(quoted("\(name): \(value)"))")

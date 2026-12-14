@@ -282,14 +282,14 @@ extension AppModel {
         let method = edits.method ?? op.method
         let op = sendableOperation(op)
         execute(key: key, statusKey: op.id) {
-            var request: URLRequest
+            // The method is set before the request is built, not after: auth is the
+            // builder's last step, and an AWS signature covers the method.
             if let editedURL = edits.url {
-                request = try RequestComposer.editedURLRequest(url: editedURL, method: method, inputs: inputs, auth: auth)
-            } else {
-                request = try RequestBuilder.build(operation: op, inputs: inputs, auth: auth)
+                return try RequestComposer.editedURLRequest(url: editedURL, method: method, inputs: inputs, auth: auth)
             }
-            request.httpMethod = method
-            return request
+            var op = op
+            op.method = method
+            return try RequestBuilder.build(operation: op, inputs: inputs, auth: auth)
         }
     }
 
@@ -321,9 +321,11 @@ extension AppModel {
             return
         }
         let allowInsecureHTTP = preferences.allowsInsecureHTTP
+        let verifiesCertificates = preferences.verifiesCertificates
         executingKeys.insert(key)
         executionTasks[key] = Task { [weak self] in
-            let result = await RequestExecutor.execute(request, allowInsecureHTTP: allowInsecureHTTP)
+            let result = await RequestExecutor.execute(request, allowInsecureHTTP: allowInsecureHTTP,
+                                                       verifiesCertificates: verifiesCertificates)
             guard !Task.isCancelled else { return }
             self?.finishExecution(key: key, statusKey: statusKey, result: result)
         }
@@ -374,6 +376,10 @@ enum StoredAuth {
             object = ["type": "basic", "username": .string(username), "password": .string(password)]
         case .custom(.apiKey(let header, let value)):
             object = ["type": "apiKey", "header": .string(header), "value": .string(value)]
+        case .custom(.awsSignature(let aws)):
+            object = ["type": "awsSignature", "accessKey": .string(aws.accessKey), "secretKey": .string(aws.secretKey),
+                      "sessionToken": .string(aws.sessionToken), "region": .string(aws.region),
+                      "service": .string(aws.service)]
         }
         return object.serialized(pretty: false)
     }
@@ -391,6 +397,10 @@ enum StoredAuth {
         case "bearer": return .custom(.bearer(token: field("token")))
         case "basic": return .custom(.basic(username: field("username"), password: field("password")))
         case "apiKey": return .custom(.apiKey(header: field("header"), value: field("value")))
+        case "awsSignature":
+            return .custom(.awsSignature(.init(accessKey: field("accessKey"), secretKey: field("secretKey"),
+                                               sessionToken: field("sessionToken"), region: field("region"),
+                                               service: field("service"))))
         default: return nil
         }
     }

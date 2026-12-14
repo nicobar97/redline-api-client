@@ -234,6 +234,10 @@ public struct PostmanCollection: Sendable {
             let name = field("key").isEmpty ? "X-API-Key" : field("key")
             return field("in") == "query" ? .query(name: name, value: field("value"))
                                           : .profile(.apiKey(header: name, value: field("value")))
+        case "awsv4":
+            return .profile(.awsSignature(.init(accessKey: field("accessKey"), secretKey: field("secretKey"),
+                                                sessionToken: field("sessionToken"), region: field("region"),
+                                                service: field("service"))))
         default:
             return inherited
         }

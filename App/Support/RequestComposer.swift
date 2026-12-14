@@ -37,7 +37,7 @@ enum RequestComposer {
         if let body = inputs.body, !body.isEmpty {
             request.httpBody = Data(RequestBuilder.substitute(body, variables: inputs.variables).utf8)
         }
-        RequestBuilder.applyAuth(auth, to: &request, variables: inputs.variables)
+        try RequestBuilder.applyAuth(auth, to: &request, variables: inputs.variables)
         return request
     }
 
@@ -59,7 +59,7 @@ enum RequestComposer {
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             }
         }
-        RequestBuilder.applyAuth(auth, to: &request, variables: variables)
+        try RequestBuilder.applyAuth(auth, to: &request, variables: variables)
         return request
     }
 }

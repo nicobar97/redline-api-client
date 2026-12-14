@@ -1241,3 +1241,31 @@ Remaining costs:
 - Flicker during a window drag may partly be the system's Liquid Glass; if a Finder
   window's toolbar shimmers the same way, that part isn't the app's.
 - App build succeeds. Not tried in the GUI.
+
+### AWS Signature (SigV4) auth; optional certificate verification
+
+- User request: support AWS Signature in Auth, for internal APIs behind API Gateway
+  IAM auth (signed with temporary credentials: access key, secret, session token).
+- `AWSSignatureV4` (ContractKit, CryptoKit): `AWS4-HMAC-SHA256` in the
+  `Authorization` header, `X-Amz-Date`, `X-Amz-Security-Token` with a session
+  token, `X-Amz-Content-Sha256` for S3. Signs every request header except ones a
+  client or proxy may change (`user-agent`, `expect`, `x-amzn-trace-id`), plus host.
+  Canonical path as the AWS SDKs build it (the sent path encoded once more; S3
+  decoded then encoded once), query encoded and sorted. Region/service may be blank
+  for an `amazonaws.com` host (inferred); otherwise a readable error.
+- `AuthProfile.awsSignature`; `applyAuth` now throws and runs last everywhere:
+  `RequestBuilder.build` set the body after auth, and `send` changed the method
+  after building; both now happen before signing.
+- Keychain storage (`StoredAuth` type `awsSignature`), the Auth tab form (access
+  key, secret, session token, region, service, all with `{{variables}}`), Postman
+  `awsv4` import. Picker labels shortened (Bearer, API Key) for the sixth option.
+- Checked: AWS's published examples (get-vanilla, IAM ListUsers) byte for byte; 5
+  requests identical to an internal team script's signer (dummy keys, fixed clock);
+  curl `--aws-sigv4` identical except encoded paths, where curl 8.7 encodes once
+  and the SDKs (and that script) twice — we follow the SDKs.
+- Settings ▸ Workspace ▸ "Verify server certificates" (on by default). Off accepts
+  any server certificate (URLSession task delegate; curl `insecure`), for servers
+  signed by a company CA this Mac doesn't trust. Checked against a local
+  self-signed HTTPS server: refused when on, accepted when off, both transports.
+- 160 ContractKit tests pass; app builds. Not tried in the GUI. Not done: cURL
+  import of `--aws-sigv4`, a Postman awsv4 import test.

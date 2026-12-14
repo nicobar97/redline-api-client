@@ -394,6 +394,7 @@ struct WorkspaceSettings: View {
     @AppStorage(PreferenceKey.pollOnLaunch) private var pollOnLaunch = true
     @AppStorage(PreferenceKey.allowInsecureHTTP) private var allowInsecureHTTP = true
     @AppStorage(PreferenceKey.allowPrivateNetworks) private var allowPrivateNetworks = true
+    @AppStorage(PreferenceKey.verifyCertificates) private var verifyCertificates = true
     @State private var confirmReset = false
 
     var body: some View {
@@ -425,10 +426,14 @@ struct WorkspaceSettings: View {
             Section {
                 Toggle("Allow HTTP connections", isOn: $allowInsecureHTTP)
                 Toggle("Allow private and internal network addresses", isOn: $allowPrivateNetworks)
+                Toggle("Verify server certificates", isOn: $verifyCertificates)
             } header: {
                 Text("API Networking")
             } footer: {
                 Text("HTTP sends API traffic without encryption. Private network access allows imports and syncs from company or home network servers. Turn these off if your workspace should only use HTTPS and public hosts.")
+                + Text(verifyCertificates
+                       ? " Certificate verification is on: an HTTPS server must have a certificate this Mac trusts."
+                       : " Certificate verification is off: requests accept any server certificate, so a server can't be proved to be the real one. Turn it off only for your own servers, such as ones signed by a company certificate authority this Mac doesn't trust.")
             }
             Section {
                 Button("Reset Workspace…", role: .destructive) { confirmReset = true }

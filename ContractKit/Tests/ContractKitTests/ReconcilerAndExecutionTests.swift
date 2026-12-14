@@ -181,29 +181,29 @@ final class RequestExecutionTests: XCTestCase {
         XCTAssertEqual(RequestBuilder.substitute("{{known}}/{{unknown}}", variables: ["known": "a"]), "a/{{unknown}}")
     }
 
-    func testApplyAuthSubstitutesVariablesForEveryProfile() {
+    func testApplyAuthSubstitutesVariablesForEveryProfile() throws {
         let vars = ["tok": "abc", "user": "u", "pass": "p", "key": "k1"]
         var request = URLRequest(url: URL(string: "https://example.com")!)
 
-        RequestBuilder.applyAuth(.bearer(token: "{{tok}}"), to: &request, variables: vars)
+        try RequestBuilder.applyAuth(.bearer(token: "{{tok}}"), to: &request, variables: vars)
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer abc")
 
-        RequestBuilder.applyAuth(.basic(username: "{{user}}", password: "{{pass}}"), to: &request, variables: vars)
+        try RequestBuilder.applyAuth(.basic(username: "{{user}}", password: "{{pass}}"), to: &request, variables: vars)
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"),
                        "Basic \(Data("u:p".utf8).base64EncodedString())")
 
-        RequestBuilder.applyAuth(.apiKey(header: "X-API-Key", value: "{{key}}"), to: &request, variables: vars)
+        try RequestBuilder.applyAuth(.apiKey(header: "X-API-Key", value: "{{key}}"), to: &request, variables: vars)
         XCTAssertEqual(request.value(forHTTPHeaderField: "X-API-Key"), "k1")
 
         // The header name can come from a (non-secret) variable too.
-        RequestBuilder.applyAuth(.apiKey(header: "{{keyHeader}}", value: "{{key}}"), to: &request,
+        try RequestBuilder.applyAuth(.apiKey(header: "{{keyHeader}}", value: "{{key}}"), to: &request,
                                  variables: vars.merging(["keyHeader": "X-Tenant-Key"]) { a, _ in a })
         XCTAssertEqual(request.value(forHTTPHeaderField: "X-Tenant-Key"), "k1")
     }
 
-    func testApplyAuthIgnoresAPIKeyWithoutHeaderName() {
+    func testApplyAuthIgnoresAPIKeyWithoutHeaderName() throws {
         var request = URLRequest(url: URL(string: "https://example.com")!)
-        RequestBuilder.applyAuth(.apiKey(header: "", value: "secret"), to: &request, variables: [:])
+        try RequestBuilder.applyAuth(.apiKey(header: "", value: "secret"), to: &request, variables: [:])
         XCTAssertNil(request.allHTTPHeaderFields?.values.first { $0 == "secret" })
     }
 }

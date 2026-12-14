@@ -49,6 +49,15 @@ final class CurlTransportTests: XCTestCase {
         XCTAssertTrue(config.contains(#"header = "Content-Type:""#))
     }
 
+    func testCertificateVerificationOffAddsInsecureOnlyThen() {
+        let tmp = URL(fileURLWithPath: "/tmp/x")
+        let on = CurlTransport.config(for: request("GET", body: "{}"), body: tmp, headers: tmp, output: tmp)
+        let off = CurlTransport.config(for: request("GET", body: "{}"), body: tmp, headers: tmp, output: tmp,
+                                       verifiesCertificates: false)
+        XCTAssertFalse(on.split(separator: "\n").contains("insecure"))
+        XCTAssertTrue(off.split(separator: "\n").contains("insecure"))
+    }
+
     func testHeadersComeFromTheLastResponseBlock() {
         let dump = "HTTP/1.1 301 Moved Permanently\r\nLocation: https://b.test/\r\nX-First: 1\r\n\r\n"
             + "HTTP/1.1 100 Continue\r\n\r\n"

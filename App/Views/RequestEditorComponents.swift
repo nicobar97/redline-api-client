@@ -107,6 +107,8 @@ struct AuthEditor: View {
             case .apiKey:
                 VariableTextField("Header name (e.g. X-API-Key)", text: $form.apiKeyHeader).textFieldStyle(.roundedBorder)
                 SecretField("Value", text: $form.apiKeyValue)
+            case .awsSignature:
+                awsFields
             case .inherit:
                 Text(inheritedSummary).font(.callout).foregroundStyle(.secondary)
             case .none:
@@ -136,6 +138,39 @@ struct AuthEditor: View {
         // Same when the view is reused for another collection/request: the key change
         // restarts (cancels) the debounce task above, so write the previous key now.
         .onChange(of: authKey) { old, _ in if loadedKey == old { model.persistAuth(forKey: old) } }
+    }
+
+    /// Keys, then where the request goes. Region and service may stay empty for an
+    /// `amazonaws.com` host, which names them.
+    private var awsFields: some View {
+        VStack(alignment: .leading, spacing: DS.space2) {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: DS.space3, verticalSpacing: DS.space2) {
+            GridRow {
+                Text("Access key").foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+                VariableTextField("AKIA… or {{variable}}", text: $form.aws.accessKey).textFieldStyle(.roundedBorder)
+            }
+            GridRow {
+                Text("Secret key").foregroundStyle(.secondary)
+                SecretField("Secret access key", text: $form.aws.secretKey)
+            }
+            GridRow {
+                Text("Session token").foregroundStyle(.secondary)
+                SecretField("Optional: for temporary credentials", text: $form.aws.sessionToken)
+            }
+            GridRow {
+                Text("Region").foregroundStyle(.secondary)
+                VariableTextField("e.g. eu-west-1", text: $form.aws.region).textFieldStyle(.roundedBorder)
+            }
+            GridRow {
+                Text("Service").foregroundStyle(.secondary)
+                VariableTextField("e.g. execute-api, s3, lambda", text: $form.aws.service).textFieldStyle(.roundedBorder)
+            }
+        }
+        .font(.callout)
+            Text("Signs each request with AWS Signature Version 4 when it is sent. Region and service can stay empty for an amazonaws.com address, which names them; set them for a custom domain. Use a session token with temporary credentials (SSO, assumed roles).")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func load() {
@@ -173,15 +208,16 @@ struct AuthEditor: View {
 /// Value-type form state for `AuthEditor`, convertible to and from `AuthProfile`.
 struct AuthForm: Equatable {
     enum Kind: String, CaseIterable, Identifiable {
-        case inherit, none, bearer, basic, apiKey
+        case inherit, none, bearer, basic, apiKey, awsSignature
         var id: String { rawValue }
         var label: String {
             switch self {
             case .inherit: return "Inherit"
             case .none: return "None"
-            case .bearer: return "Bearer token"
+            case .bearer: return "Bearer"
             case .basic: return "Basic"
-            case .apiKey: return "API key (header)"
+            case .apiKey: return "API Key"
+            case .awsSignature: return "AWS Signature"
             }
         }
     }
@@ -192,6 +228,7 @@ struct AuthForm: Equatable {
     var password = ""
     var apiKeyHeader = ""
     var apiKeyValue = ""
+    var aws = AWSSignatureCredentials()
 
     init() {}
 
@@ -212,6 +249,7 @@ struct AuthForm: Equatable {
         case .bearer(let token): kind = .bearer; self.token = token
         case .basic(let username, let password): kind = .basic; self.username = username; self.password = password
         case .apiKey(let header, let value): kind = .apiKey; apiKeyHeader = header; apiKeyValue = value
+        case .awsSignature(let credentials): kind = .awsSignature; aws = credentials
         }
     }
 
@@ -221,6 +259,7 @@ struct AuthForm: Equatable {
         case .bearer: return .bearer(token: token)
         case .basic: return .basic(username: username, password: password)
         case .apiKey: return .apiKey(header: apiKeyHeader, value: apiKeyValue)
+        case .awsSignature: return .awsSignature(aws)
         }
     }
 }

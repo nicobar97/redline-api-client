@@ -35,6 +35,8 @@ public enum AuthProfile: Sendable {
     case bearer(token: String)
     case basic(username: String, password: String)
     case apiKey(header: String, value: String)
+    /// AWS Signature Version 4: signs the finished request.
+    case awsSignature(AWSSignatureCredentials)
 }
 
 public struct ExecutionResult: Sendable {
@@ -177,19 +179,20 @@ public enum RequestBuilder {
             request.setValue(substitute(value, variables: inputs.variables), forHTTPHeaderField: name)
         }
 
-        applyAuth(auth, to: &request, variables: inputs.variables)
-
         if let body = inputs.body, !body.isEmpty {
             request.httpBody = Data(substitute(body, variables: inputs.variables).utf8)
         }
+        // Last: an AWS signature covers the method, URL, headers and body.
+        try applyAuth(auth, to: &request, variables: inputs.variables)
         return request
     }
 
     /// Single source of truth for auth headers: every request path (contract
     /// operations, edited URLs, workspace drafts) applies credentials here, with
-    /// `{{variable}}` substitution on every credential field.
+    /// `{{variable}}` substitution on every credential field. Call it last, once the
+    /// method, URL, headers and body are final: an AWS signature covers all of them.
     public static func applyAuth(_ auth: AuthProfile, to request: inout URLRequest,
-                                 variables: [String: String]) {
+                                 variables: [String: String], date: Date = Date()) throws {
         switch auth {
         case .none: break
         case .bearer(let token):
@@ -201,6 +204,8 @@ public enum RequestBuilder {
             let name = substitute(header, variables: variables).trimmingCharacters(in: .whitespaces)
             guard !name.isEmpty else { return }
             request.setValue(substitute(value, variables: variables), forHTTPHeaderField: name)
+        case .awsSignature(let credentials):
+            try AWSSignatureV4.sign(&request, credentials: credentials, variables: variables, date: date)
         }
     }
 
@@ -259,8 +264,12 @@ public enum RequestBuilder {
 }
 
 public enum RequestExecutor {
+    /// `verifiesCertificates: false` accepts a server certificate that doesn't pass
+    /// the system's checks (self-signed, an internal CA this Mac doesn't trust, a
+    /// name that doesn't match). Only for the user's own servers: Settings ▸ Workspace.
     public static func execute(_ request: URLRequest, session: URLSession = .shared,
-                               allowInsecureHTTP: Bool = true) async -> ExecutionResult {
+                               allowInsecureHTTP: Bool = true,
+                               verifiesCertificates: Bool = true) async -> ExecutionResult {
         let start = Date()
         if request.url?.scheme?.lowercased() == "http" && !allowInsecureHTTP {
             return ExecutionResult(
@@ -272,10 +281,12 @@ public enum RequestExecutor {
         }
         // URLSession refuses a GET with a body; curl sends it.
         if CurlTransport.isNeeded(for: request) {
-            return await CurlTransport.execute(request)
+            return await CurlTransport.execute(request, verifiesCertificates: verifiesCertificates)
         }
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = verifiesCertificates
+                ? try await session.data(for: request)
+                : try await session.data(for: request, delegate: TrustingDelegate())
             let http = response as? HTTPURLResponse
             var headers: [(name: String, value: String)] = []
             if let http {
@@ -300,5 +311,17 @@ public enum RequestExecutor {
                 error: error.localizedDescription
             )
         }
+    }
+}
+
+/// Accepts any server certificate for one task (certificate verification off).
+private final class TrustingDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge)
+        async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust else {
+            return (.performDefaultHandling, nil)
+        }
+        return (.useCredential, URLCredential(trust: trust))
     }
 }

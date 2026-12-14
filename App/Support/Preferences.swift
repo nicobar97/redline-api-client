@@ -10,6 +10,7 @@ enum PreferenceKey {
     static let pollOnLaunch = "redline.pollOnLaunch"
     static let allowInsecureHTTP = "redline.allowInsecureHTTP"
     static let allowPrivateNetworks = "redline.allowPrivateNetworks"
+    static let verifyCertificates = "redline.verifyCertificates"
     static let collectionBar = "redline.collectionBar"
     static let tabPreview = "redline.tabPreview"
     static let tabPreviewDelay = "redline.tabPreviewDelay"
@@ -66,6 +67,8 @@ struct AppPreferences {
     var pollOnLaunch: Bool { bool(PreferenceKey.pollOnLaunch, default: true) }
     var allowsInsecureHTTP: Bool { bool(PreferenceKey.allowInsecureHTTP, default: true) }
     var allowsPrivateNetworks: Bool { bool(PreferenceKey.allowPrivateNetworks, default: true) }
+    /// On unless the user turns it off (Settings ▸ Workspace).
+    var verifiesCertificates: Bool { bool(PreferenceKey.verifyCertificates, default: true) }
 
     private func bool(_ key: String, default value: Bool) -> Bool {
         defaults.object(forKey: key) == nil ? value : defaults.bool(forKey: key)
