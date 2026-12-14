@@ -1,12 +1,13 @@
 import SwiftUI
 import ContractKit
 
-/// The collection's home. The header (name, contract, quick actions) stays on top;
-/// below it, tabs as in the request editor:
-/// - Overview: health at a glance and the endpoints by folder;
+/// The collection's home, in tabs at the very top (as in the request editor):
+/// - Overview: name, contract, quick actions (New Request, Sync, Environment),
+///   health at a glance and the endpoints by folder;
 /// - Source: the source, base URL, automatic sync, and deleting the collection;
 /// - Authorization: the auth requests inherit;
-/// - Variables: the collection's `{{variables}}`, edited in place.
+/// - Variables: the collection's `{{variables}}`, edited in place;
+/// - Export: every export with what it contains, as JSON or YAML.
 /// The source is an attribute of the collection, so its settings live here too.
 struct CollectionOverviewView: View {
     @Environment(AppModel.self) private var model
@@ -22,6 +23,7 @@ struct CollectionOverviewView: View {
         case source = "Source"
         case authorization = "Authorization"
         case variables = "Variables"
+        case export = "Export"
         var id: String { rawValue }
     }
 
@@ -39,19 +41,13 @@ struct CollectionOverviewView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: DS.space4) {
-                header
-                Picker("Section", selection: $tab) {
-                    ForEach(HomeTab.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+            Picker("Section", selection: $tab) {
+                ForEach(HomeTab.allCases) { Text($0.rawValue).tag($0) }
             }
-            .padding(.horizontal, DS.space5)
-            .padding(.top, DS.space5)
-            .padding(.bottom, DS.space3)
-            .frame(maxWidth: Self.contentWidth, alignment: .leading)
-            .frame(maxWidth: .infinity)
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, DS.gutter)
+            .padding(.vertical, DS.space2)
 
             Divider()
 
@@ -59,6 +55,7 @@ struct CollectionOverviewView: View {
                 switch tab {
                 case .overview:
                     scrolling {
+                        header
                         HealthSummary(collection: collection, source: source, snapshotInfo: snapshotInfo)
                         EndpointsSummary(collection: collection, expanded: $expandedFolders, showAll: $showAllFolders)
                     }
@@ -70,6 +67,8 @@ struct CollectionOverviewView: View {
                     }
                 case .variables:
                     variablesTab
+                case .export:
+                    scrolling { exportTab }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -171,10 +170,6 @@ struct CollectionOverviewView: View {
                 .disabled(model.isSyncing)
             }
             environmentMenu
-            if let source {
-                ExportMenu(model: model, sourceId: source.id)
-                    .fixedSize()
-            }
             Spacer(minLength: 0)
         }
         .controlSize(.large)
@@ -277,6 +272,35 @@ struct CollectionOverviewView: View {
         }
     }
 
+    @ViewBuilder private var exportTab: some View {
+        if let source {
+            let ownFormat = snapshotInfo?.format.rawValue.lowercased()
+            GroupedSection("Export", footer: "Exports are written where you choose. Nothing in the collection changes.") {
+                ExportRow(artifact: .effective, systemImage: "doc.badge.gearshape",
+                          title: "Effective OpenAPI",
+                          detail: "The provider's contract with your customizations applied: what requests in this collection are built from.",
+                          sourceId: source.id)
+                Divider()
+                ExportRow(artifact: .original, systemImage: "doc",
+                          title: "Original OpenAPI",
+                          detail: ownFormat.map { "The provider's document as imported. As \($0.uppercased()) it's the original bytes; the other format is a conversion." }
+                            ?? "The provider's document as imported.",
+                          sourceId: source.id)
+                Divider()
+                ExportRow(artifact: .overlay, systemImage: "square.3.layers.3d",
+                          title: "Overlay",
+                          detail: model.overlay.actions.isEmpty
+                            ? "Your customizations as an OpenAPI Overlay 1.2.0 document. There are none yet."
+                            : "Your \(model.overlay.actions.count) customization(s) as an OpenAPI Overlay 1.2.0 document, to apply to the provider's contract elsewhere.",
+                          sourceId: source.id)
+            }
+        } else {
+            Text("This collection has no OpenAPI source yet, so there is nothing to export.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
+
     /// Not scrolling: the editor's list fills the tab and scrolls itself.
     private var variablesTab: some View {
         VStack(alignment: .leading, spacing: DS.space3) {
@@ -291,6 +315,37 @@ struct CollectionOverviewView: View {
         .padding(.vertical, DS.space4)
         .frame(maxWidth: Self.contentWidth, maxHeight: .infinity, alignment: .topLeading)
         .frame(maxWidth: .infinity)
+    }
+}
+
+// MARK: - Export
+
+private struct ExportRow: View {
+    @Environment(AppModel.self) private var model
+    let artifact: AppModel.ExportArtifact
+    let systemImage: String
+    let title: String
+    let detail: String
+    let sourceId: String
+
+    var body: some View {
+        HStack(alignment: .center, spacing: DS.space3) {
+            Image(systemName: systemImage)
+                .font(.title3)
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: DS.space0) {
+                Text(title)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: DS.space3)
+            Button("JSON") { model.exportArtifact(artifact, format: .json, sourceId: sourceId) }
+            Button("YAML") { model.exportArtifact(artifact, format: .yaml, sourceId: sourceId) }
+        }
+        .padding(.vertical, DS.space3)
     }
 }
 

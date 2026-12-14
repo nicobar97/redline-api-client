@@ -838,3 +838,20 @@ Remaining costs:
   name. Names over 24 characters are cut; the tooltip has the full name.
 - Build succeeds. Overview snapshot checked offscreen. Per the user, small design
   changes skip the perf measurement.
+
+### Collection home: tabs at the top, an Export tab
+
+- User correction: the tabs belong at the very top, with the header and its quick
+  actions inside Overview, and Export as its own tab.
+- Tabs (top, segmented, as in the request editor): Overview · Source · Authorization
+  · Variables · Export.
+- Overview: name, contract line and description, New Request / Sync / Environment,
+  then health tiles and endpoints.
+- Export lists the three exports, each with what it contains and JSON / YAML
+  buttons:
+  - Effective OpenAPI: the contract with customizations applied;
+  - Original OpenAPI: original bytes in the source's own format, a conversion in the
+    other;
+  - Overlay: the customizations as an Overlay 1.2.0 document, with a note when there
+    are none.
+  The Export menu is no longer in the header; the toolbar and File menu keep theirs.
