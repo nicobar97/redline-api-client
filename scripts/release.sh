@@ -6,7 +6,8 @@ usage() {
   echo "Example: scripts/release.sh 0.0.5 notes/0.0.5.md" >&2
   echo >&2
   echo "Environment (all optional; the release workflow sets them):" >&2
-  echo "  RELEASE_TITLE         GitHub release title (default: \"Redline VERSION\")" >&2
+  echo "  RELEASE_TITLE         Title of a release the script creates (default: \"Redline VERSION\");" >&2
+  echo "                        an existing release keeps its own title and description" >&2
   echo "  SPARKLE_KEY_FILE      Sparkle EdDSA private key file, instead of the login Keychain" >&2
   echo "  RELEASE_SIGN_IDENTITY Code-signing identity (name or SHA-1) for a headless build" >&2
   echo "  RELEASE_DRY_RUN=1     Build, sign and verify everything, then stop: no commit," >&2
@@ -51,11 +52,24 @@ command -v python3 >/dev/null
 command -v xmllint >/dev/null
 gh auth status >/dev/null || { echo "Run 'gh auth login' before releasing." >&2; exit 1; }
 git remote get-url origin >/dev/null
-if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || gh release view "$TAG" >/dev/null 2>&1; then
-  echo "$TAG already exists." >&2
+# Two ways in. Create: nothing exists for the tag, so the script tags and creates
+# the release. Attach: the release already exists (published from GitHub with its
+# title and description, which is what triggers the workflow) and has no build yet,
+# so the script builds it, moves the tag onto the version commit, and uploads the
+# files into that release without touching its title or description.
+EXISTING_RELEASE=0
+if gh release view "$TAG" >/dev/null 2>&1; then
+  if gh release view "$TAG" --json assets -q '.assets[].name' | grep -qx "Redline-$VERSION.dmg"; then
+    echo "$TAG is already released (its DMG is attached)." >&2
+    exit 1
+  fi
+  EXISTING_RELEASE=1
+elif git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+  echo "Tag $TAG exists but has no release; publish the release on GitHub, or delete the tag." >&2
   exit 1
 fi
-LAST_TAG="$(git describe --tags --abbrev=0)"
+# The release before this one: not the tag being released, which may already exist.
+LAST_TAG="$(git describe --tags --abbrev=0 --exclude "$TAG")"
 python3 - "$VERSION" "${LAST_TAG#v}" <<'PY'
 import sys
 new = tuple(map(int, sys.argv[1].split('.')))
@@ -105,6 +119,9 @@ done <<< "$FEED_VERSIONS"
 if [[ -n "$NOTES_INPUT" ]]; then
   [[ -f "$NOTES_INPUT" ]] || { echo "Release notes file not found: $NOTES_INPUT" >&2; exit 1; }
   cp "$NOTES_INPUT" "$WORK/Redline-$VERSION.md"
+elif [[ $EXISTING_RELEASE -eq 1 ]] && gh release view "$TAG" --json body -q .body | tr -d '\r' > "$WORK/Redline-$VERSION.md" \
+    && [[ -s "$WORK/Redline-$VERSION.md" ]]; then
+  : # the description written on the GitHub release is the release notes
 else
   {
     echo "# Redline $VERSION"
@@ -115,12 +132,15 @@ else
 fi
 [[ -s "$WORK/Redline-$VERSION.md" ]] || { echo "Release notes are empty." >&2; exit 1; }
 cp "$WORK/Redline-$VERSION.md" "$WORK/github-notes.md"
+# The install note ends every release page; not added twice if the description has it.
+if ! grep -q '^## Install' "$WORK/github-notes.md"; then
 cat >> "$WORK/github-notes.md" <<'EOF'
 
 ## Install
 
 Download the DMG, open it, and drag Redline to Applications. Requires a Mac with Apple silicon and macOS 15 or later. This build is signed with an Apple Development certificate but is not notarized; macOS may require Control-click → Open on first launch.
 EOF
+fi
 
 # The README names no version (it links to the latest release), so only the
 # project's version settings change.
@@ -232,12 +252,25 @@ git diff --check
 git add "$PROJECT"
 git commit -m "Prepare Redline $VERSION release"
 COMMITTED=1
-git tag -a "$TAG" -m "Redline $VERSION"
-git push origin main "$TAG"
+# -f: in attach mode the tag already exists, on the commit the release was published
+# at, which lacks this version bump. It moves onto the commit that has it (the
+# release stays attached by tag name).
+git tag -fa "$TAG" -m "Redline $VERSION"
+if [[ $EXISTING_RELEASE -eq 1 ]]; then
+  git push origin main
+  git push --force origin "$TAG"
+else
+  git push origin main "$TAG"
+fi
 
 shopt -s nullglob
 ASSETS=("$DMG" "$WORK/appcast.xml" "$WORK/Redline-$VERSION.md" "$WORK"/Redline"$BUILD_NUMBER"-*.delta)
 ((${#ASSETS[@]} >= 4)) || { echo "Sparkle did not produce the expected delta assets." >&2; exit 1; }
-gh release create "$TAG" "${ASSETS[@]}" --title "$RELEASE_TITLE" \
-  --notes-file "$WORK/github-notes.md"
+if [[ $EXISTING_RELEASE -eq 1 ]]; then
+  gh release upload "$TAG" "${ASSETS[@]}" --clobber
+  gh release edit "$TAG" --notes-file "$WORK/github-notes.md"
+else
+  gh release create "$TAG" "${ASSETS[@]}" --title "$RELEASE_TITLE" \
+    --notes-file "$WORK/github-notes.md"
+fi
 echo "Published: https://github.com/$REPO/releases/tag/$TAG"

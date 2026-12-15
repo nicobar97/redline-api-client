@@ -1,14 +1,21 @@
 name: Release
 
-# Manual release: Actions ▸ Release ▸ Run workflow. You give the version, the
-# release title and the description; the workflow builds and signs Redline,
-# generates the Sparkle appcast and deltas, commits the version bump, tags it, and
-# publishes the GitHub release with that title and description.
+# Publish a release on GitHub (Releases ▸ Draft a new release: tag v<version>, a
+# title and a description) and this workflow builds and signs Redline, generates
+# the Sparkle appcast and deltas, commits the version bump, moves the tag onto it,
+# and attaches the files to your release. Its title and description stay as you
+# wrote them (an "Install" note is added at the end).
+#
+# Run workflow by hand does the same for a release that already exists but has no
+# build (a failed or missed run), or, when no release exists for the version,
+# creates it with the title and description given here.
 #
 # Needs the repository secrets from scripts/setup-release-ci.sh:
 #   SPARKLE_ED_KEY, MAC_CERT_P12, MAC_CERT_PASSWORD, KEYCHAIN_PASSWORD.
 
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       version:
@@ -16,11 +23,11 @@ on:
         required: true
         type: string
       title:
-        description: "Release title (empty: Redline <version>)"
+        description: "Title of a new release (empty: Redline <version>). Ignored if the release exists"
         required: false
         type: string
       description:
-        description: 'Release description, Markdown. Write \n for a new line. Empty: the commits since the last release'
+        description: 'Description of a new release, Markdown, \n for a new line (empty: the commits since the last release). Ignored if the release exists'
         required: false
         type: string
       dry_run:
@@ -41,10 +48,10 @@ jobs:
     # Apple silicon runner: the release is arm64-only.
     runs-on: macos-26
     timeout-minutes: 60
-    if: github.ref == 'refs/heads/main'
     env:
       GH_TOKEN: ${{ github.token }}
-      VERSION: ${{ inputs.version }}
+      # A published release gives its tag (v0.3.2); a manual run gives the version.
+      VERSION: ${{ inputs.version || github.event.release.tag_name }}
       RELEASE_TITLE: ${{ inputs.title }}
       DESCRIPTION: ${{ inputs.description }}
       DRY_RUN: ${{ inputs.dry_run }}
@@ -52,6 +59,8 @@ jobs:
       - name: Check out main (with tags)
         uses: actions/checkout@v4
         with:
+          # Always main: a release event would otherwise check out its tag, detached.
+          ref: main
           fetch-depth: 0
 
       - name: Select the newest stable Xcode
@@ -109,7 +118,7 @@ jobs:
           git config user.email "nicobar97@gmail.com"
           if [[ "$DRY_RUN" == "true" ]]; then export RELEASE_DRY_RUN=1; fi
           # An empty title falls back to the script's default, "Redline <version>".
-          scripts/release.sh "$VERSION" ${NOTES_FILE:+"$NOTES_FILE"}
+          scripts/release.sh "${VERSION#v}" ${NOTES_FILE:+"$NOTES_FILE"}
 
       - name: Remove the keychain and the keys
         if: always()

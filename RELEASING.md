@@ -47,20 +47,22 @@ key and the signing certificate. It sets the repository secrets `SPARKLE_ED_KEY`
 `MAC_CERT_P12`, `MAC_CERT_PASSWORD` and `KEYCHAIN_PASSWORD`. Re-run it when the
 certificate is renewed (Apple Development certificates last a year).
 
-Each release: **Actions ▸ Release ▸ Run workflow**, or
+Each release: on GitHub, **Releases ▸ Draft a new release**. Choose a new tag
+`v<version>` (newer than the last release), write the **title** and the
+**description** (Markdown), and click **Publish release**. Publishing starts the
+workflow, which builds and signs the app, then attaches the DMG, `appcast.xml`, the
+delta updates and the notes to that release. Title and description stay as you
+wrote them; an "Install" note is added at the end of the description. It takes
+about 15 minutes, and the app's update feed only works once the files are attached.
 
-```sh
-gh workflow run release.yml -f version=0.3.2 -f title="Redline 0.3.2" \
-  -f description="$(cat notes/0.3.2.md)"
-```
+**Actions ▸ Release ▸ Run workflow** is the same pipeline by hand, for a release
+that exists but has no build (a failed or missed run). Give its `version`. When no
+release exists for that version it creates one from the `title` and `description`
+fields (in the web form write `\n` for a new line); an existing release keeps its
+own title and description. `dry_run` builds, signs and verifies everything but
+commits, tags and publishes nothing; use it to check the setup, e.g. after a
+certificate renewal.
 
-- `version` must be newer than the last release. `title` defaults to
-  `Redline <version>`. `description` is the release description (Markdown); in the
-  web form write `\n` for a new line; empty means the commits since the last release.
-- `dry_run` builds, signs and verifies everything but commits, tags and publishes
-  nothing. Use it to check the setup, e.g. after a certificate renewal.
-- The release is published at the end, with its assets, not first: the app's feed is
-  the `appcast.xml` of the *latest* release, so a release without it would break
-  updates until the assets arrived.
-- The workflow commits "Prepare Redline <version> release" to `main` and tags it,
-  so `main` must accept pushes from `GITHUB_TOKEN`.
+- The workflow commits "Prepare Redline <version> release" (the version bump) to
+  `main` and moves the tag onto that commit, so `main` must accept pushes from
+  `GITHUB_TOKEN`. The release stays attached to its tag by name.

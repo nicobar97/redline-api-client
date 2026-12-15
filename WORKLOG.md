@@ -1686,3 +1686,21 @@ Remaining costs:
   release's `appcast.xml`.
 - Checked: shell syntax, workflow YAML, bash 3.2 idioms. A dry run on the runner is
   the real check (Xcode version on the image, signing with the imported identity).
+
+### Release workflow starts from a published GitHub release
+
+- User published v0.3.2 from the GitHub page and no runner started: the workflow
+  only had `workflow_dispatch`, and a published release doesn't trigger that. The
+  intended flow is to publish a release with its title and description and have
+  that start the build. Meanwhile the release had no assets, so the app's feed
+  (latest release's `appcast.xml`) was broken.
+- `release.yml` now also runs on `release: published` (checks out `main`, takes the
+  version from the tag). `release.sh` has an attach mode for a release that already
+  exists with no DMG: it takes the release's description as the notes, builds,
+  commits the version bump, moves the tag onto that commit (force), uploads the
+  files with `--clobber` and appends the Install note to the description, keeping
+  the title. A release that already has its DMG is refused. The previous release is
+  found with `git describe --exclude <tag>`, since the tag being released may
+  already exist.
+- Manual run is kept for re-running a release that has no build, and for creating
+  one when none exists.
