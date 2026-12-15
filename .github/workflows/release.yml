@@ -1,0 +1,118 @@
+name: Release
+
+# Manual release: Actions ▸ Release ▸ Run workflow. You give the version, the
+# release title and the description; the workflow builds and signs Redline,
+# generates the Sparkle appcast and deltas, commits the version bump, tags it, and
+# publishes the GitHub release with that title and description.
+#
+# Needs the repository secrets from scripts/setup-release-ci.sh:
+#   SPARKLE_ED_KEY, MAC_CERT_P12, MAC_CERT_PASSWORD, KEYCHAIN_PASSWORD.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, e.g. 0.3.2 (must be newer than the last release)"
+        required: true
+        type: string
+      title:
+        description: "Release title (empty: Redline <version>)"
+        required: false
+        type: string
+      description:
+        description: 'Release description, Markdown. Write \n for a new line. Empty: the commits since the last release'
+        required: false
+        type: string
+      dry_run:
+        description: "Dry run: build, sign and verify, but don't commit, tag or publish"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # Apple silicon runner: the release is arm64-only.
+    runs-on: macos-26
+    timeout-minutes: 60
+    if: github.ref == 'refs/heads/main'
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+      RELEASE_TITLE: ${{ inputs.title }}
+      DESCRIPTION: ${{ inputs.description }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - name: Check out main (with tags)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Select the newest stable Xcode
+        run: |
+          latest="$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -vi -e beta -e 'release_candidate' | sort -V | tail -1 || true)"
+          if [[ -n "$latest" ]]; then
+            sudo xcode-select -s "$latest/Contents/Developer"
+          fi
+          xcodebuild -version
+
+      - name: Import the signing certificate
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          umask 077
+          keychain="$RUNNER_TEMP/redline-build.keychain-db"
+          printf '%s' "$MAC_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MAC_CERT_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/security -f pkcs12 -k "$keychain" >/dev/null
+          security set-key-partition-list -S apple-tool:,apple: -s \
+            -k "$KEYCHAIN_PASSWORD" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity="$(security find-identity -v -p codesigning "$keychain" \
+            | awk '/Apple Development/ { print $2; exit }')"
+          if [[ -z "$identity" ]]; then
+            echo "::error::No valid 'Apple Development' identity in MAC_CERT_P12 (expired, or exported without its private key?)."
+            security find-identity -v -p codesigning "$keychain"
+            exit 1
+          fi
+          echo "RELEASE_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "RELEASE_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          rm -f "$RUNNER_TEMP/cert.p12"
+
+      - name: Write the Sparkle key and the release notes
+        env:
+          SPARKLE_ED_KEY: ${{ secrets.SPARKLE_ED_KEY }}
+        run: |
+          umask 077
+          printf '%s' "$SPARKLE_ED_KEY" > "$RUNNER_TEMP/sparkle_key.txt"
+          echo "SPARKLE_KEY_FILE=$RUNNER_TEMP/sparkle_key.txt" >> "$GITHUB_ENV"
+          # The description, with \n turned into new lines (the form field is one line).
+          if [[ -n "$DESCRIPTION" ]]; then
+            printf '%s\n' "${DESCRIPTION//\\n/$'\n'}" > "$RUNNER_TEMP/notes.md"
+            echo "NOTES_FILE=$RUNNER_TEMP/notes.md" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build, sign and publish the release
+        run: |
+          git config user.name "nicobar97"
+          git config user.email "nicobar97@gmail.com"
+          if [[ "$DRY_RUN" == "true" ]]; then export RELEASE_DRY_RUN=1; fi
+          # An empty title falls back to the script's default, "Redline <version>".
+          scripts/release.sh "$VERSION" ${NOTES_FILE:+"$NOTES_FILE"}
+
+      - name: Remove the keychain and the keys
+        if: always()
+        run: |
+          security delete-keychain "$RELEASE_KEYCHAIN" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/sparkle_key.txt" "$RUNNER_TEMP/notes.md"

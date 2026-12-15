@@ -36,3 +36,31 @@ Sparkle's signing tools and options vary by release. Refer to the bundled
 `generate_appcast --help` and the [Sparkle publishing guide](https://sparkle-project.org/documentation/publishing/)
 when generating a feed. Keep a secure backup of the private key so future updates
 remain verifiable.
+
+## Releasing from GitHub Actions
+
+`.github/workflows/release.yml` runs `scripts/release.sh` on a macOS runner, so a
+release needs no Mac of yours.
+
+One-time setup: run `scripts/setup-release-ci.sh` on the Mac that holds the Sparkle
+key and the signing certificate. It sets the repository secrets `SPARKLE_ED_KEY`,
+`MAC_CERT_P12`, `MAC_CERT_PASSWORD` and `KEYCHAIN_PASSWORD`. Re-run it when the
+certificate is renewed (Apple Development certificates last a year).
+
+Each release: **Actions ▸ Release ▸ Run workflow**, or
+
+```sh
+gh workflow run release.yml -f version=0.3.2 -f title="Redline 0.3.2" \
+  -f description="$(cat notes/0.3.2.md)"
+```
+
+- `version` must be newer than the last release. `title` defaults to
+  `Redline <version>`. `description` is the release description (Markdown); in the
+  web form write `\n` for a new line; empty means the commits since the last release.
+- `dry_run` builds, signs and verifies everything but commits, tags and publishes
+  nothing. Use it to check the setup, e.g. after a certificate renewal.
+- The release is published at the end, with its assets, not first: the app's feed is
+  the `appcast.xml` of the *latest* release, so a release without it would break
+  updates until the assets arrived.
+- The workflow commits "Prepare Redline <version> release" to `main` and tags it,
+  so `main` must accept pushes from `GITHUB_TOKEN`.

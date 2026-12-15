@@ -1666,3 +1666,23 @@ Remaining costs:
   biggest remaining per-row scroll cost; a flat tinted capsule would be cheaper.
 - ContractKit tests pass; app Debug build succeeds. Not yet checked by
   scrolling a large sidebar in the GUI or by leaving the app running overnight.
+
+### CI release workflow
+
+- User: a GitHub Action that creates the Sparkle release, started with a title and
+  a description.
+- `.github/workflows/release.yml` (manual `workflow_dispatch`: version, title,
+  description, dry run) runs `scripts/release.sh` on `macos-26`. It imports the
+  signing certificate into a temporary keychain, writes the Sparkle key to a file,
+  and always removes both at the end.
+- `scripts/release.sh`: `RELEASE_TITLE` (release title), `SPARKLE_KEY_FILE`
+  (`--ed-key-file` for `generate_appcast` and `sign_update`, instead of the
+  Keychain prompts), `RELEASE_SIGN_IDENTITY` (manual signing with that identity),
+  `RELEASE_DRY_RUN=1` (stop before commit/tag/push/release). Without them it works
+  as before.
+- `scripts/setup-release-ci.sh` sets the four repository secrets from the Mac that
+  holds the Sparkle key and the certificate.
+- The release is published last, with its assets: the app's feed is the latest
+  release's `appcast.xml`.
+- Checked: shell syntax, workflow YAML, bash 3.2 idioms. A dry run on the runner is
+  the real check (Xcode version on the image, signing with the imported identity).

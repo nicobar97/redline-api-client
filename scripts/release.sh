@@ -4,6 +4,13 @@ set -Eeuo pipefail
 usage() {
   echo "Usage: scripts/release.sh VERSION [release-notes.md]" >&2
   echo "Example: scripts/release.sh 0.0.5 notes/0.0.5.md" >&2
+  echo >&2
+  echo "Environment (all optional; the release workflow sets them):" >&2
+  echo "  RELEASE_TITLE         GitHub release title (default: \"Redline VERSION\")" >&2
+  echo "  SPARKLE_KEY_FILE      Sparkle EdDSA private key file, instead of the login Keychain" >&2
+  echo "  RELEASE_SIGN_IDENTITY Code-signing identity (name or SHA-1) for a headless build" >&2
+  echo "  RELEASE_DRY_RUN=1     Build, sign and verify everything, then stop: no commit," >&2
+  echo "                        tag, push or release" >&2
   exit 2
 }
 
@@ -17,6 +24,23 @@ cd "$ROOT"
 PROJECT="Redline.xcodeproj/project.pbxproj"
 DIST="$ROOT/dist"
 TAG="v$VERSION"
+RELEASE_TITLE="${RELEASE_TITLE:-Redline $VERSION}"
+DRY_RUN="${RELEASE_DRY_RUN:-0}"
+# Sparkle tools read the update key from the login Keychain unless a key file is
+# given (CI has no Keychain with it). An empty array is expanded with the
+# ${arr[@]+"${arr[@]}"} idiom: macOS ships bash 3.2, where "${arr[@]}" fails
+# under `set -u` when the array is empty.
+KEY_ARGS=()
+if [[ -n "${SPARKLE_KEY_FILE:-}" ]]; then
+  [[ -s "$SPARKLE_KEY_FILE" ]] || { echo "SPARKLE_KEY_FILE is empty or missing." >&2; exit 1; }
+  KEY_ARGS=(--ed-key-file "$SPARKLE_KEY_FILE")
+fi
+# A named identity overrides the project's automatic signing (CI: the certificate
+# imported into a temporary keychain). Unset: the project's settings apply.
+SIGN_ARGS=()
+if [[ -n "${RELEASE_SIGN_IDENTITY:-}" ]]; then
+  SIGN_ARGS=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=$RELEASE_SIGN_IDENTITY")
+fi
 BRANCH="$(git branch --show-current)"
 [[ "$BRANCH" == "main" ]] || { echo "Release from main (current branch: $BRANCH)." >&2; exit 1; }
 [[ -z "$(git status --porcelain)" ]] || { echo "Commit or stash workspace changes before releasing." >&2; exit 1; }
@@ -130,7 +154,8 @@ xcodebuild -resolvePackageDependencies -project Redline.xcodeproj -scheme Redlin
 # release (0.1.6) instead of installing one that can't launch.
 xcodebuild -project Redline.xcodeproj -scheme Redline -configuration Release \
   -destination 'generic/platform=macOS' -derivedDataPath "$WORK/DerivedData" \
-  ARCHS=arm64 ONLY_ACTIVE_ARCH=NO DEPLOYMENT_POSTPROCESSING=YES STRIP_INSTALLED_PRODUCT=YES build
+  ARCHS=arm64 ONLY_ACTIVE_ARCH=NO DEPLOYMENT_POSTPROCESSING=YES STRIP_INSTALLED_PRODUCT=YES \
+  ${SIGN_ARGS[@]+"${SIGN_ARGS[@]}"} build
 APP="$WORK/DerivedData/Build/Products/Release/Redline.app"
 codesign --verify --deep --strict "$APP"
 [[ "$(lipo -archs "$APP/Contents/MacOS/Redline")" == "arm64" ]] || {
@@ -149,9 +174,13 @@ SPARKLE_BIN="$WORK/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin"
 [[ -x "$SPARKLE_BIN/generate_appcast" && -x "$SPARKLE_BIN/sign_update" ]] || {
   echo "Sparkle signing tools were not found in DerivedData." >&2; exit 1;
 }
-echo "Generating Sparkle updates. macOS may ask you to allow generate_appcast and sign_update to use the update key; approve each prompt once. The script waits while those prompts are open."
+if [[ ${#KEY_ARGS[@]} -eq 0 ]]; then
+  echo "Generating Sparkle updates. macOS may ask you to allow generate_appcast and sign_update to use the update key; approve each prompt once. The script waits while those prompts are open."
+else
+  echo "Generating Sparkle updates with the key file."
+fi
 PREFIX="https://github.com/$REPO/releases/download/$TAG/"
-"$SPARKLE_BIN/generate_appcast" --download-url-prefix "$PREFIX" \
+"$SPARKLE_BIN/generate_appcast" ${KEY_ARGS[@]+"${KEY_ARGS[@]}"} --download-url-prefix "$PREFIX" \
   --release-notes-url-prefix "$PREFIX" "$WORK"
 
 # Sparkle applies the new release prefix to historical entries too. Pin every
@@ -190,8 +219,14 @@ for item in root.iter('item'):
             enclosure.set('url', f'{base}/{tag}/{Path(url).name}')
 tree.write(path, encoding='utf-8', xml_declaration=True)
 PY
-"$SPARKLE_BIN/sign_update" "$WORK/appcast.xml"
+"$SPARKLE_BIN/sign_update" ${KEY_ARGS[@]+"${KEY_ARGS[@]}"} "$WORK/appcast.xml"
 xmllint --noout "$WORK/appcast.xml"
+
+if [[ "$DRY_RUN" == "1" ]]; then
+  git restore -- "$PROJECT"
+  echo "Dry run: built, signed and verified Redline $VERSION (build $BUILD_NUMBER). Nothing was committed, tagged, pushed or published."
+  exit 0
+fi
 
 git diff --check
 git add "$PROJECT"
@@ -203,6 +238,6 @@ git push origin main "$TAG"
 shopt -s nullglob
 ASSETS=("$DMG" "$WORK/appcast.xml" "$WORK/Redline-$VERSION.md" "$WORK"/Redline"$BUILD_NUMBER"-*.delta)
 ((${#ASSETS[@]} >= 4)) || { echo "Sparkle did not produce the expected delta assets." >&2; exit 1; }
-gh release create "$TAG" "${ASSETS[@]}" --title "Redline $VERSION" \
+gh release create "$TAG" "${ASSETS[@]}" --title "$RELEASE_TITLE" \
   --notes-file "$WORK/github-notes.md"
 echo "Published: https://github.com/$REPO/releases/tag/$TAG"
