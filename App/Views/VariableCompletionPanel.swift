@@ -130,10 +130,16 @@ final class CompletionPanel {
         hideNow()
     }
 
+    /// Also runs when the panel is already hidden: `hidesOnDeactivate` hides it
+    /// when the app goes to the background, and an early return here left the key
+    /// and mouse monitors installed (filtering every event) and the panel attached
+    /// to its parent window.
     private func hideNow() {
-        guard let panel, panel.isVisible else { return }
-        parent?.removeChildWindow(panel)
-        panel.orderOut(nil)
+        guard let panel else { return }
+        if panel.isVisible || parent != nil {
+            parent?.removeChildWindow(panel)
+            panel.orderOut(nil)
+        }
         parent = nil
         owner = nil
         removeMonitors()

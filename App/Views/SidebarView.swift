@@ -334,12 +334,18 @@ private extension View {
 /// and re-running its drag, drop and menu modifiers.
 private struct SidebarRows: View {
     @Environment(AppModel.self) private var model
+    /// Read once here for every row's selection bubble: each bubble used to hold
+    /// its own `@AppStorage` (a UserDefaults observer) and environment read, set up
+    /// again for every row the List realized while scrolling.
+    @AppStorage(PreferenceKey.motion) private var motion = MotionSpeed.standard.rawValue
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let searchText: String
 
     var body: some View {
         let rows = model.clientData.collections.sidebarRows(searchText: searchText,
                                                             isExpanded: model.isExpanded)
         let selected = selectedTag
+        let bubble = (MotionSpeed(rawValue: motion) ?? .standard).animation(reduceMotion: reduceMotion)
         ForEach(rows) { row in
             switch row.kind {
             case .collection(let collection):
@@ -348,12 +354,12 @@ private struct SidebarRows: View {
                                     hasRemote: model.source(withId: collection.sourceId)?.remoteURL != nil)
                     .equatable()
                     .sidebarRow(tag: SidebarTag.collection(collection.id),
-                                selected: selected == SidebarTag.collection(collection.id))
+                                selected: selected == SidebarTag.collection(collection.id), animation: bubble)
             case .folder(let id, let name, let count):
                 FolderRow(folderId: id, name: name, count: count, collectionId: row.collectionId,
                           depth: row.depth, isExpanded: row.isExpanded, descendants: row.descendants)
                     .equatable()
-                    .sidebarRow(tag: SidebarTag.folder(id), selected: selected == SidebarTag.folder(id))
+                    .sidebarRow(tag: SidebarTag.folder(id), selected: selected == SidebarTag.folder(id), animation: bubble)
             case .request(let ref):
                 let inOpenSource = ref.sourceId == model.selectedSourceId
                 let operation = inOpenSource ? model.operation(method: ref.method, path: ref.path) : nil
@@ -365,13 +371,13 @@ private struct SidebarRows: View {
                            status: inOpenSource
                                ? model.lastStatusByOperation["\(ref.method.uppercased()) \(ref.path)"] : nil)
                     .equatable()
-                    .sidebarRow(tag: ref.id, selected: selected == ref.id)
+                    .sidebarRow(tag: ref.id, selected: selected == ref.id, animation: bubble)
             case .draft(let draft):
                 let key = RequestKey.draft(draft.id)
                 DraftRow(draft: draft, collectionId: row.collectionId, parentFolderId: row.parentFolderId,
                          depth: row.depth, isDirty: model.isDirty(key),
                          status: model.lastStatusByOperation[key])
-                    .sidebarRow(tag: key, selected: selected == key)
+                    .sidebarRow(tag: key, selected: selected == key, animation: bubble)
             }
         }
     }
@@ -390,9 +396,9 @@ private extension View {
     /// row itself in `SidebarRows`, outside `.equatable()`: inside it the List
     /// doesn't see them (no bubble), and a selection change then re-renders only
     /// this modifier, not the row.
-    func sidebarRow(tag: String, selected: Bool) -> some View {
+    func sidebarRow(tag: String, selected: Bool, animation: Animation?) -> some View {
         self.tag(tag)
-            .listRowBackground(SelectionBubble(selected: selected))
+            .listRowBackground(SelectionBubble(selected: selected, animation: animation))
     }
 }
 
@@ -566,6 +572,8 @@ private struct CollectionIconTile: View {
 private struct SelectionBubble: View {
     @Environment(\.accent) private var accent
     let selected: Bool
+    /// The Animations speed, from `SidebarRows` (nil: off or Reduce Motion).
+    let animation: Animation?
 
     var body: some View {
         // A container that stays, so the bubble fades in on the newly selected row
@@ -586,7 +594,7 @@ private struct SelectionBubble: View {
                 .transition(.opacity)
             }
         }
-        .motion(value: selected)
+        .animation(animation, value: selected)
     }
 }
 
@@ -613,7 +621,17 @@ private struct NativeHighlightRemover: NSViewRepresentable {
             apply()
         }
 
+        /// The table found last time. Header updates call `apply` on every sidebar
+        /// render; while this view still sits in that table, the walk up the view
+        /// tree and the async hop are skipped.
+        private weak var table: NSTableView?
+
         func apply() {
+            if let table, isDescendant(of: table) {
+                if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
+                found(table)
+                return
+            }
             DispatchQueue.main.async { [weak self] in
                 var view = self?.superview
                 while let current = view, !(current is NSTableView) { view = current.superview }
@@ -621,6 +639,7 @@ private struct NativeHighlightRemover: NSViewRepresentable {
                 if table.selectionHighlightStyle != .none {
                     table.selectionHighlightStyle = .none
                 }
+                self?.table = table
                 self?.found(table)
             }
         }

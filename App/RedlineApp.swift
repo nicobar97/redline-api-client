@@ -46,6 +46,11 @@ struct RedlineApp: App {
 
 /// Menu-bar commands. They act on the model directly instead of broadcasting
 /// `NotificationCenter` events that only a mounted view could observe.
+///
+/// This body reads no model state: every item whose enabled state depends on the
+/// model is its own view below, so a change re-renders only that item. When the
+/// body read `activeURLConflict` (pending edits) and `isSyncing`, every keystroke
+/// in the editor and every poll rebuilt the whole main menu.
 private struct RedlineCommands: Commands {
     let model: AppModel
     @Binding var appearance: String
@@ -76,23 +81,14 @@ private struct RedlineCommands: Commands {
             Link("Redline on GitHub", destination: AppLinks.repository)
         }
         CommandMenu("Request") {
-            Button("Send") { model.sendCurrent() }
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(!model.canSendCurrent)
+            SendCommand(model: model)
             Button("New Request") { model.beginNewRequest(collectionId: model.selectedCollectionId) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
             Button("New Empty Request") { model.beginEmptyRequest() }
                 .keyboardShortcut("t", modifiers: .command)
-            Button("Save") { model.saveActiveRequest() }
-                .keyboardShortcut("s", modifiers: .command)
-                .disabled(!model.activeIsDirty || model.activeURLConflict)
+            SaveCommand(model: model)
             Divider()
-            Button("Close Tab") {
-                if let id = model.activeTabId { model.requestCloseTab(id) }
-            }
-            .disabled(model.activeTabId == nil)
-            Button("Close All Tabs") { model.requestCloseAll() }
-                .disabled(model.openTabs.isEmpty)
+            CloseTabCommands(model: model)
         }
         CommandGroup(replacing: .newItem) {
             Button("Add or Import…") { AddMenu.present(model) }
@@ -107,14 +103,58 @@ private struct RedlineCommands: Commands {
             Button("Import from URL…") { AddMenu.present(model) }
                 .keyboardShortcut("u", modifiers: [.command, .shift])
             Divider()
-            Button("Sync Remote Source") {
-                Task { await model.syncCurrentSource() }
-            }
-            .keyboardShortcut("r", modifiers: [.command, .shift])
-            .disabled(model.currentSource?.remoteURL == nil || model.isSyncing)
+            SyncCommand(model: model)
             Divider()
-            ExportMenu(model: model, sourceId: model.currentSource?.id)
+            ExportCommand(model: model)
         }
+    }
+}
+
+private struct SendCommand: View {
+    let model: AppModel
+    var body: some View {
+        Button("Send") { model.sendCurrent() }
+            .keyboardShortcut(.return, modifiers: .command)
+            .disabled(!model.canSendCurrent)
+    }
+}
+
+private struct SaveCommand: View {
+    let model: AppModel
+    var body: some View {
+        Button("Save") { model.saveActiveRequest() }
+            .keyboardShortcut("s", modifiers: .command)
+            .disabled(!model.activeIsDirty || model.activeURLConflict)
+    }
+}
+
+private struct CloseTabCommands: View {
+    let model: AppModel
+    var body: some View {
+        Button("Close Tab") {
+            if let id = model.activeTabId { model.requestCloseTab(id) }
+        }
+        .disabled(model.activeTabId == nil)
+        Button("Close All Tabs") { model.requestCloseAll() }
+            .disabled(model.openTabs.isEmpty)
+    }
+}
+
+private struct SyncCommand: View {
+    let model: AppModel
+    var body: some View {
+        Button("Sync Remote Source") {
+            Task { await model.syncCurrentSource() }
+        }
+        .keyboardShortcut("r", modifiers: [.command, .shift])
+        .disabled(model.currentSource?.remoteURL == nil || model.isSyncing)
+    }
+}
+
+private struct ExportCommand: View {
+    let model: AppModel
+    var body: some View {
+        ExportMenu(model: model, sourceId: model.currentSource?.id)
     }
 }
 

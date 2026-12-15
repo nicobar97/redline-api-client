@@ -117,12 +117,25 @@ public final class RemoteFetcher: NSObject, URLSessionTaskDelegate {
         // Resolve and check every address (getaddrinfo). Note: this narrows, but does
         // not fully eliminate, DNS-rebinding races; a production build should pin the
         // validated address for the connection.
+        // getaddrinfo blocks, for seconds when DNS is unreachable (offline, off VPN):
+        // run it on a plain dispatch thread, never on a Swift concurrency thread.
+        let resolved: Result<Void, Error> = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                continuation.resume(returning: Result { try Self.checkResolvedAddresses(of: host) })
+            }
+        }
+        try resolved.get()
+    }
+
+    /// Resolves `host` and throws `blockedAddress` for any private/internal address.
+    /// An unresolvable host passes: the transport then fails naturally.
+    private static func checkResolvedAddresses(of host: String) throws {
         var hints = addrinfo()
         hints.ai_family = AF_UNSPEC
         hints.ai_socktype = SOCK_STREAM
         var result: UnsafeMutablePointer<addrinfo>?
         let status = getaddrinfo(host, nil, &hints, &result)
-        guard status == 0, let list = result else { return } // unresolvable: let transport fail naturally
+        guard status == 0, let list = result else { return }
         defer { freeaddrinfo(list) }
         var cursor: UnsafeMutablePointer<addrinfo>? = list
         while let info = cursor {

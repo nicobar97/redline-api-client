@@ -1624,3 +1624,45 @@ Remaining costs:
   (scratchpad shots tool, `SHOW` mode, file list rebuilt from App/). They
   show the 0.3 response panel and the Markdown descriptions. Resized to
   1600 px; the hero image's alt text names PokéAPI.
+
+## 2026-12-16
+
+### Smoothness and long-running responsiveness pass
+
+- User: the sidebar doesn't scroll smoothly, and the app turns sluggish after a
+  day in the background. Constraint: no UI/UX change; internals only.
+- Evidence: the installed app had run for 22 h. Both polled collections point at
+  an internal host, and their `lastPolledAt` was stuck at the previous afternoon.
+  Every poll failed (off VPN), and `lastPolledAt` only moves on success, so each
+  60 s tick retried both. Every retry also parsed the old snapshot on the main
+  actor before fetching: a release-build bench timed the 474 KB YAML at about
+  93 ms. That stall ran once a minute, all day. RSS was a normal 129 MB, so this
+  is recurring main-thread work, not a memory leak. The hardened build can't be
+  attached to for heap/sample.
+- Polling (`AppModel+Sync`): an in-memory `pollAttemptAt` per collection. A due
+  check takes the later of success and attempt, so a failing remote waits a full
+  interval; nothing extra is written to `workspace.json`. The old snapshot is
+  parsed only when a fetch brings new content. The new one goes through the
+  snapshot cache, and `refreshEffective` reuses it. A repeated identical
+  background failure no longer re-assigns `statusMessage`.
+- Snapshot cache keeps only current snapshots: history stays on disk, not as
+  parsed trees in memory.
+- `RemoteFetcher`: the SSRF `getaddrinfo` check (blocking, slow when DNS is
+  unreachable) runs on a dispatch queue, not a Swift concurrency thread.
+- Main menu: `RedlineCommands` no longer reads model state in its body. Send,
+  Save, Close Tab(s), Sync and Export are small views, so a keystroke (Save reads
+  `activeURLConflict` → pending edits) or a poll (`isSyncing`) re-renders one
+  item, not the whole menu bar.
+- Sidebar: `SidebarRows` reads the Animations preference once and hands the
+  animation to each row's `SelectionBubble`. Before, every realized row created
+  its own `@AppStorage` observer plus an environment read while scrolling.
+  `NativeHighlightRemover` skips the superview walk and async hop once its table
+  is known.
+- `CompletionPanel.hideNow` also cleans up when `hidesOnDeactivate` already hid
+  the panel. Before, it left its key and mouse event monitors installed and the
+  panel attached to the window.
+- Not changed (it would change the look): every request row's `MethodBubble`
+  and folder `CountBubble` is its own Liquid Glass effect. That is likely the
+  biggest remaining per-row scroll cost; a flat tinted capsule would be cheaper.
+- ContractKit tests pass; app Debug build succeeds. Not yet checked by
+  scrolling a large sidebar in the GUI or by leaving the app running overnight.

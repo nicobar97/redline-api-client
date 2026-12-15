@@ -119,6 +119,11 @@ final class AppModel {
 
     @ObservationIgnored var executionTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored var pollTask: Task<Void, Never>?
+    /// When each collection was last polled, whatever the outcome. `lastPolledAt`
+    /// only moves on a successful fetch, so an unreachable remote (offline, off
+    /// VPN) used to be retried on every one-minute tick, all day long. In memory
+    /// only: a failed attempt must not rewrite the workspace file.
+    @ObservationIgnored var pollAttemptAt: [String: Date] = [:]
     /// Parsed source snapshots keyed by "<sourceId>@<hash>". Snapshots are
     /// immutable, so entries never go stale; they are dropped with their source.
     @ObservationIgnored var snapshotCache: [String: JSONValue] = [:]
@@ -269,16 +274,23 @@ final class AppModel {
     /// The current snapshot of a source, parsed once and cached.
     func snapshotValue(sourceId: String) -> JSONValue? {
         guard let hash = source(withId: sourceId)?.currentSnapshot else { return nil }
+        return try? cachedSnapshotValue(sourceId: sourceId, hash: hash)
+    }
+
+    /// One snapshot of a source, parsed once and cached (snapshots are immutable).
+    func cachedSnapshotValue(sourceId: String, hash: String) throws -> JSONValue {
         let key = "\(sourceId)@\(hash)"
         if let cached = snapshotCache[key] { return cached }
-        guard let value = try? store.sources.snapshotValue(sourceId: sourceId, hash: hash) else { return nil }
+        let value = try store.sources.snapshotValue(sourceId: sourceId, hash: hash)
         snapshotCache[key] = value
         return value
     }
 
     func reloadSources() {
         sources = (try? store.sources.listSources()) ?? []
-        let live = Set(sources.flatMap { source in source.snapshots.map { "\(source.id)@\($0.hash)" } })
+        // Only current snapshots stay parsed: history is kept on disk forever, and
+        // holding every superseded tree in memory grew with each remote update.
+        let live = Set(sources.map { "\($0.id)@\($0.currentSnapshot)" })
         snapshotCache = snapshotCache.filter { live.contains($0.key) }
     }
 

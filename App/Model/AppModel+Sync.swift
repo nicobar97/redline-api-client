@@ -41,9 +41,9 @@ extension AppModel {
         guard !isSyncing else { return }
         isSyncing = true
         defer { isSyncing = false }
+        pollAttemptAt[collectionId] = Date()
         do {
             let oldInfo = try store.sources.currentSnapshotInfo(source.id)
-            let oldSource = try store.sources.snapshotValue(sourceId: source.id, hash: oldInfo.hash)
             let result = try await remoteFetcher.fetch(urlString: urlString, etag: oldInfo.etag,
                                                        lastModified: oldInfo.lastModified)
             updateCollection(collectionId) { $0.lastPolledAt = Date() }
@@ -59,7 +59,11 @@ extension AppModel {
                     if interactive { statusMessage = "\(collection.name): remote content identical to current snapshot" }
                     return
                 }
-                let newSource = try store.sources.snapshotValue(sourceId: source.id, hash: snapshot.hash)
+                // Parsed only now that the content really changed (it used to parse the
+                // old snapshot on the main actor before every fetch, even a failing one).
+                // The new tree is cached: `refreshEffective` reuses it.
+                let oldSource = try store.sources.snapshotValue(sourceId: source.id, hash: oldInfo.hash)
+                let newSource = try cachedSnapshotValue(sourceId: source.id, hash: snapshot.hash)
                 let sourceOverlay = collectionId == selectedCollectionId
                     ? overlay
                     : ((try? store.loadOverlay(sourceId: source.id)) ?? .emptyCustomizations)
@@ -77,7 +81,8 @@ extension AppModel {
             if interactive {
                 errorMessage = "Sync failed: \(error)"
             } else {
-                statusMessage = "Polling \(collection.name) failed: \(error)"
+                let message = "Polling \(collection.name) failed: \(error)"
+                if statusMessage != message { statusMessage = message }
             }
         }
     }
@@ -94,7 +99,9 @@ extension AppModel {
         for collection in clientData.collections {
             guard let interval = collection.pollIntervalMinutes, interval > 0,
                   collection.sourceId != nil else { continue }
-            let last = collection.lastPolledAt ?? .distantPast
+            // The later of the last success and the last attempt: a failing remote
+            // waits a full interval too, instead of being retried every tick.
+            let last = max(collection.lastPolledAt ?? .distantPast, pollAttemptAt[collection.id] ?? .distantPast)
             if now.timeIntervalSince(last) >= Double(interval * 60) {
                 await syncCollection(collection.id, interactive: false)
             }
