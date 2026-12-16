@@ -20,7 +20,7 @@ final class TabPreviewPanel {
 
     /// Moving straight from one previewed tab to the next shows the next at once,
     /// as tooltips do.
-    var isWarm: Bool { owner != nil || Date().timeIntervalSince(hiddenAt) < 0.4 }
+    var isWarm: Bool { (owner != nil && panel?.isVisible == true) || Date().timeIntervalSince(hiddenAt) < 0.4 }
 
     /// Shows `content` under `anchor` (a rect in screen coordinates) in `window`.
     /// A fresh card fades in while sliding 4 pt down from the tab; a card already

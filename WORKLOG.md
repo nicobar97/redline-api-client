@@ -1848,3 +1848,16 @@ Remaining costs:
   variable `RELEASE_RUNNER` set from `macos-15` to `macos-26` (it was the capacity
   workaround for 0.3.2). The workflow comment says `macos-15` is only a stopgap.
 - Release is planned as 0.4.0 (not 0.3.3): macOS 26 minimum is a breaking change.
+
+### Tab preview: no longer lost or stuck after tab changes
+
+- User: the tab hover preview sometimes doesn't appear if the pointer rests, or goes wrong.
+- Causes (from the code; not reproduced in the GUI): a tab-list change set `hovering = false`
+  on every chip while the pointer was still on one, and `onHover` doesn't re-fire, so no
+  preview until the pointer left and re-entered; same after the window became key again.
+  A lost exit event could also leave `hovering` stuck on. `isWarm` trusted a stale `owner`
+  after the system hid the panel on app deactivate.
+- Fix: a tab-list change or window becoming key re-derives `hovering` from
+  `NSEvent.mouseLocation` vs the chip's screen rect (after 350 ms for the slide); the card
+  is only shown if the pointer is inside the chip; `isWarm` also needs the panel visible.
+- Build only; not watched running.

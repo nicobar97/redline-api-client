@@ -70,6 +70,16 @@ private struct TabChip: View {
     /// clicking through tabs never brings one up.
     @State private var clicked = false
     @State private var anchor = ScreenAnchor()
+    /// Set when the tab list changes or the window becomes key again: `onHover`
+    /// doesn't re-fire then, so the hover state is re-derived from the pointer.
+    @State private var recheck = false
+    @State private var epoch = 0
+
+    private struct HoverKey: Equatable { var hovering: Bool; var epoch: Int }
+
+    private var pointerInside: Bool {
+        anchor.screenRect?.contains(NSEvent.mouseLocation) ?? false
+    }
 
     private var isActive: Bool { model.activeTabId == tab.id }
     /// Operation tabs with unsaved Overlay edits count too (previously only drafts did).
@@ -131,18 +141,32 @@ private struct TabChip: View {
             hovering = inside
             if !inside { clicked = false; hidePreview() }
         }
-        .task(id: hovering) {
+        .task(id: HoverKey(hovering: hovering, epoch: epoch)) {
+            if recheck {
+                recheck = false
+                // Let the tabs finish sliding, then trust the pointer, not onHover.
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled else { return }
+                if pointerInside != hovering { hovering = pointerInside; return }
+            }
             guard hovering, previewEnabled, !clicked else { return }
             if !TabPreviewPanel.shared.isWarm {
                 try? await Task.sleep(for: .milliseconds(TabPreviewDelay(rawValue: previewDelay)?.rawValue
                                                          ?? TabPreviewDelay.standard.rawValue))
             }
             guard !Task.isCancelled, hovering, previewEnabled, !clicked else { return }
+            // A lost exit event leaves `hovering` stuck on: never show for a pointer elsewhere.
+            guard pointerInside else { hovering = false; return }
             showPreview()
         }
         .onChange(of: previewEnabled) { _, on in if !on { hidePreview() } }
         // Dragging reorders the tabs: the card would hang over the moving chips.
-        .onChange(of: model.openTabs.map(\.id)) { _, _ in hidePreview(); hovering = false }
+        // `hovering` stays as is (the pointer may still be on this tab); it is re-checked.
+        .onChange(of: model.openTabs.map(\.id)) { _, _ in hidePreview(); recheck = true; epoch += 1 }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            guard (note.object as? NSWindow) === anchor.view?.window else { return }
+            recheck = true; epoch += 1
+        }
         .onDisappear { hidePreview() }
         .contextMenu {
             Button("Close") { model.requestCloseTab(tab.id) }
