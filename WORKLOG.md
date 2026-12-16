@@ -1790,3 +1790,18 @@ Remaining costs:
   (no cheap per-collection source for them yet; diagnostics are computed for the open
   collection only). The name truncates first when the sidebar is narrow.
 - Build only; not looked at in the running app.
+
+### Expand/collapse chevron: glass bubble, double-click bug, responsiveness
+
+- User: the collection expand chevron was a bit buggy; make it a glass bubble and more
+  responsive.
+- Bug found: the double-click-to-toggle gesture covered the whole row including the
+  chevron, so two quick clicks on the chevron toggled three times (end state wrong).
+  The gesture now sits on the rest of the row (collections and folders).
+- `DisclosureChevron` is a Liquid Glass circle (18 pt on collections, 16 on folders, with
+  a slightly larger hit area), white on a selected row. It rotates with its own animation,
+  so it reacts at once.
+- `toggleExpansion` skips the row insert/remove animation above 60 descendants (it
+  stalled the click on big collections); the rows appear at once, the chevron still turns.
+- The user's exact "bug" wasn't described; this fixes the one found in the code. Build
+  only, not looked at in the app.

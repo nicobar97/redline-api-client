@@ -288,22 +288,30 @@ private enum SidebarTag {
     }
 }
 
-/// Chevron that toggles a sidebar node's expansion.
+/// Liquid Glass bubble with a chevron that toggles a sidebar node's expansion.
+/// The chevron turns on its own animation, so it answers the click at once even
+/// when the rows below open without one (see `toggleExpansion`). White on a
+/// selected row.
 private struct DisclosureChevron: View {
     let isExpanded: Bool
     let size: CGFloat
     let label: String
     let toggle: () -> Void
+    @Environment(\.backgroundProminence) private var prominence
 
     var body: some View {
-        Button {
-            toggle()
-        } label: {
+        Button(action: toggle) {
             Image(systemName: "chevron.right")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .font(.system(size: size * 0.5, weight: .bold))
+                .foregroundStyle(prominence == .increased ? Color.white : Color.secondary)
                 .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                .animation(MotionSpeed.current.animation(reduceMotion: MotionSpeed.systemReducesMotion),
+                           value: isExpanded)
                 .frame(width: size, height: size)
+                .glassEffect(.regular.interactive(), in: .circle)
+                // A little more to hit than the bubble itself.
+                .padding(2)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(isExpanded ? "Collapse \(label)" : "Expand \(label)")
@@ -421,7 +429,9 @@ private extension View {
 /// Opens or closes a collection or folder, animated at the Animations speed
 /// (chevron, double-click and the rows alike).
 private func toggleExpansion(descendants: Int, _ toggle: () -> Void) {
-    withMotion(toggle)
+    // Animating the insertion or removal of hundreds of rows stalls the click; the
+    // chevron animates by itself and the rows just appear.
+    if descendants > 60 { toggle() } else { withMotion(toggle) }
 }
 
 /// A collection's header row.
@@ -441,36 +451,41 @@ private struct CollectionHeaderRow: View, Equatable {
 
     var body: some View {
         HStack(spacing: DS.space2) {
-            DisclosureChevron(isExpanded: isExpanded, size: 12, label: collection.name) { toggle() }
-            CollectionIconTile()
-            Text(collection.name).fontWeight(.medium).lineLimit(1)
-            Spacer(minLength: DS.space1)
-            GlassGroup(spacing: 4) {
-                HStack(spacing: 4) {
-                    if hasRemote {
-                        GlassBadge(symbol: "antenna.radiowaves.left.and.right", tint: .blue)
-                            .help("Remote OpenAPI source: syncable")
+            DisclosureChevron(isExpanded: isExpanded, size: 18, label: collection.name) { toggle() }
+            HStack(spacing: DS.space2) {
+                CollectionIconTile()
+                Text(collection.name).fontWeight(.medium).lineLimit(1)
+                Spacer(minLength: DS.space1)
+                GlassGroup(spacing: 4) {
+                    HStack(spacing: 4) {
+                        if hasRemote {
+                            GlassBadge(symbol: "antenna.radiowaves.left.and.right", tint: .blue)
+                                .help("Remote OpenAPI source: syncable")
+                        }
+                        if let minutes = collection.pollIntervalMinutes {
+                            GlassBadge(symbol: "arrow.triangle.2.circlepath", text: Self.intervalLabel(minutes),
+                                       tint: .green)
+                                .help("Auto-sync every \(minutes) min")
+                        }
+                        if !collection.secretVariableNames.isEmpty {
+                            GlassBadge(symbol: "lock.fill", tint: .orange)
+                                .help("\(collection.secretVariableNames.count) secret variable(s) in the Keychain")
+                        }
+                        if !collection.variables.isEmpty {
+                            GlassBadge(symbol: "curlybraces", text: "\(collection.variables.count)", tint: .purple)
+                                .help("\(collection.variables.count) collection variable(s)")
+                        }
+                        if requests > 0 { CountBubble(count: requests) }
                     }
-                    if let minutes = collection.pollIntervalMinutes {
-                        GlassBadge(symbol: "arrow.triangle.2.circlepath", text: Self.intervalLabel(minutes),
-                                   tint: .green)
-                            .help("Auto-sync every \(minutes) min")
-                    }
-                    if !collection.secretVariableNames.isEmpty {
-                        GlassBadge(symbol: "lock.fill", tint: .orange)
-                            .help("\(collection.secretVariableNames.count) secret variable(s) in the Keychain")
-                    }
-                    if !collection.variables.isEmpty {
-                        GlassBadge(symbol: "curlybraces", text: "\(collection.variables.count)", tint: .purple)
-                            .help("\(collection.variables.count) collection variable(s)")
-                    }
-                    if requests > 0 { CountBubble(count: requests) }
                 }
             }
+            // Double-click toggles, but not on the chevron (its two clicks would
+            // toggle three times).
+            .contentShape(Rectangle())
+            .toggleExpansionOnDoubleClick { toggle() }
         }
         .padding(.vertical, DS.space1)
         .contentShape(Rectangle())
-        .toggleExpansionOnDoubleClick { toggle() }
         .accessibilityLabel("Collection \(collection.name), \(requests) requests")
         .sidebarDropTarget(collectionId: collection.id, folderId: nil)
         .contextMenu { contextMenu }
@@ -548,16 +563,19 @@ private struct FolderRow: View, Equatable {
 
     var body: some View {
         HStack(spacing: DS.space2) {
-            DisclosureChevron(isExpanded: isExpanded, size: 10, label: name) { toggle() }
-            Image(systemName: "folder").foregroundStyle(.secondary).font(.caption)
-            Text(name).font(.callout).lineLimit(1)
-            Spacer()
-            CountBubble(count: count)
+            DisclosureChevron(isExpanded: isExpanded, size: 16, label: name) { toggle() }
+            HStack(spacing: DS.space2) {
+                Image(systemName: "folder").foregroundStyle(.secondary).font(.caption)
+                Text(name).font(.callout).lineLimit(1)
+                Spacer()
+                CountBubble(count: count)
+            }
+            .contentShape(Rectangle())
+            .toggleExpansionOnDoubleClick { toggle() }
         }
         .padding(.vertical, 1)
         .padding(.leading, CGFloat(depth) * DS.space3)
         .contentShape(Rectangle())
-        .toggleExpansionOnDoubleClick { toggle() }
         .accessibilityLabel("Folder \(name)")
         .draggable(SidebarDragPayload(kind: .folder, collectionId: collectionId, itemId: folderId))
         .sidebarDropTarget(collectionId: collectionId, folderId: folderId)
