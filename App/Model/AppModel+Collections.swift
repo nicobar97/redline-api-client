@@ -186,6 +186,13 @@ extension AppModel {
         UserDefaults.standard.object(forKey: PreferenceKey.sidebarFollowsTab) as? Bool ?? true
     }
 
+    /// Whether the sidebar scrolls to a request that gains focus elsewhere. Off by
+    /// default: the sidebar stays where the user left it (the target button scrolls
+    /// on demand).
+    var sidebarAutoScroll: Bool {
+        UserDefaults.standard.bool(forKey: PreferenceKey.sidebarAutoScroll)
+    }
+
     /// The List tag of the current selection, as the sidebar reports it.
     var selectedSidebarTag: String? {
         if let draft = selectedDraftId { return RequestKey.draft(draft) }

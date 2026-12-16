@@ -1767,3 +1767,13 @@ Remaining costs:
   `.scale` transition, resizing an AppKit-backed `ProgressView` (and the glass next to
   it) on every frame. It now sits in a fixed 16x16 slot and only fades. Not caused by
   the sidebar changes; not verified in the running app (build only).
+
+### Sidebar auto-scroll is opt-in
+
+- User: with a target (reveal) button, the automatic scroll should be removable or a
+  setting, default off. Settings ▸ Appearance ▸ Sidebar now has "Scroll to the active
+  request automatically" (`PreferenceKey.sidebarAutoScroll`, default off) and "Open
+  folders of the active request" (the existing follow setting, default on, moved here
+  from the sidebar bar). The target button / ⇧⌘J still scrolls on demand, and opens the
+  folders above the request. Previously every selection change scrolled.
+- Not run in the app; build only.

@@ -106,7 +106,9 @@ private struct SidebarList: View {
                 // Focus from elsewhere (tab bar, breadcrumb, shortcut) opens the folders
                 // above the row first; a row clicked in the sidebar is already shown.
                 if searchText.isEmpty, model.sidebarFollowsTab { model.revealInSidebar(tag) }
-                guard let target = model.clientData.collections.sidebarScrollTarget(
+                // Scrolling on every focus change is opt-in (Settings ▸ Appearance ▸ Sidebar).
+                guard model.sidebarAutoScroll,
+                      let target = model.clientData.collections.sidebarScrollTarget(
                         for: tag, searchText: searchText, rows: model.sidebarRows(searchText: searchText),
                         isExpanded: model.isExpanded) else { return }
                 // After this update, so the table has every row the List now shows.
@@ -802,7 +804,6 @@ private struct StatusDot: View {
 /// no model state, so list updates never re-render it.
 private struct SidebarUtilityBar: View {
     @Environment(AppModel.self) private var model
-    @AppStorage(PreferenceKey.sidebarFollowsTab) private var follows = true
 
     var body: some View {
         HStack(spacing: DS.space1) {
@@ -813,15 +814,6 @@ private struct SidebarUtilityBar: View {
             }
             barButton("scope", "Reveal Active Request") { model.revealActiveInSidebar() }
             Spacer()
-            Toggle(isOn: $follows) {
-                Image(systemName: "link")
-            }
-            .toggleStyle(.button)
-            .buttonStyle(.borderless)
-            .controlSize(.small)
-            .help(follows ? "Following the active tab: it opens its folders (click to stop)"
-                          : "Not following the active tab (click to follow)")
-            .accessibilityLabel("Follow active tab")
         }
         .padding(.horizontal, DS.space3)
         .padding(.vertical, DS.space1)
