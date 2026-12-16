@@ -14,6 +14,7 @@
 # (default redline-mac). Works with bash 3.2 (the macOS default).
 
 set -euo pipefail
+GH_TOKEN_VALUE=""
 
 REPO="${REPO:-nicobar97/redline-api-client}"
 GH_ACCOUNT="${GH_ACCOUNT:-nicobar97}"
@@ -23,11 +24,27 @@ HOSTED_LABEL="macos-26"
 
 usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
-gh_token() {
-  gh auth token -u "$GH_ACCOUNT" 2>/dev/null || {
-    echo "No gh login for '$GH_ACCOUNT'. Run: gh auth login" >&2; exit 1; }
+# The token of GH_ACCOUNT, or a clear stop: a failing `$(...)` in a command prefix
+# (`GH_TOKEN="$(…)" gh …`) does not abort the script, so it is checked here, once.
+require_login() {
+  command -v gh >/dev/null || { echo "Install the GitHub CLI first: brew install gh" >&2; exit 1; }
+  GH_TOKEN_VALUE="$(gh auth token -u "$GH_ACCOUNT" 2>/dev/null || true)"
+  if [[ -z "$GH_TOKEN_VALUE" ]]; then
+    echo "gh has no login for '$GH_ACCOUNT' on this Mac. Logged in here:" >&2
+    gh auth status 2>&1 | grep -i "account" | sed 's/^/  /' >&2 || true
+    cat >&2 <<EOT
+
+Add it next to the existing one (answer "Yes" to "re-authenticate", then sign in as $GH_ACCOUNT
+in the browser, which must be logged in to GitHub as $GH_ACCOUNT):
+
+  gh auth login -h github.com -p https -w
+
+Then run this script again.
+EOT
+    exit 1
+  fi
 }
-ghx() { GH_TOKEN="$(gh_token)" gh "$@"; }
+ghx() { GH_TOKEN="$GH_TOKEN_VALUE" gh "$@"; }
 
 need_installed() {
   [[ -x "$RUNNER_DIR/run.sh" ]] || { echo "No runner in $RUNNER_DIR. Run: $0 install" >&2; exit 1; }
@@ -36,7 +53,6 @@ need_installed() {
 install_runner() {
   [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "arm64" ]] || {
     echo "This needs an Apple silicon Mac (the release is arm64-only)." >&2; exit 1; }
-  command -v gh >/dev/null || { echo "Install the GitHub CLI first: brew install gh" >&2; exit 1; }
   if [[ -f "$RUNNER_DIR/.runner" ]]; then
     echo "A runner is already registered in $RUNNER_DIR. Use '$0 start', or '$0 remove' first." >&2; exit 1
   fi
@@ -52,7 +68,7 @@ install_runner() {
   echo "Downloading actions runner $version…"
   mkdir -p "$RUNNER_DIR"
   curl -fsSL -o "$RUNNER_DIR/runner.tar.gz" \
-    "https://github.com/actions/runner/releases/download/v$version/actions-runner-osx-arm64-$version.tar.gz"
+    "https://github.com/actions/runner/releases/download/v${version}/actions-runner-osx-arm64-${version}.tar.gz"
   tar -xzf "$RUNNER_DIR/runner.tar.gz" -C "$RUNNER_DIR"
   rm -f "$RUNNER_DIR/runner.tar.gz"
 
@@ -72,7 +88,7 @@ EOF
 }
 
 case "${1:-}" in
-  install) install_runner ;;
+  install) require_login; install_runner ;;
   start)
     need_installed
     echo "Runner listening. Ctrl-C stops it."
@@ -85,14 +101,17 @@ case "${1:-}" in
     echo "Running in the background. Stop with: $0 remove (or ./svc.sh stop in $RUNNER_DIR)."
     ;;
   use)
+    require_login
     ghx variable set RELEASE_RUNNER --body "$RUNNER_LABEL" -R "$REPO"
     echo "RELEASE_RUNNER=$RUNNER_LABEL: the next release runs on this Mac (keep '$0 start' open)."
     ;;
   unuse)
+    require_login
     ghx variable set RELEASE_RUNNER --body "$HOSTED_LABEL" -R "$REPO"
     echo "RELEASE_RUNNER=$HOSTED_LABEL: the next release runs on GitHub's runner."
     ;;
   status)
+    require_login
     echo "Repository variable:"; ghx variable list -R "$REPO" | grep RELEASE_RUNNER || echo "  RELEASE_RUNNER not set"
     echo "Runners:"
     ghx api "repos/$REPO/actions/runners" -q '.runners[] | "  \(.name)  \(.status)  busy=\(.busy)  labels=\([.labels[].name]|join(","))"' \
@@ -100,6 +119,7 @@ case "${1:-}" in
     [[ -f "$RUNNER_DIR/.runner" ]] && echo "This Mac: registered in $RUNNER_DIR" || echo "This Mac: not registered"
     ;;
   remove)
+    require_login
     need_installed
     cd "$RUNNER_DIR"
     if ls "$HOME/Library/LaunchAgents" 2>/dev/null | grep -q '^actions.runner'; then
