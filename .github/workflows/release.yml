@@ -45,10 +45,12 @@ concurrency:
 
 jobs:
   release:
-    # Apple silicon runner: the release is arm64-only. macOS runners are sometimes
-    # short on capacity (the job fails with "not acquired by Runner of type hosted"):
-    # set the repository variable RELEASE_RUNNER (Settings ▸ Secrets and variables ▸
-    # Actions ▸ Variables) to macos-15, also arm64 with Xcode 26, and run again.
+    # Apple silicon runner on macOS 26, the app's minimum system: the release is
+    # arm64-only. macOS runners are sometimes short on capacity (the job fails with
+    # "not acquired by Runner of type hosted"): as a stopgap, set the repository
+    # variable RELEASE_RUNNER (Settings ▸ Secrets and variables ▸ Actions ▸ Variables)
+    # to macos-15 (arm64, Xcode 26 SDK: builds, but can't run the app), run again, and
+    # set it back to macos-26 afterwards.
     runs-on: ${{ vars.RELEASE_RUNNER || 'macos-26' }}
     timeout-minutes: 60
     env:

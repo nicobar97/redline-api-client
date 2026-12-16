@@ -1841,3 +1841,10 @@ Remaining costs:
   chosen accent; the colors cross-fade when another accent is picked and the chosen
   swatch scales up. Off / Reduce Motion: the same steps happen instantly.
 - Build only; not watched running.
+
+### Release runner: macos-26
+
+- The app now needs macOS 26, so the release job runs on `macos-26` again: repository
+  variable `RELEASE_RUNNER` set from `macos-15` to `macos-26` (it was the capacity
+  workaround for 0.3.2). The workflow comment says `macos-15` is only a stopgap.
+- Release is planned as 0.4.0 (not 0.3.3): macOS 26 minimum is a breaking change.
