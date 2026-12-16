@@ -127,10 +127,16 @@ struct OperationDetailView: View {
                       ? "Target belongs to another workspace-created request — open it instead"
                       : "Save edits to the OpenAPI Overlay (⌘S)")
             }
-            if model.isExecutingCurrent {
-                ProgressView().controlSize(.small)
-                    .transition(.scale.combined(with: .opacity))
+            // A fixed slot, faded: scaling the AppKit spinner resized it (and the glass
+            // beside it) every frame, which logged "glassEffect() tried to update
+            // multiple times per frame" and AppKit min/max length warnings.
+            ZStack {
+                if model.isExecutingCurrent {
+                    ProgressView().controlSize(.small)
+                        .transition(.opacity)
+                }
             }
+            .frame(width: 16, height: 16)
             CodeSnippetButton()
             editBar
             Button {

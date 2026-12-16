@@ -1758,3 +1758,12 @@ Remaining costs:
 - Not measured: no Instruments run yet (plan step 6). Still open from the plan: the
   large-workspace benchmark, per-row drag/drop/hover state (7b), `DraftRow` equatable
   (7c), fixed row heights (9) and tests for the tree helpers (no `App/` test target).
+
+### Send spinner: no scale transition
+
+- Console showed "glassEffect() tried to update multiple times per frame" and AppKit
+  "maximum length doesn't satisfy min <= max" for `AppKitProgressView` while a request
+  was sending. Cause: the toolbar spinner in `OperationDetailView` entered with a
+  `.scale` transition, resizing an AppKit-backed `ProgressView` (and the glass next to
+  it) on every frame. It now sits in a fixed 16x16 slot and only fades. Not caused by
+  the sidebar changes; not verified in the running app (build only).
