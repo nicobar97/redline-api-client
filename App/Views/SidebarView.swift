@@ -107,14 +107,16 @@ private struct SidebarList: View {
                 // above the row first; a row clicked in the sidebar is already shown.
                 if searchText.isEmpty, model.sidebarFollowsTab { model.revealInSidebar(tag) }
                 guard let target = model.clientData.collections.sidebarScrollTarget(
-                        for: tag, searchText: searchText, isExpanded: model.isExpanded) else { return }
+                        for: tag, searchText: searchText, rows: model.sidebarRows(searchText: searchText),
+                        isExpanded: model.isExpanded) else { return }
                 // After this update, so the table has every row the List now shows.
                 DispatchQueue.main.async { reveal(target, proxy: proxy, animated: true) }
             }
             .onChange(of: model.sidebarRevealTick) { _, _ in
                 guard let tag = model.selectedSidebarTag,
                       let target = model.clientData.collections.sidebarScrollTarget(
-                        for: tag, searchText: searchText, isExpanded: model.isExpanded) else { return }
+                        for: tag, searchText: searchText, rows: model.sidebarRows(searchText: searchText),
+                        isExpanded: model.isExpanded) else { return }
                 DispatchQueue.main.async { reveal(target, proxy: proxy, animated: true) }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { SidebarUtilityBar() }
@@ -190,7 +192,7 @@ private struct SidebarList: View {
     /// once the animation ends the position is checked again, in case rows that
     /// came into view changed height.
     private func reveal(_ target: String, proxy: ScrollViewProxy, animated: Bool) {
-        let rows = model.clientData.collections.sidebarRows(searchText: searchText, isExpanded: model.isExpanded)
+        let rows = model.sidebarRows(searchText: searchText)
         guard let index = rows.firstIndex(where: { $0.id == target }) else { return }
         // The table has the section header (and nothing else) before the rows.
         guard let tableView = table.view, let scrollView = tableView.enclosingScrollView,
@@ -355,8 +357,7 @@ private struct SidebarRows: View {
     let searchText: String
 
     var body: some View {
-        let rows = model.clientData.collections.sidebarRows(searchText: searchText,
-                                                            isExpanded: model.isExpanded)
+        let rows = model.sidebarRows(searchText: searchText)
         let selected = selectedTag
         let bubble = (MotionSpeed(rawValue: motion) ?? .standard).animation(reduceMotion: reduceMotion)
         ForEach(rows) { row in

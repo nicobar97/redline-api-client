@@ -166,6 +166,20 @@ extension AppModel {
         }
     }
 
+    /// The sidebar's flattened rows, rebuilt only when the collections, the
+    /// expansion or the filter changed. Still reads `clientData` and the expansion,
+    /// so a view calling this re-renders when they change.
+    func sidebarRows(searchText: String) -> [SidebarRow] {
+        _ = clientData.collections.count
+        _ = sidebarExpansion.count
+        if let cache = sidebarRowsCache, cache.revision == sidebarRowsRevision, cache.search == searchText {
+            return cache.rows
+        }
+        let rows = clientData.collections.sidebarRows(searchText: searchText, isExpanded: isExpanded)
+        sidebarRowsCache = (sidebarRowsRevision, searchText, rows)
+        return rows
+    }
+
     /// Whether focusing a request from elsewhere (tab bar, shortcut) opens the
     /// folders above it in the sidebar (Settings and the sidebar bar toggle it).
     var sidebarFollowsTab: Bool {

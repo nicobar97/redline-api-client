@@ -39,7 +39,7 @@ final class AppModel {
 
     // MARK: Selection
 
-    var clientData: ClientData
+    var clientData: ClientData { didSet { sidebarRowsRevision &+= 1 } }
     var selectedCollectionId: String?
     var selectedOperationId: String?
     var selectedDraftId: String? { didSet { if selectedDraftId != nil { selectedFolderId = nil } } }
@@ -106,7 +106,7 @@ final class AppModel {
     var isAddMenuPresented = false
     var pendingCreation: RequestCreation?
     var fixingAction: OverlayActionTarget?
-    var sidebarExpansion: [String: Bool] = [:] { didSet { scheduleTabSessionSave() } }
+    var sidebarExpansion: [String: Bool] = [:] { didSet { sidebarRowsRevision &+= 1; scheduleTabSessionSave() } }
     /// Bumped to make the sidebar scroll to the selection (Reveal Active Request).
     var sidebarRevealTick = 0
     // Sidebar dialogs live at model level, OUTSIDE List rows (presenting them from
@@ -118,6 +118,12 @@ final class AppModel {
     var uiRename: RenameTarget?
 
     // MARK: Internal bookkeeping (not observed)
+
+    /// Bumped when the collections or the sidebar's expansion change: the flattened
+    /// sidebar rows are rebuilt only then (see `sidebarRows`), not on every
+    /// selection, status or dirty-dot change.
+    @ObservationIgnored var sidebarRowsRevision = 0
+    @ObservationIgnored var sidebarRowsCache: (revision: Int, search: String, rows: [SidebarRow])?
 
     @ObservationIgnored var executionTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored var pollTask: Task<Void, Never>?

@@ -1747,3 +1747,14 @@ Remaining costs:
   version comes from the app's `LSMinimumSystemVersion`, so `generate_appcast` should
   keep macOS 15 users on their last working build; confirm on the next release.
 - Not measured yet: whether this alone helps scrolling (plan step 6 benchmark next).
+
+### Sidebar rows cached
+
+- The flattened rows (`sidebarRows`) were rebuilt for every body evaluation of the
+  list, so a selection click, a Send status or a dirty dot rebuilt thousands of rows
+  (plus up to 3 more rebuilds in the reveal/scroll path). `AppModel.sidebarRows(searchText:)`
+  now caches them, keyed by a revision bumped when `clientData` or `sidebarExpansion`
+  change, and the filter text. The reveal path reuses the same rows.
+- Not measured: no Instruments run yet (plan step 6). Still open from the plan: the
+  large-workspace benchmark, per-row drag/drop/hover state (7b), `DraftRow` equatable
+  (7c), fixed row heights (9) and tests for the tree helpers (no `App/` test target).

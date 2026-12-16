@@ -294,10 +294,11 @@ extension Array where Element == ClientData.Collection {
     /// The row to scroll to so the selection `tag` is in view: the row itself,
     /// or, when a collapsed collection or folder hides it, the nearest shown
     /// ancestor (the expansion state is not changed here). Nil when not in the tree.
-    func sidebarScrollTarget(for tag: String, searchText: String, isExpanded: (String) -> Bool) -> String? {
+    func sidebarScrollTarget(for tag: String, searchText: String, rows: [SidebarRow],
+                             isExpanded: (String) -> Bool) -> String? {
         guard let ancestors = sidebarAncestors(of: tag) else { return nil }
         // Hidden by the search filter: nothing to scroll to.
-        let shown = Set(sidebarRows(searchText: searchText, isExpanded: isExpanded).map(\.id))
+        let shown = Set(rows.lazy.map(\.id))
         if shown.contains(tag) { return tag }
         let searching = !searchText.isEmpty
         // The first closed container, outermost first, hides everything below it.
