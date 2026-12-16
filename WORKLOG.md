@@ -1704,3 +1704,12 @@ Remaining costs:
   already exist.
 - Manual run is kept for re-running a release that has no build, and for creating
   one when none exists.
+
+### Runner image as a repository variable
+
+- The first real run of the release workflow failed twice with "The job was not
+  acquired by Runner of type hosted … capacity constraints" on `macos-26` (queued
+  ~15 min each, no step started). `runs-on` now reads the repository variable
+  `RELEASE_RUNNER`, default `macos-26`; `macos-15` (arm64, Xcode 26.3 on the image)
+  is the fallback. A re-run uses the workflow file of the original run, so after a
+  change use Run workflow, not Re-run.
