@@ -444,18 +444,29 @@ private struct CollectionHeaderRow: View, Equatable {
             DisclosureChevron(isExpanded: isExpanded, size: 12, label: collection.name) { toggle() }
             CollectionIconTile()
             Text(collection.name).fontWeight(.medium).lineLimit(1)
-            if hasRemote {
-                Image(systemName: "antenna.radiowaves.left.and.right")
-                    .font(.caption2).foregroundStyle(.secondary)
-                    .help("Remote source — syncable")
+            Spacer(minLength: DS.space1)
+            GlassGroup(spacing: 4) {
+                HStack(spacing: 4) {
+                    if hasRemote {
+                        GlassBadge(symbol: "antenna.radiowaves.left.and.right", tint: .blue)
+                            .help("Remote OpenAPI source: syncable")
+                    }
+                    if let minutes = collection.pollIntervalMinutes {
+                        GlassBadge(symbol: "arrow.triangle.2.circlepath", text: Self.intervalLabel(minutes),
+                                   tint: .green)
+                            .help("Auto-sync every \(minutes) min")
+                    }
+                    if !collection.secretVariableNames.isEmpty {
+                        GlassBadge(symbol: "lock.fill", tint: .orange)
+                            .help("\(collection.secretVariableNames.count) secret variable(s) in the Keychain")
+                    }
+                    if !collection.variables.isEmpty {
+                        GlassBadge(symbol: "curlybraces", text: "\(collection.variables.count)", tint: .purple)
+                            .help("\(collection.variables.count) collection variable(s)")
+                    }
+                    if requests > 0 { CountBubble(count: requests) }
+                }
             }
-            if let minutes = collection.pollIntervalMinutes {
-                Image(systemName: "clock.arrow.2.circlepath")
-                    .font(.caption2).foregroundStyle(.secondary)
-                    .help("Polling every \(minutes) min")
-            }
-            Spacer()
-            if requests > 0 { CountBubble(count: requests) }
         }
         .padding(.vertical, DS.space1)
         .contentShape(Rectangle())
@@ -463,6 +474,11 @@ private struct CollectionHeaderRow: View, Equatable {
         .accessibilityLabel("Collection \(collection.name), \(requests) requests")
         .sidebarDropTarget(collectionId: collection.id, folderId: nil)
         .contextMenu { contextMenu }
+    }
+
+    /// "5m", "15m", "1h".
+    private static func intervalLabel(_ minutes: Int) -> String {
+        minutes % 60 == 0 ? "\(minutes / 60)h" : "\(minutes)m"
     }
 
     private func toggle() {

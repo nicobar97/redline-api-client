@@ -350,6 +350,28 @@ struct CountBubble: View {
     }
 }
 
+/// A small Liquid Glass badge: an SF Symbol and an optional short text, tinted
+/// (sidebar collection headers: remote source, auto-sync interval, variables...).
+/// White on a selected row, like `CountBubble`.
+struct GlassBadge: View {
+    let symbol: String
+    var text: String?
+    var tint: Color = .gray
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        let selected = prominence == .increased
+        HStack(spacing: 2) {
+            Image(systemName: symbol).font(.system(size: 9, weight: .semibold))
+            if let text { Text(text).font(.caption2.monospacedDigit()) }
+        }
+        .foregroundStyle(selected ? Color.white : tint)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 1)
+        .glassPill(selected ? Color.white : tint, opacity: selected ? 0.22 : 0.18)
+    }
+}
+
 struct MethodPill: View {
     let method: String
     var selectable = false

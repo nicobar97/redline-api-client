@@ -1777,3 +1777,16 @@ Remaining costs:
   from the sidebar bar). The target button / ⇧⌘J still scrolls on demand, and opens the
   folders above the request. Previously every selection change scrolled.
 - Not run in the app; build only.
+
+### Glass badges on collection headers
+
+- User: auto-sync, remote OpenAPI and the other states were missing glass badges. The
+  header's two plain icons are now `GlassBadge`s (new, DesignSystem; white on a selected
+  row like `CountBubble`) in a `GlassGroup`: remote source (antenna, blue), auto-sync
+  with its interval (5m / 15m / 1h, green), secret variables (lock, orange), collection
+  variables with their count (purple), then the request count. All from the collection
+  value, so the header stays Equatable and reads no model state.
+- Not done: per-collection orphaned/conflicting overlay actions and a failed last sync
+  (no cheap per-collection source for them yet; diagnostics are computed for the open
+  collection only). The name truncates first when the sidebar is narrow.
+- Build only; not looked at in the running app.
