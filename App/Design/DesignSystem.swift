@@ -317,6 +317,24 @@ struct MonoText: View {
 
 /// Solid method-colored pill with white text. `selectable` adds a dropdown chevron;
 /// `compact` is the smaller variant shown beside the editable URL.
+extension View {
+    /// A sidebar pill: content centered in a capsule of one fixed height (so method,
+    /// count and status badges line up on a row), at least as wide as it is tall
+    /// (a single digit reads as a circle, not a sliver).
+    func sidebarPill(_ color: Color, opacity: Double, minWidth: CGFloat = SidebarPill.height) -> some View {
+        self
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 6)
+            .frame(minWidth: minWidth, minHeight: SidebarPill.height, maxHeight: SidebarPill.height)
+            .glassPill(color, opacity: opacity)
+    }
+}
+
+enum SidebarPill {
+    static let height: CGFloat = 16
+}
+
 /// A sidebar-sized method bubble: the method's color as a soft tint behind its
 /// name. On a selected (prominent) row it turns white so it stays readable.
 struct MethodBubble: View {
@@ -329,9 +347,7 @@ struct MethodBubble: View {
         Text(method.uppercased())
             .font(.system(size: 9, weight: .bold, design: .monospaced))
             .foregroundStyle(selected ? Color.white : color)
-            .padding(.horizontal, 5)
-            .padding(.vertical, DS.space0)
-            .glassPill(selected ? Color.white : color, opacity: selected ? 0.22 : 0.25)
+            .sidebarPill(selected ? Color.white : color, opacity: selected ? 0.22 : 0.25, minWidth: 0)
     }
 }
 
@@ -342,11 +358,10 @@ struct CountBubble: View {
 
     var body: some View {
         Text("\(count)")
-            .font(.caption2.monospacedDigit())
+            .font(.system(size: 10, weight: .medium).monospacedDigit())
             .foregroundStyle(prominence == .increased ? Color.white : Color.secondary)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1)
-            .glassPill(prominence == .increased ? Color.white : Color.gray, opacity: prominence == .increased ? 0.22 : 0.18)
+            .sidebarPill(prominence == .increased ? Color.white : Color.gray,
+                         opacity: prominence == .increased ? 0.22 : 0.18)
     }
 }
 
@@ -363,12 +378,10 @@ struct GlassBadge: View {
         let selected = prominence == .increased
         HStack(spacing: 2) {
             Image(systemName: symbol).font(.system(size: 9, weight: .semibold))
-            if let text { Text(text).font(.caption2.monospacedDigit()) }
+            if let text { Text(text).font(.system(size: 10, weight: .medium).monospacedDigit()) }
         }
         .foregroundStyle(selected ? Color.white : tint)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 1)
-        .glassPill(selected ? Color.white : tint, opacity: selected ? 0.22 : 0.18)
+        .sidebarPill(selected ? Color.white : tint, opacity: selected ? 0.22 : 0.18)
     }
 }
 

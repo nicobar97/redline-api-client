@@ -1805,3 +1805,13 @@ Remaining costs:
   stalled the click on big collections); the rows appear at once, the chevron still turns.
 - The user's exact "bug" wasn't described; this fixes the one found in the code. Build
   only, not looked at in the app.
+
+### Sidebar pills: one height, centered content
+
+- User: bubbles and pills weren't well centered. Cause: each had its own font (9 pt
+  method, 10 pt count/badges) and hand-set 0-1 pt vertical padding, so heights differed
+  and the text sat off-center in the capsule. `sidebarPill` (DesignSystem) now gives
+  `MethodBubble`, `CountBubble` and `GlassBadge` the same 16 pt height, content centered,
+  a minimum width equal to the height (one digit is a circle) and no truncation.
+- Build only; not compared by eye in the app. Cap-only text can look a touch high in a
+  centered box; if so, a ~0.5 pt offset on `MethodBubble` is the fix.
