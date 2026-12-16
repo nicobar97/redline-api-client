@@ -1815,3 +1815,17 @@ Remaining costs:
   a minimum width equal to the height (one digit is a circle) and no truncation.
 - Build only; not compared by eye in the app. Cap-only text can look a touch high in a
   centered box; if so, a ~0.5 pt offset on `MethodBubble` is the fix.
+
+### One sidebar switch: reveal the active request
+
+- User: with "scroll to active request" off the sidebar still moved; and opening the
+  folders should only happen when scrolling is on, as a single switch.
+- Most likely cause of the "always on": the separate "Open folders of the active request"
+  setting defaulted to on, so a tab click expanded the collection and shifted the list.
+  The follow setting (`sidebarFollowsTab`) is gone. `sidebarAutoScroll` (off by default)
+  now gates both: with it on, a request focused elsewhere opens its folders and scrolls
+  into view; off, the list never moves by itself. The target button / ⇧⌘J always
+  reveals (opens folders and scrolls) on demand.
+- Not reproduced or run in the app (build only). If the list still moves with the switch
+  off, SwiftUI's own List is scrolling to the programmatic selection, which needs a
+  different fix.

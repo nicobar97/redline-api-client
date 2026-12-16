@@ -18,7 +18,6 @@ enum PreferenceKey {
     static let motion = "redline.motion"
     static let responseWrap = "redline.responseWrap"
     static let codeLanguage = "redline.codeLanguage"
-    static let sidebarFollowsTab = "redline.sidebarFollowsTab"
     static let sidebarAutoScroll = "redline.sidebarAutoScroll"
 }
 

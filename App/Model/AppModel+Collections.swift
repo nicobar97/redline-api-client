@@ -180,15 +180,10 @@ extension AppModel {
         return rows
     }
 
-    /// Whether focusing a request from elsewhere (tab bar, shortcut) opens the
-    /// folders above it in the sidebar (Settings and the sidebar bar toggle it).
-    var sidebarFollowsTab: Bool {
-        UserDefaults.standard.object(forKey: PreferenceKey.sidebarFollowsTab) as? Bool ?? true
-    }
-
-    /// Whether the sidebar scrolls to a request that gains focus elsewhere. Off by
-    /// default: the sidebar stays where the user left it (the target button scrolls
-    /// on demand).
+    /// Whether a request that gains focus elsewhere (tab bar, shortcut) is revealed
+    /// in the sidebar: its collection and folders open and the list scrolls to it.
+    /// One switch, off by default: the sidebar stays as the user left it, and the
+    /// target button reveals on demand.
     var sidebarAutoScroll: Bool {
         UserDefaults.standard.bool(forKey: PreferenceKey.sidebarAutoScroll)
     }

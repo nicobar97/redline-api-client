@@ -105,10 +105,11 @@ private struct SidebarList: View {
                 guard let tag else { return }
                 // Focus from elsewhere (tab bar, breadcrumb, shortcut) opens the folders
                 // above the row first; a row clicked in the sidebar is already shown.
-                if searchText.isEmpty, model.sidebarFollowsTab { model.revealInSidebar(tag) }
-                // Scrolling on every focus change is opt-in (Settings ▸ Appearance ▸ Sidebar).
-                guard model.sidebarAutoScroll,
-                      let target = model.clientData.collections.sidebarScrollTarget(
+                // Revealing on every focus change (open the folders, scroll) is opt-in:
+                // Settings ▸ Appearance ▸ Sidebar. Off, the list never moves by itself.
+                guard model.sidebarAutoScroll else { return }
+                if searchText.isEmpty { model.revealInSidebar(tag) }
+                guard let target = model.clientData.collections.sidebarScrollTarget(
                         for: tag, searchText: searchText, rows: model.sidebarRows(searchText: searchText),
                         isExpanded: model.isExpanded) else { return }
                 // After this update, so the table has every row the List now shows.

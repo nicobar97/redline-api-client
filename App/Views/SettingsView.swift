@@ -136,7 +136,6 @@ struct AppearanceSettings: View {
     @AppStorage(PreferenceKey.tabPreview) private var tabPreview = true
     @AppStorage(PreferenceKey.motion) private var motion = MotionSpeed.standard.rawValue
     @AppStorage(PreferenceKey.tabPreviewDelay) private var tabPreviewDelay = TabPreviewDelay.standard.rawValue
-    @AppStorage(PreferenceKey.sidebarFollowsTab) private var sidebarFollowsTab = true
     @AppStorage(PreferenceKey.sidebarAutoScroll) private var sidebarAutoScroll = false
 
     private var barMode: CollectionBarMode { CollectionBarMode(rawValue: collectionBar) ?? .multiple }
@@ -186,12 +185,11 @@ struct AppearanceSettings: View {
                 Text("Applies to controls, selection and highlights across the app.")
             }
             Section {
-                Toggle("Open folders of the active request", isOn: $sidebarFollowsTab)
                 Toggle("Scroll to the active request automatically", isOn: $sidebarAutoScroll)
             } header: {
                 Text("Sidebar")
             } footer: {
-                Text("When a request gains focus from the tab bar, its collection and folders open. Scrolling is off by default; the target button under the sidebar scrolls to the active request on demand (⇧⌘J).")
+                Text("When a request gains focus from the tab bar, the sidebar opens its collection and folders and scrolls to it. Off by default: the sidebar stays as you left it. The target button under the sidebar (⇧⌘J) reveals the active request on demand.")
             }
             Section {
                 MotionSketch(speed: MotionSpeed(rawValue: motion) ?? .standard)
