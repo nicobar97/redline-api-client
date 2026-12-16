@@ -162,6 +162,7 @@ struct AppearanceSettings: View {
                 Text("System follows your Mac's appearance.")
             }
             Section {
+                AccentSketch()
                 LabeledContent("Accent color") {
                     HStack(spacing: DS.space2) {
                         ForEach(AppAccent.allCases) { option in
@@ -177,9 +178,11 @@ struct AppearanceSettings: View {
                                     )
                             }
                             .buttonStyle(.plain)
+                            .scaleEffect(accent == option.rawValue ? 1.15 : 1)
                             .help(option.label)
                         }
                     }
+                    .motion(value: accent)
                 }
             } footer: {
                 Text("Applies to controls, selection and highlights across the app.")
@@ -257,16 +260,28 @@ struct AppearanceSettings: View {
 /// bar (when it would show), the request tabs, and the hover preview.
 private struct TabsSketch: View {
     @Environment(\.accent) private var accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(PreferenceKey.motion) private var motion = MotionSpeed.standard.rawValue
     let collectionBar: CollectionBarMode
     let preview: Bool
+    /// Advances every beat: the active tab and collection change, and the pointer
+    /// (with the preview card, when on) moves to the next tab.
+    @State private var step = 0
+    @Namespace private var glide
+
+    private let tabs = [("GET", "/payments"), ("POST", "/payments"), ("GET", "/pets/{id}")]
+    private var activeTab: Int { step % 3 }
+    private var hovered: Int { (step + 1) % 3 }
+    private var activeCollection: Int { (step / 3) % 3 }
+    private var speed: MotionSpeed { MotionSpeed(rawValue: motion) ?? .standard }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if collectionBar != .off {
                 HStack(spacing: 4) {
-                    pill("All", active: false)
-                    pill("Payments", active: true)
-                    pill("Pets", active: false)
+                    pill("All", active: activeCollection == 0)
+                    pill("Payments", active: activeCollection == 1)
+                    pill("Pets", active: activeCollection == 2)
                     if collectionBar == .multiple {
                         Text("2 collections open")
                             .font(.system(size: 9))
@@ -277,16 +292,19 @@ private struct TabsSketch: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
             HStack(spacing: 4) {
-                tab("GET", "/payments", active: true)
-                tab("POST", "/payments", active: false)
-                    .overlay(alignment: .bottomTrailing) {
-                        Image(systemName: "cursorarrow")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.primary)
-                            .offset(x: -6, y: 9)
-                            .opacity(preview ? 1 : 0)
-                    }
-                tab("GET", "/pets/{id}", active: false)
+                ForEach(tabs.indices, id: \.self) { index in
+                    tab(tabs[index].0, tabs[index].1, active: index == activeTab)
+                        .overlay(alignment: .bottomTrailing) {
+                            if index == hovered {
+                                Image(systemName: "cursorarrow")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.primary)
+                                    .offset(x: -6, y: 9)
+                                    .matchedGeometryEffect(id: "pointer", in: glide)
+                                    .opacity(preview ? 1 : 0.35)
+                            }
+                        }
+                }
             }
             // The request editor below, with the preview card floating over it.
             ZStack(alignment: .topLeading) {
@@ -297,7 +315,8 @@ private struct TabsSketch: View {
                 }
                 .padding(.top, 8)
                 previewCard
-                    .padding(.leading, 70)
+                    .padding(.leading, 18)
+                    .offset(x: CGFloat(hovered) * 100)
                     .opacity(preview ? 1 : 0)
                     .scaleEffect(preview ? 1 : 0.92, anchor: .topLeading)
             }
@@ -311,6 +330,14 @@ private struct TabsSketch: View {
         .motion(value: collectionBar)
         .motion(value: preview)
         .accessibilityHidden(true)
+        // Loops at the chosen Animations speed (instant steps when off).
+        .task(id: speed) {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(1100))
+                guard !Task.isCancelled else { return }
+                withAnimation(speed.animation(reduceMotion: reduceMotion)) { step += 1 }
+            }
+        }
     }
 
     private func line(width: CGFloat) -> some View {
@@ -323,7 +350,12 @@ private struct TabsSketch: View {
             .foregroundStyle(active ? accent : .secondary)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .background(active ? accent.opacity(0.16) : Color.primary.opacity(0.05), in: Capsule())
+            .background {
+                Capsule().fill(Color.primary.opacity(0.05))
+                if active {
+                    Capsule().fill(accent.opacity(0.16)).matchedGeometryEffect(id: "collection", in: glide)
+                }
+            }
     }
 
     private func tab(_ method: String, _ path: String, active: Bool) -> some View {
@@ -339,7 +371,12 @@ private struct TabsSketch: View {
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
         .frame(width: 96, alignment: .leading)
-        .background(Color.primary.opacity(active ? 0.1 : 0.04), in: Capsule())
+        .background {
+            Capsule().fill(Color.primary.opacity(0.04))
+            if active {
+                Capsule().fill(Color.primary.opacity(0.1)).matchedGeometryEffect(id: "tab", in: glide)
+            }
+        }
     }
 
     private var previewCard: some View {
@@ -739,5 +776,106 @@ struct EnvironmentsSettings: View {
         guard !name.isEmpty else { return }
         selection = model.addEnvironment(named: name)
         newEnvName = ""
+    }
+}
+
+// MARK: - Accent sketch
+
+/// A tiny drawing of the app in the chosen accent: a selected sidebar row, the active
+/// tab, a prominent button, a switch and a progress bar. It loops at the Animations
+/// speed (the selection and tab glide, the switch flips), and the colors cross-fade
+/// when another accent is picked.
+private struct AccentSketch: View {
+    @Environment(\.accent) private var accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(PreferenceKey.motion) private var motion = MotionSpeed.standard.rawValue
+    @State private var step = 0
+    @Namespace private var glide
+
+    private let rows = [("GET", "/payments"), ("POST", "/payments"), ("GET", "/pets/{id}")]
+    private var speed: MotionSpeed { MotionSpeed(rawValue: motion) ?? .standard }
+    private var selected: Int { step % 3 }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(rows.indices, id: \.self) { index in
+                    HStack(spacing: 4) {
+                        Text(rows[index].0)
+                            .font(.system(size: 7, weight: .bold, design: .monospaced))
+                            .foregroundStyle(index == selected ? Color.white : DS.methodColor(rows[index].0))
+                        Text(rows[index].1)
+                            .font(.system(size: 9, design: .monospaced))
+                            .foregroundStyle(index == selected ? Color.white : .secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background {
+                        if index == selected {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(accent.opacity(0.85))
+                                .matchedGeometryEffect(id: "row", in: glide)
+                        }
+                    }
+                }
+            }
+            .frame(width: 118)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 4) {
+                    ForEach(rows.indices, id: \.self) { index in
+                        Text("\(index + 1)")
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(index == selected ? accent : .secondary)
+                            .frame(width: 22, height: 14)
+                            .background {
+                                Capsule().fill(Color.primary.opacity(0.05))
+                                if index == selected {
+                                    Capsule().fill(accent.opacity(0.22)).matchedGeometryEffect(id: "tab", in: glide)
+                                }
+                            }
+                    }
+                }
+                HStack(spacing: 8) {
+                    Text("Send")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .frame(height: 16)
+                        .background(accent, in: Capsule())
+                    let on = step % 2 == 0
+                    ZStack(alignment: on ? .trailing : .leading) {
+                        Capsule().fill(on ? accent : Color.primary.opacity(0.18))
+                        Circle().fill(.white).padding(2)
+                    }
+                    .frame(width: 26, height: 14)
+                }
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.primary.opacity(0.08))
+                        Capsule().fill(accent)
+                            .frame(width: proxy.size.width * CGFloat(selected + 1) / 3)
+                    }
+                }
+                .frame(width: 120, height: 4)
+            }
+        }
+        .padding(10)
+        .frame(width: 330, height: 84, alignment: .topLeading)
+        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.primary.opacity(0.1)))
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+        // The accent change itself cross-fades.
+        .motion(value: accent)
+        .accessibilityHidden(true)
+        .task(id: speed) {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(1100))
+                guard !Task.isCancelled else { return }
+                withAnimation(speed.animation(reduceMotion: reduceMotion)) { step += 1 }
+            }
+        }
     }
 }

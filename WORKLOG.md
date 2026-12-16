@@ -1829,3 +1829,15 @@ Remaining costs:
 - Not reproduced or run in the app (build only). If the list still moves with the switch
   off, SwiftUI's own List is scrolling to the programmatic selection, which needs a
   different fix.
+
+### Animated settings sketches: tabs and accent
+
+- User: animate the accent color and tabs settings the way Motion is.
+- `TabsSketch` now loops at the Animations speed: the active tab's highlight and the
+  active collection pill slide (matched geometry), the pointer moves tab to tab, and the
+  preview card glides under it when "Preview on hover" is on (dimmed pointer when off).
+- New `AccentSketch` above the color picker: a mini sidebar (selected row glides), tab
+  numbers, a prominent Send button, a switch that flips and a progress bar, all in the
+  chosen accent; the colors cross-fade when another accent is picked and the chosen
+  swatch scales up. Off / Reduce Motion: the same steps happen instantly.
+- Build only; not watched running.
