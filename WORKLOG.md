@@ -1713,3 +1713,25 @@ Remaining costs:
   `RELEASE_RUNNER`, default `macos-26`; `macos-15` (arm64, Xcode 26.3 on the image)
   is the fallback. A re-run uses the workflow file of the original run, so after a
   change use Run workflow, not Re-run.
+
+### Sidebar follows focus, collection badge, utilities, persisted expansion
+
+- User: make the sidebar responsive and natural. Plan: `.claude/tasks/sidebar-responsive/plan.md`.
+- Focusing a request from elsewhere (tab bar, breadcrumb, shortcut) now opens the
+  collections/folders above it, then scrolls to it (`AppModel.revealInSidebar`, driven
+  from the sidebar's selection `onChange`). A click inside the sidebar is unaffected.
+  The "Follow active tab" toggle in the sidebar bar (`PreferenceKey.sidebarFollowsTab`,
+  default on) turns it off. Not applied while a filter is active (everything is open).
+- `sidebarAncestors(of:)` finds the containers above a row in one pass;
+  `sidebarScrollTarget` uses it instead of building the flattened rows three times.
+- Collection headers carry a count badge: requests and drafts anywhere below (folders
+  keep their direct-child count). Counted while flattening, so the header stays Equatable.
+- Utilities: a bar under the list (expand all, collapse all, collapse all except the
+  active request, reveal active, follow toggle); context menus gain "Collapse Other
+  Collections" and say "in Collection"; View menu gets "Collapse All Except Active" and
+  "Reveal Active Request in Sidebar" (⇧⌘J).
+- Expansion state is saved in `session.json` (optional field, older sessions load) and
+  pruned of deleted collections/folders on restore.
+- Next: macOS 26 minimum with pure Liquid Glass, a large-workspace benchmark, then
+  per-row and rebuild costs (plan steps 6-9). Tests for the tree helpers need a test
+  target for `App/` (none yet).

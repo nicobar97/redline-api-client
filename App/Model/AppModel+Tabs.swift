@@ -294,6 +294,8 @@ struct TabSession: Codable, Equatable {
     var activeTabId: String?
     var collectionFilter: String?
     var collectionOrder: [String] = []
+    /// Which sidebar collections/folders are open (absent in older sessions).
+    var sidebarExpansion: [String: Bool]?
 }
 
 extension AppModel {
@@ -303,7 +305,8 @@ extension AppModel {
         TabSession(tabs: openTabs.map { .init(id: $0.id, collectionId: $0.collectionId) },
                    activeTabId: activeTabId,
                    collectionFilter: tabCollectionFilter,
-                   collectionOrder: tabCollectionOrder)
+                   collectionOrder: tabCollectionOrder,
+                   sidebarExpansion: sidebarExpansion)
     }
 
     /// Saves at the end of the current run-loop turn, once however many tab
@@ -330,6 +333,10 @@ extension AppModel {
               let session = try? JSONDecoder().decode(TabSession.self, from: data) else { return }
         isRestoringTabSession = true
         defer { isRestoringTabSession = false }
+        if let saved = session.sidebarExpansion {
+            let known = containerIds
+            sidebarExpansion = saved.filter { known.contains($0.key) }
+        }
         var tabs: [RequestTab] = []
         for saved in session.tabs where !tabs.contains(where: { $0.id == saved.id }) {
             guard let collection = clientData.collections.first(where: { $0.id == saved.collectionId }) else { continue }

@@ -159,9 +159,72 @@ extension AppModel {
     }
 
     func setAllExpanded(_ value: Bool) {
-        for collection in clientData.collections {
-            setSubtreeExpanded(collection.id, items: collection.items, value)
+        withMotion {
+            for collection in clientData.collections {
+                setSubtreeExpanded(collection.id, items: collection.items, value)
+            }
         }
+    }
+
+    /// Whether focusing a request from elsewhere (tab bar, shortcut) opens the
+    /// folders above it in the sidebar (Settings and the sidebar bar toggle it).
+    var sidebarFollowsTab: Bool {
+        UserDefaults.standard.object(forKey: PreferenceKey.sidebarFollowsTab) as? Bool ?? true
+    }
+
+    /// The List tag of the current selection, as the sidebar reports it.
+    var selectedSidebarTag: String? {
+        if let draft = selectedDraftId { return RequestKey.draft(draft) }
+        if let ref = selectedRequestId { return ref }
+        if let folder = selectedFolderId { return "folder:" + folder }
+        return selectedCollectionId.map { "collection:" + $0 }
+    }
+
+    /// Opens every collapsed collection and folder above the row `tag`, so it is
+    /// shown. Returns whether anything changed.
+    @discardableResult
+    func revealInSidebar(_ tag: String) -> Bool {
+        guard let ancestors = clientData.collections.sidebarAncestors(of: tag) else { return false }
+        let closed = ancestors.filter { !isExpanded($0) }
+        guard !closed.isEmpty else { return false }
+        withMotion { for id in closed { sidebarExpansion[id] = true } }
+        return true
+    }
+
+    /// Closes every collection but the selected one (its folders keep their state).
+    func collapseOtherCollections() {
+        let keep = selectedCollectionId
+        withMotion {
+            for collection in clientData.collections where collection.id != keep {
+                sidebarExpansion[collection.id] = false
+            }
+        }
+    }
+
+    /// Closes everything except the path to the selected row.
+    func collapseAllExceptActive() {
+        withMotion {
+            for collection in clientData.collections {
+                setSubtreeExpanded(collection.id, items: collection.items, false)
+            }
+        }
+        if let tag = selectedSidebarTag { revealInSidebar(tag) }
+    }
+
+    /// Asks the sidebar to scroll to the selection (opening what hides it).
+    func revealActiveInSidebar() {
+        if let tag = selectedSidebarTag { revealInSidebar(tag) }
+        sidebarRevealTick += 1
+    }
+
+    /// Ids of every collection and folder, to drop expansion state of deleted ones.
+    var containerIds: Set<String> {
+        var ids = Set<String>()
+        func walk(_ items: [CollectionItem]) {
+            for case .folder(let folder) in items { ids.insert(folder.id); walk(folder.items) }
+        }
+        for collection in clientData.collections { ids.insert(collection.id); walk(collection.items) }
+        return ids
     }
 
     // MARK: Workspace

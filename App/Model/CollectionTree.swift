@@ -10,7 +10,6 @@ typealias CollectionItem = ClientData.Collection.Item
 /// folders field by field, which would silently drop any field added to
 /// `ClientData.Collection` later.
 extension Array where Element == CollectionItem {
-
     // MARK: Transformations
 
     /// Applies `transform` to every folder's children, depth first.
@@ -133,7 +132,13 @@ extension Array where Element == CollectionItem {
         }
     }
 
-    var requestCount: Int { requestIds.count }
+    /// Requests and drafts anywhere in this tree (folders not counted).
+    var requestCount: Int {
+        reduce(0) { count, item in
+            if case .folder(let folder) = item { return count + folder.items.requestCount }
+            return count + 1
+        }
+    }
 
     /// The folders from this level down to the folder `id`, outermost first.
     func folderPath(to id: String) -> [ClientData.Collection]? {
@@ -224,6 +229,8 @@ struct SidebarRow: Identifiable, Equatable {
     let isExpanded: Bool
     /// For collections and folders: requests, drafts and folders anywhere below.
     let descendants: Int
+    /// For collections: requests and drafts anywhere below (the header's badge).
+    var requests = 0
 
     /// The row's List selection tag. The List selects by the `ForEach` id, so
     /// this must equal the tag each row sets (`SidebarTag`, `RequestKey`,
@@ -239,11 +246,12 @@ struct SidebarRow: Identifiable, Equatable {
 
     // A collection header carries the collection without its items: equality
     // then compares only what the header shows, not the whole subtree.
-    static func header(_ collection: ClientData.Collection, isExpanded: Bool, descendants: Int) -> SidebarRow {
+    static func header(_ collection: ClientData.Collection, isExpanded: Bool, descendants: Int,
+                       requests: Int) -> SidebarRow {
         var header = collection
         header.items = []
         return SidebarRow(kind: .collection(header), collectionId: collection.id, parentFolderId: nil,
-                          depth: 0, isExpanded: isExpanded, descendants: descendants)
+                          depth: 0, isExpanded: isExpanded, descendants: descendants, requests: requests)
     }
 }
 
@@ -258,21 +266,46 @@ extension Array where Element == CollectionItem {
 }
 
 extension Array where Element == ClientData.Collection {
+    /// The expansion ids above the row with List tag `tag`, outermost first: the
+    /// collection, then each folder down to the row's parent. For a collection or
+    /// folder tag, the containers above it (not itself). Nil when not in the tree.
+    func sidebarAncestors(of tag: String) -> [String]? {
+        func search(_ items: [CollectionItem], path: [String]) -> [String]? {
+            for item in items {
+                switch item {
+                case .folder(let folder):
+                    if "folder:" + folder.id == tag { return path }
+                    if let found = search(folder.items, path: path + [folder.id]) { return found }
+                case .request(let ref):
+                    if ref.id == tag { return path }
+                case .draft(let draft):
+                    if "draft:" + draft.id == tag { return path }
+                }
+            }
+            return nil
+        }
+        for collection in self {
+            if "collection:" + collection.id == tag { return [] }
+            if let found = search(collection.items, path: [collection.id]) { return found }
+        }
+        return nil
+    }
+
     /// The row to scroll to so the selection `tag` is in view: the row itself,
     /// or, when a collapsed collection or folder hides it, the nearest shown
-    /// ancestor (the expansion state is never changed). Nil when not in the tree.
+    /// ancestor (the expansion state is not changed here). Nil when not in the tree.
     func sidebarScrollTarget(for tag: String, searchText: String, isExpanded: (String) -> Bool) -> String? {
+        guard let ancestors = sidebarAncestors(of: tag) else { return nil }
+        // Hidden by the search filter: nothing to scroll to.
         let shown = Set(sidebarRows(searchText: searchText, isExpanded: isExpanded).map(\.id))
         if shown.contains(tag) { return tag }
-        let all = Dictionary(sidebarRows(searchText: searchText, isExpanded: { _ in true }).map { ($0.id, $0) },
-                             uniquingKeysWith: { first, _ in first })
-        guard var row = all[tag] else { return nil }
-        while let parent = row.parentFolderId, let folder = all["folder:" + parent] {
-            if shown.contains(folder.id) { return folder.id }
-            row = folder
+        let searching = !searchText.isEmpty
+        // The first closed container, outermost first, hides everything below it.
+        for (index, id) in ancestors.enumerated() where !searching && !isExpanded(id) {
+            let rowId = index == 0 ? "collection:" + id : "folder:" + id
+            return shown.contains(rowId) ? rowId : nil
         }
-        let collection = "collection:" + row.collectionId
-        return shown.contains(collection) ? collection : nil
+        return nil
     }
 
     /// The sidebar's rows, top to bottom. While searching, items are filtered
@@ -308,7 +341,8 @@ extension Array where Element == ClientData.Collection {
         for collection in self {
             let open = searching || isExpanded(collection.id)
             let items = searching ? collection.items.filtered(by: searchText) : collection.items
-            rows.append(.header(collection, isExpanded: open, descendants: items.descendantCount))
+            rows.append(.header(collection, isExpanded: open, descendants: items.descendantCount,
+                                requests: items.requestCount))
             if open {
                 append(items, collectionId: collection.id, parentFolderId: nil, depth: 1)
             }

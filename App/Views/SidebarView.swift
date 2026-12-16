@@ -91,6 +91,9 @@ private struct SidebarList: View {
                         .contextMenu {
                             Button("Expand All") { model.setAllExpanded(true) }
                             Button("Collapse All") { model.setAllExpanded(false) }
+                            Button("Collapse Other Collections") { model.collapseOtherCollections() }
+                            Button("Collapse All Except Active") { model.collapseAllExceptActive() }
+                            Button("Reveal Active Request") { model.revealActiveInSidebar() }
                         }
                 }
             }
@@ -99,12 +102,22 @@ private struct SidebarList: View {
             // the sidebar just enough to show the selection, with a little margin.
             // A row that's already visible doesn't move.
             .onChange(of: selection.wrappedValue) { _, tag in
-                guard let tag,
-                      let target = model.clientData.collections.sidebarScrollTarget(
+                guard let tag else { return }
+                // Focus from elsewhere (tab bar, breadcrumb, shortcut) opens the folders
+                // above the row first; a row clicked in the sidebar is already shown.
+                if searchText.isEmpty, model.sidebarFollowsTab { model.revealInSidebar(tag) }
+                guard let target = model.clientData.collections.sidebarScrollTarget(
                         for: tag, searchText: searchText, isExpanded: model.isExpanded) else { return }
                 // After this update, so the table has every row the List now shows.
                 DispatchQueue.main.async { reveal(target, proxy: proxy, animated: true) }
             }
+            .onChange(of: model.sidebarRevealTick) { _, _ in
+                guard let tag = model.selectedSidebarTag,
+                      let target = model.clientData.collections.sidebarScrollTarget(
+                        for: tag, searchText: searchText, isExpanded: model.isExpanded) else { return }
+                DispatchQueue.main.async { reveal(target, proxy: proxy, animated: true) }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) { SidebarUtilityBar() }
         }
         .onChange(of: model.uiRename) { _, target in
             switch target {
@@ -350,7 +363,7 @@ private struct SidebarRows: View {
             switch row.kind {
             case .collection(let collection):
                 CollectionHeaderRow(collection: collection, isExpanded: row.isExpanded,
-                                    descendants: row.descendants,
+                                    descendants: row.descendants, requests: row.requests,
                                     hasRemote: model.source(withId: collection.sourceId)?.remoteURL != nil)
                     .equatable()
                     .sidebarRow(tag: SidebarTag.collection(collection.id),
@@ -415,11 +428,12 @@ private struct CollectionHeaderRow: View, Equatable {
     let collection: ClientData.Collection
     let isExpanded: Bool
     let descendants: Int
+    let requests: Int
     let hasRemote: Bool
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.collection == b.collection && a.isExpanded == b.isExpanded && a.descendants == b.descendants
-            && a.hasRemote == b.hasRemote
+            && a.requests == b.requests && a.hasRemote == b.hasRemote
     }
 
     var body: some View {
@@ -438,11 +452,12 @@ private struct CollectionHeaderRow: View, Equatable {
                     .help("Polling every \(minutes) min")
             }
             Spacer()
+            if requests > 0 { CountBubble(count: requests) }
         }
         .padding(.vertical, DS.space1)
         .contentShape(Rectangle())
         .toggleExpansionOnDoubleClick { toggle() }
-        .accessibilityLabel("Collection \(collection.name)")
+        .accessibilityLabel("Collection \(collection.name), \(requests) requests")
         .sidebarDropTarget(collectionId: collection.id, folderId: nil)
         .contextMenu { contextMenu }
     }
@@ -460,8 +475,12 @@ private struct CollectionHeaderRow: View, Equatable {
 
     @ViewBuilder private var contextMenu: some View {
         Button("Show Overview") { model.selectCollection(collection.id) }
-        Button("Expand All") { model.setSubtreeExpanded(collection.id, items: items, true) }
-        Button("Collapse All") { model.setSubtreeExpanded(collection.id, items: items, false) }
+        Button("Expand All in Collection") { model.setSubtreeExpanded(collection.id, items: items, true) }
+        Button("Collapse All in Collection") { model.setSubtreeExpanded(collection.id, items: items, false) }
+        Button("Collapse Other Collections") {
+            model.selectCollection(collection.id)
+            model.collapseOtherCollections()
+        }
         Divider()
         Button("New Request") { model.beginNewRequest(collectionId: collection.id) }
         Button("New Folder…") { model.uiNewFolder = .init(collectionId: collection.id, folderId: nil) }
@@ -778,5 +797,44 @@ private struct StatusDot: View {
             .fill(DS.statusColor(status))
             .frame(width: 6, height: 6)
             .help("Last response: \(status == 0 ? "error" : "\(status)")")
+    }
+}
+
+/// Expand / collapse utilities pinned under the list. A view of its own that reads
+/// no model state, so list updates never re-render it.
+private struct SidebarUtilityBar: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage(PreferenceKey.sidebarFollowsTab) private var follows = true
+
+    var body: some View {
+        HStack(spacing: DS.space1) {
+            barButton("chevron.down.2", "Expand All Collections") { model.setAllExpanded(true) }
+            barButton("chevron.up.2", "Collapse All Collections") { model.setAllExpanded(false) }
+            barButton("arrow.down.right.and.arrow.up.left", "Collapse All Except Active") {
+                model.collapseAllExceptActive()
+            }
+            barButton("scope", "Reveal Active Request") { model.revealActiveInSidebar() }
+            Spacer()
+            Toggle(isOn: $follows) {
+                Image(systemName: "link")
+            }
+            .toggleStyle(.button)
+            .buttonStyle(.borderless)
+            .controlSize(.small)
+            .help(follows ? "Following the active tab: it opens its folders (click to stop)"
+                          : "Not following the active tab (click to follow)")
+            .accessibilityLabel("Follow active tab")
+        }
+        .padding(.horizontal, DS.space3)
+        .padding(.vertical, DS.space1)
+        .background(.bar)
+    }
+
+    private func barButton(_ symbol: String, _ help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol) }
+            .buttonStyle(.borderless)
+            .controlSize(.small)
+            .help(help)
+            .accessibilityLabel(help)
     }
 }

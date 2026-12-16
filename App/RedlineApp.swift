@@ -71,6 +71,9 @@ private struct RedlineCommands: Commands {
             Divider()
             Button("Expand All Collections") { model.setAllExpanded(true) }
             Button("Collapse All Collections") { model.setAllExpanded(false) }
+            Button("Collapse All Except Active") { model.collapseAllExceptActive() }
+            Button("Reveal Active Request in Sidebar") { model.revealActiveInSidebar() }
+                .keyboardShortcut("j", modifiers: [.command, .shift])
         }
         ToolbarCommands()
         CommandGroup(replacing: .help) {

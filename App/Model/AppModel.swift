@@ -106,7 +106,9 @@ final class AppModel {
     var isAddMenuPresented = false
     var pendingCreation: RequestCreation?
     var fixingAction: OverlayActionTarget?
-    var sidebarExpansion: [String: Bool] = [:]
+    var sidebarExpansion: [String: Bool] = [:] { didSet { scheduleTabSessionSave() } }
+    /// Bumped to make the sidebar scroll to the selection (Reveal Active Request).
+    var sidebarRevealTick = 0
     // Sidebar dialogs live at model level, OUTSIDE List rows (presenting them from
     // recycled rows re-fires them repeatedly).
     var uiDeleteCollectionId: String?
