@@ -138,7 +138,7 @@ cat >> "$WORK/github-notes.md" <<'EOF'
 
 ## Install
 
-Download the DMG, open it, and drag Redline to Applications. Requires a Mac with Apple silicon and macOS 15 or later. This build is signed with an Apple Development certificate but is not notarized; macOS may require Control-click → Open on first launch.
+Download the DMG, open it, and drag Redline to Applications. Requires a Mac with Apple silicon and macOS 26 or later. This build is signed with an Apple Development certificate but is not notarized; macOS may require Control-click → Open on first launch.
 EOF
 fi
 

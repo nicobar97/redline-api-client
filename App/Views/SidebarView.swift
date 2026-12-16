@@ -587,7 +587,7 @@ private struct CollectionIconTile: View {
 }
 
 /// The selected row's background: a Liquid Glass bubble tinted with the accent
-/// (a soft accent fill before macOS 26). Unselected rows draw nothing.
+/// Unselected rows draw nothing.
 private struct SelectionBubble: View {
     @Environment(\.accent) private var accent
     let selected: Bool
@@ -601,12 +601,9 @@ private struct SelectionBubble: View {
             if selected {
                 let shape = RoundedRectangle(cornerRadius: DS.cornerMedium)
                 Group {
-                    if #available(macOS 26.0, *) {
-                        shape.fill(Color.clear)
-                            .glassEffect(.regular.tint(accent.opacity(0.4)), in: shape)
-                    } else {
-                        shape.fill(accent.opacity(0.25))
-                    }
+                    shape.fill(Color.clear)
+                        .glassEffect(.regular.tint(accent.opacity(0.4)), in: shape)
+                
                 }
                 .padding(.horizontal, DS.space2)
                 .padding(.vertical, 1)

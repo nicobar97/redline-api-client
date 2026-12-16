@@ -57,20 +57,17 @@ enum DS {
 }
 
 extension View {
-    /// Liquid Glass panel where available; regular material before macOS 26.
+    /// Liquid Glass panel.
     /// `interactive` adds the OS glass touch/hover feedback.
     @ViewBuilder
     func glassPanel(cornerRadius: CGFloat = DS.cornerLarge, interactive: Bool = true) -> some View {
-        if #available(macOS 26.0, *) {
-            self.glassEffect(interactive ? .regular.interactive() : .regular,
-                             in: .rect(cornerRadius: cornerRadius))
-        } else {
-            self.background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
-        }
+        self.glassEffect(interactive ? .regular.interactive() : .regular,
+                         in: .rect(cornerRadius: cornerRadius))
+    
     }
 
     /// Safari-style tab bubble: a Liquid Glass capsule, tinted with the accent when
-    /// active. Before macOS 26, a soft capsule fill.
+    /// active.
     func tabBubble(active: Bool) -> some View {
         modifier(TabBubble(active: active))
     }
@@ -85,14 +82,11 @@ extension View {
     }
 
     /// A label pill (method, badge, count) in Liquid Glass tinted with `color`; a
-    /// soft capsule fill before macOS 26.
+    /// (Liquid Glass.)
     @ViewBuilder
     func glassPill(_ color: Color, opacity: Double) -> some View {
-        if #available(macOS 26.0, *) {
-            self.glassEffect(.regular.tint(color.opacity(opacity)), in: .capsule)
-        } else {
-            self.background(color.opacity(opacity), in: Capsule())
-        }
+        self.glassEffect(.regular.tint(color.opacity(opacity)), in: .capsule)
+    
     }
 
     /// The box of a grouped macOS form: a quiet fill and a hairline border, not
@@ -120,22 +114,17 @@ private struct TabBubble: ViewModifier {
     func body(content: Content) -> some View {
         // The accent tint fades in on the newly active tab and out on the old one
         // (at the Animations speed in Settings).
-        if #available(macOS 26.0, *) {
-            content.glassEffect(active ? .regular.tint(accent.opacity(0.35)).interactive()
-                                       : .regular.interactive(),
-                                in: .capsule)
-                .motion(value: active)
-        } else {
-            content.background(active ? accent.opacity(0.2) : Color.primary.opacity(0.06),
-                               in: Capsule())
-                .motion(value: active)
-        }
+        content.glassEffect(active ? .regular.tint(accent.opacity(0.35)).interactive()
+                                   : .regular.interactive(),
+                            in: .capsule)
+            .motion(value: active)
+    
     }
 }
 
 /// A tab bar in Liquid Glass: one glass capsule holding the tabs, with a soft accent
 /// pill that slides to the selected one (in the manner of the macOS 26 segmented
-/// look in toolbars). Before macOS 26, a standard segmented picker.
+/// look in toolbars).
 /// Second-level tabs under a `GlassTabBar` (the response's Body | Headers):
 /// plain text with an accent underline that slides to the selection, so it
 /// reads as part of the section above, not as a second switch.
@@ -184,78 +173,61 @@ struct GlassTabBar<Tab: Hashable & Identifiable>: View {
     @Namespace private var pill
 
     var body: some View {
-        if #available(macOS 26.0, *) {
-            HStack(spacing: 0) {
-                ForEach(tabs) { tab in
-                    let selected = tab == selection
-                    Button {
-                        withMotion { selection = tab }
-                    } label: {
-                        Text(title(tab))
-                            .font(.callout.weight(selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? Color.primary : Color.secondary)
-                            .padding(.horizontal, DS.space3)
-                            .padding(.vertical, 5)
-                            .background {
-                                if selected {
-                                    Capsule()
-                                        .fill(accent.opacity(0.28))
-                                        .matchedGeometryEffect(id: "pill", in: pill)
-                                }
+        HStack(spacing: 0) {
+            ForEach(tabs) { tab in
+                let selected = tab == selection
+                Button {
+                    withMotion { selection = tab }
+                } label: {
+                    Text(title(tab))
+                        .font(.callout.weight(selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Color.primary : Color.secondary)
+                        .padding(.horizontal, DS.space3)
+                        .padding(.vertical, 5)
+                        .background {
+                            if selected {
+                                Capsule()
+                                    .fill(accent.opacity(0.28))
+                                    .matchedGeometryEffect(id: "pill", in: pill)
                             }
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
+                        .contentShape(Capsule())
                 }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            .padding(3)
-            .glassEffect(.regular, in: .capsule)
-            .fixedSize()
-        } else {
-            Picker("", selection: $selection) {
-                ForEach(tabs) { Text(title($0)).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
         }
+        .padding(3)
+        .glassEffect(.regular, in: .capsule)
+        .fixedSize()
+    
     }
 }
 
 extension View {
-    /// The system glass button style on macOS 26 (`prominent`: tinted with the
+    /// The system glass button style (`prominent`: tinted with the
     /// accent, for the main action); bordered before.
     @ViewBuilder
     func glassButton(prominent: Bool = false) -> some View {
         // Capsules, like the tabs and pills (the default shape is a rounded rectangle).
-        if #available(macOS 26.0, *) {
-            if prominent {
-                self.buttonStyle(.glassProminent).buttonBorderShape(.capsule)
-            } else {
-                self.buttonStyle(.glass).buttonBorderShape(.capsule)
-            }
+        if prominent {
+            self.buttonStyle(.glassProminent).buttonBorderShape(.capsule)
         } else {
-            if prominent {
-                self.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-            } else {
-                self.buttonStyle(.bordered).buttonBorderShape(.capsule)
-            }
+            self.buttonStyle(.glass).buttonBorderShape(.capsule)
         }
+    
     }
 }
 
 /// Groups glass shapes so neighbouring bubbles blend and morph together
-/// (`GlassEffectContainer` on macOS 26; a plain container before).
+/// (`GlassEffectContainer`).
 struct GlassGroup<Content: View>: View {
     var spacing: CGFloat = DS.space1
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        if #available(macOS 26.0, *) {
-            GlassEffectContainer(spacing: spacing, content: content)
-        } else {
-            content()
-        }
+        GlassEffectContainer(spacing: spacing, content: content)
+    
     }
 }
 

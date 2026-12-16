@@ -1735,3 +1735,15 @@ Remaining costs:
 - Next: macOS 26 minimum with pure Liquid Glass, a large-workspace benchmark, then
   per-row and rebuild costs (plan steps 6-9). Tests for the tree helpers need a test
   target for `App/` (none yet).
+
+### macOS 26 minimum
+
+- User decision: drop macOS 15 so the UI can be pure Liquid Glass with no fallbacks.
+  Deployment target 26.0 in the app project; all eight `#available(macOS 26.0, *)`
+  branches and their older-OS fallbacks removed (glass panel/pill/tab bubble/buttons,
+  `GlassGroup` = `GlassEffectContainer`, the tab preview's `NSGlassEffectView`, the
+  selection bubble). `ContractKit` (no UI) stays on macOS 15.
+- README, CLAUDE.md and the release notes text say macOS 26. Sparkle's minimum system
+  version comes from the app's `LSMinimumSystemVersion`, so `generate_appcast` should
+  keep macOS 15 users on their last working build; confirm on the next release.
+- Not measured yet: whether this alone helps scrolling (plan step 6 benchmark next).

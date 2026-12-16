@@ -70,7 +70,7 @@ Toolchain notes for this machine:
   `xcrun --show-sdk-version` errors (stale CLT SDK path) — ignore it; use
   `xcodebuild -showsdks` if you need SDK info.
 - Swift 5 language mode is set deliberately for the MVP (both package and app).
-- Deployment target macOS 15.
+- Deployment target macOS 26 (pure Liquid Glass, no `#available` fallbacks).
 
 ## Product rules (user decisions — do not regress)
 

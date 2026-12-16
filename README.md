@@ -3,7 +3,7 @@
 **A native macOS API client built around your OpenAPI contract.**
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
-[![Platform: macOS 15+, Apple silicon](https://img.shields.io/badge/platform-macOS%2015%2B%20%C2%B7%20Apple%20silicon-lightgrey.svg)](#install)
+[![Platform: macOS 26+, Apple silicon](https://img.shields.io/badge/platform-macOS%2026%2B%20%C2%B7%20Apple%20silicon-lightgrey.svg)](#install)
 [![Built with SwiftUI](https://img.shields.io/badge/built%20with-SwiftUI-orange.svg)](https://developer.apple.com/xcode/swiftui/)
 [![Latest release](https://img.shields.io/github/v/release/nicobar97/redline-api-client?label=release)](https://github.com/nicobar97/redline-api-client/releases/latest)
 
@@ -18,7 +18,7 @@ The name comes from *redlining* a contract: you mark it up, but the original sta
 - **The contract stays the source of truth.** Imported documents are stored as they came and never rewritten. What you see is always the original plus your Overlay.
 - **Requests come from the spec.** Parameters offer the values the API accepts. Bodies are pre-filled from their schema and checked as you type.
 - **Updates don't erase your work.** Syncing never discards a customization. If one no longer matches, Redline flags it and suggests a fix.
-- **It's a Mac app.** Native SwiftUI, Liquid Glass on macOS 26, standard shortcuts, secrets in the Keychain. No account, no cloud, no telemetry.
+- **It's a Mac app.** Native SwiftUI, Liquid Glass, standard shortcuts, secrets in the Keychain. No account, no cloud, no telemetry.
 
 ## Features
 
@@ -60,7 +60,7 @@ The name comes from *redlining* a contract: you mark it up, but the original sta
 2. Open it and drag **Redline** to **Applications**.
 3. The first time, Control-click Redline and choose **Open**. Builds are signed but not notarized yet, so macOS asks once.
 
-Redline needs a Mac with **Apple silicon** and **macOS 15 or later**. Liquid Glass appears on macOS 26; earlier versions get the standard look. Version 0.1.6 is the last release that runs on Intel Macs.
+Redline needs a Mac with **Apple silicon** and **macOS 26 or later**. Earlier macOS versions stay on the last release that supports them (0.3.x). Version 0.1.6 is the last release that runs on Intel Macs.
 
 Updates are signed and installed from **Settings ▸ Updates**. You can also reinstall any earlier release from there.
 
@@ -94,7 +94,7 @@ To back up or move a workspace, quit Redline and copy its folder. **Settings ▸
 
 ## Build from source
 
-You need macOS 15 or later and Xcode 26 or later.
+You need macOS 26 or later and Xcode 26 or later.
 
 ```sh
 git clone https://github.com/nicobar97/redline-api-client.git

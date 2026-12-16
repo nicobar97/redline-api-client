@@ -111,30 +111,12 @@ final class TabPreviewPanel {
 
         let host = NSHostingView(rootView: AnyView(EmptyView()))
         let background: NSView
-        if #available(macOS 26.0, *) {
-            host.autoresizingMask = [.width, .height]
-            let glass = NSGlassEffectView()
-            glass.cornerRadius = DS.cornerMedium + 4
-            glass.contentView = host
-            background = glass
-        } else {
-            let effect = NSVisualEffectView()
-            effect.material = .popover
-            effect.blendingMode = .behindWindow
-            effect.state = .active
-            effect.wantsLayer = true
-            effect.layer?.cornerRadius = DS.cornerMedium
-            effect.layer?.masksToBounds = true
-            host.translatesAutoresizingMaskIntoConstraints = false
-            effect.addSubview(host)
-            NSLayoutConstraint.activate([
-                host.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
-                host.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
-                host.topAnchor.constraint(equalTo: effect.topAnchor),
-                host.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
-            ])
-            background = effect
-        }
+        host.autoresizingMask = [.width, .height]
+        let glass = NSGlassEffectView()
+        glass.cornerRadius = DS.cornerMedium + 4
+        glass.contentView = host
+        background = glass
+    
         panel.contentView = background
         self.panel = panel
         self.host = host
