@@ -25,10 +25,22 @@ HOSTED_LABEL="macos-26"
 usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # The token of GH_ACCOUNT, or a clear stop: a failing `$(...)` in a command prefix
-# (`GH_TOKEN="$(…)" gh …`) does not abort the script, so it is checked here, once.
+# (`GH_TOKEN="$(...)" gh ...`) does not abort the script, so it is checked here, once.
 require_login() {
   command -v gh >/dev/null || { echo "Install the GitHub CLI first: brew install gh" >&2; exit 1; }
   GH_TOKEN_VALUE="$(gh auth token -u "$GH_ACCOUNT" 2>/dev/null || true)"
+  if [[ -z "$GH_TOKEN_VALUE" ]]; then
+    # An older gh (no `auth token -u`, one login in hosts.yml), or this account is the
+    # active one: use the active login, but only if it really is GH_ACCOUNT.
+    local active login
+    active="$(gh auth token 2>/dev/null || true)"
+    if [[ -n "$active" ]]; then
+      login="$(GH_TOKEN="$active" gh api user -q .login 2>/dev/null || true)"
+      if [[ "$(printf '%s' "$login" | tr '[:upper:]' '[:lower:]')" == "$(printf '%s' "$GH_ACCOUNT" | tr '[:upper:]' '[:lower:]')" ]]; then
+        GH_TOKEN_VALUE="$active"
+      fi
+    fi
+  fi
   if [[ -z "$GH_TOKEN_VALUE" ]]; then
     echo "gh has no login for '$GH_ACCOUNT' on this Mac. Logged in here:" >&2
     gh auth status 2>&1 | grep -i "account" | sed 's/^/  /' >&2 || true
@@ -65,7 +77,7 @@ install_runner() {
 
   local version
   version="$(ghx api repos/actions/runner/releases/latest -q .tag_name | sed 's/^v//')"
-  echo "Downloading actions runner $version…"
+  echo "Downloading actions runner ${version}..."
   mkdir -p "$RUNNER_DIR"
   curl -fsSL -o "$RUNNER_DIR/runner.tar.gz" \
     "https://github.com/actions/runner/releases/download/v${version}/actions-runner-osx-arm64-${version}.tar.gz"
