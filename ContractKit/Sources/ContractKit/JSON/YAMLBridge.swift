@@ -26,7 +26,9 @@ public enum YAMLBridge {
     public static func parse(_ text: String) throws -> JSONValue {
         let node: Yams.Node
         do {
-            guard let composed = try Yams.compose(yaml: text) else { return .null }
+            // libyaml reads a byte order mark in the text as content.
+            let content = text.unicodeScalars.first == "\u{FEFF}" ? String(text.unicodeScalars.dropFirst()) : text
+            guard let composed = try Yams.compose(yaml: content) else { return .null }
             node = composed
         } catch {
             throw BridgeError.parse(String(describing: error))
@@ -52,7 +54,16 @@ public enum YAMLBridge {
                 guard case .scalar(let keyScalar) = keyNode else {
                     throw BridgeError.unsupportedScalar("non-scalar mapping key")
                 }
-                obj.set(keyScalar.string, try convert(valueNode, depth: depth + 1, anchors: &anchors, resolving: &resolving))
+                let value = try convert(valueNode, depth: depth + 1, anchors: &anchors, resolving: &resolving)
+                // `<<: *base` merges the base's members; the mapping's own win, and so
+                // does the earlier base of a list. Quoted, "<<" is an ordinary key.
+                if keyScalar.string == "<<", keyScalar.style == .plain, let bases = mergeBases(value) {
+                    for base in bases {
+                        for (key, member) in base.entries where !obj.contains(key) { obj.set(key, member) }
+                    }
+                } else {
+                    obj.set(keyScalar.string, value)
+                }
             }
             return .object(obj)
         case .sequence(let sequence):
@@ -71,10 +82,29 @@ public enum YAMLBridge {
         }
     }
 
+    /// The mappings a `<<` value merges in, or nil when it isn't one (or a list of them).
+    private static func mergeBases(_ value: JSONValue) -> [JSONObject]? {
+        if let base = value.objectValue { return [base] }
+        guard let list = value.arrayValue else { return nil }
+        let bases = list.compactMap(\.objectValue)
+        return bases.count == list.count ? bases : nil
+    }
+
     private static func convertScalar(_ scalar: Yams.Node.Scalar) throws -> JSONValue {
         let raw = scalar.string
+        // An explicit tag decides the type; an unknown one (`!custom`) doesn't.
+        switch scalar.tag.description {
+        case "!", "tag:yaml.org,2002:str": return .string(raw)
+        case "tag:yaml.org,2002:null", "tag:yaml.org,2002:bool", "tag:yaml.org,2002:int", "tag:yaml.org,2002:float":
+            return resolvePlain(raw)
+        default: break
+        }
         // Quoted / block scalars are always strings.
-        guard scalar.style == .plain else { return .string(raw) }
+        return scalar.style == .plain ? resolvePlain(raw) : .string(raw)
+    }
+
+    /// Core-schema resolution of an untagged plain scalar.
+    private static func resolvePlain(_ raw: String) -> JSONValue {
         let trimmed = raw.trimmingCharacters(in: .whitespaces)
         switch trimmed {
         case "", "~", "null", "Null", "NULL": return .null
@@ -89,40 +119,48 @@ public enum YAMLBridge {
         return .string(raw)
     }
 
-    /// Convert a YAML core-schema number lexeme to a valid JSON number lexeme.
-    /// Handles sign, leading zeros, hex/octal (YAML 1.1 legacy), and floats.
+    /// The JSON number lexeme for a YAML core-schema number, or nil. Digits are kept as
+    /// written (`1.10` stays `1.10`): only what JSON forbids is changed, i.e. a `+`,
+    /// leading zeros, a missing digit around the point, and hex/octal.
     static func canonicalJSONNumber(_ text: String) -> String? {
         var s = Substring(text)
-        var negative = false
-        if s.hasPrefix("-") { negative = true; s = s.dropFirst() }
+        var sign = ""
+        if s.hasPrefix("-") { sign = "-"; s = s.dropFirst() }
         else if s.hasPrefix("+") { s = s.dropFirst() }
-        guard !s.isEmpty else { return nil }
 
         // YAML 1.1 legacy bases sometimes appear in real-world specs.
-        if s.hasPrefix("0x") || s.hasPrefix("0X") {
-            guard let v = UInt64(s.dropFirst(2), radix: 16) else { return nil }
-            return (negative ? "-" : "") + String(v)
-        }
-        if s.hasPrefix("0o") || s.hasPrefix("0O") {
-            guard let v = UInt64(s.dropFirst(2), radix: 8) else { return nil }
-            return (negative ? "-" : "") + String(v)
-        }
+        if s.hasPrefix("0x") || s.hasPrefix("0X") { return UInt64(s.dropFirst(2), radix: 16).map { sign + String($0) } }
+        if s.hasPrefix("0o") || s.hasPrefix("0O") { return UInt64(s.dropFirst(2), radix: 8).map { sign + String($0) } }
 
-        // Plain decimal integer (JSON forbids leading zeros; normalize them).
-        if s.allSatisfy({ $0.isASCII && $0.isNumber }) {
-            let digits = String(s.drop(while: { $0 == "0" }))
-            let body = digits.isEmpty ? "0" : digits
-            return (negative && body != "0" ? "-" : "") + body
+        func takeDigits() -> Substring {
+            let digits = s.prefix { $0.isASCII && $0.isNumber }
+            s = s.dropFirst(digits.count)
+            return digits
         }
-
-        // Float: digits with '.' and/or exponent.
-        let pattern = #"^[0-9]+(\.[0-9]*)?([eE][-+]?[0-9]+)?$|^\.[0-9]+([eE][-+]?[0-9]+)?$|^[0-9]+\.[0-9]*([eE][-+]?[0-9]+)?$"#
-        guard s.range(of: pattern, options: .regularExpression) != nil, let d = Double(s) else { return nil }
-        guard d.isFinite else { return nil }
-        // Re-emit a canonical JSON lexeme (keeps full Double precision).
-        var canonical = String(d)
-        if canonical.hasPrefix("-") { canonical.removeFirst() }
-        return (negative ? "-" : "") + canonical
+        let whole = takeDigits()
+        var lexeme = String(whole.drop { $0 == "0" })
+        if lexeme.isEmpty { lexeme = "0" }
+        var fraction: Substring = ""
+        if s.hasPrefix(".") {
+            s = s.dropFirst()
+            fraction = takeDigits()
+            lexeme += "." + (fraction.isEmpty ? "0" : fraction)
+        }
+        guard !whole.isEmpty || !fraction.isEmpty else { return nil }
+        if let e = s.first, e == "e" || e == "E" {
+            s = s.dropFirst()
+            lexeme.append(e)
+            if let exponentSign = s.first, exponentSign == "-" || exponentSign == "+" {
+                s = s.dropFirst()
+                lexeme.append(exponentSign)
+            }
+            let exponent = takeDigits()
+            guard !exponent.isEmpty else { return nil }
+            lexeme += exponent
+        }
+        // An exponent past Double's range is more likely an id (`12e4567`) than a number.
+        guard s.isEmpty, Double(lexeme)?.isFinite == true else { return nil }
+        return sign + lexeme
     }
 
     /// Serialize the JSON tree as YAML (mapping order preserved).
@@ -149,7 +187,9 @@ public enum YAMLBridge {
         case .object(let obj):
             var pairs: [(Yams.Node, Yams.Node)] = []
             for entry in obj.entries {
-                pairs.append((Yams.Node(entry.key, .implicit, .plain), try toNode(entry.value, depth: depth + 1)))
+                // Unquoted, a literal "<<" would read back as a merge.
+                let key = Yams.Node(entry.key, .implicit, entry.key == "<<" ? .doubleQuoted : .plain)
+                pairs.append((key, try toNode(entry.value, depth: depth + 1)))
             }
             return Yams.Node(pairs, .implicit, .block)
         }

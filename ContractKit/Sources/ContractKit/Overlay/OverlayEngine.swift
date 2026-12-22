@@ -71,122 +71,114 @@ public enum OverlayEngine {
 
     public static func apply(_ overlay: OverlayDocument, to source: JSONValue) -> (document: JSONValue, report: ApplicationReport) {
         var document = source
-        var reports: [ActionReport] = []
+        let reports = overlay.actions.enumerated().map { apply($0.element, index: $0.offset, to: &document) }
+        return (document, ApplicationReport(overlayVersion: overlay.overlay, actions: reports))
+    }
 
-        for (index, action) in overlay.actions.enumerated() {
-            let query: JSONPathQuery
-            do {
-                query = try JSONPathQuery.parse(action.target)
-            } catch let error as JSONPathError {
-                let outcome: ActionOutcome
-                switch error {
-                case .syntax(let m): outcome = .invalidTarget(m)
-                case .unsupported(let m): outcome = .unsupported(m)
-                }
-                reports.append(ActionReport(actionIndex: index, target: action.target,
-                                            description: action.description, outcome: outcome, matchedAddresses: []))
-                continue
-            } catch {
-                reports.append(ActionReport(actionIndex: index, target: action.target,
-                                            description: action.description,
-                                            outcome: .invalidTarget(String(describing: error)), matchedAddresses: []))
-                continue
-            }
-
-            let matches = query.evaluate(on: document)
-            let addresses = matches.map { formatAddress($0.address) }
-
-            if matches.isEmpty {
-                reports.append(ActionReport(actionIndex: index, target: action.target,
-                                            description: action.description, outcome: .orphaned, matchedAddresses: []))
-                continue
-            }
-
-            if action.isRemoval {
-                removeNodes(at: matches.map(\.address), from: &document)
-                reports.append(ActionReport(actionIndex: index, target: action.target,
-                                            description: action.description,
-                                            outcome: .applied(matchedNodes: matches.count), matchedAddresses: addresses))
-                continue
-            }
-
-            if let updateValue = action.update {
-                do {
-                    for match in matches {
-                        let merged = try merge(target: match.value, update: updateValue, targetDescription: formatAddress(match.address))
-                        document.setValue(at: match.address, to: merged)
-                    }
-                    reports.append(ActionReport(actionIndex: index, target: action.target,
-                                                description: action.description,
-                                                outcome: .applied(matchedNodes: matches.count), matchedAddresses: addresses))
-                } catch {
-                    reports.append(ActionReport(actionIndex: index, target: action.target,
-                                                description: action.description,
-                                                outcome: .failed(String(describing: error)), matchedAddresses: addresses))
-                }
-                continue
-            }
-
-            if let copyPath = action.copy {
-                do {
-                    let copyQuery = try JSONPathQuery.parse(copyPath)
-                    let copied = copyQuery.evaluate(on: document).map(\.value)
-                    for match in matches {
-                        var merged = match.value
-                        for copiedValue in copied {
-                            merged = try merge(target: merged, update: copiedValue, targetDescription: formatAddress(match.address))
-                        }
-                        document.setValue(at: match.address, to: merged)
-                    }
-                    reports.append(ActionReport(actionIndex: index, target: action.target,
-                                                description: action.description,
-                                                outcome: .applied(matchedNodes: matches.count), matchedAddresses: addresses))
-                } catch let error as JSONPathError {
-                    reports.append(ActionReport(actionIndex: index, target: action.target,
-                                                description: action.description,
-                                                outcome: .invalidTarget("copy: \(error.description)"), matchedAddresses: addresses))
-                } catch {
-                    reports.append(ActionReport(actionIndex: index, target: action.target,
-                                                description: action.description,
-                                                outcome: .failed(String(describing: error)), matchedAddresses: addresses))
-                }
-                continue
-            }
-
-            reports.append(ActionReport(actionIndex: index, target: action.target,
-                                        description: action.description, outcome: .inert, matchedAddresses: addresses))
+    /// Applies one action to the current document state.
+    static func apply(_ action: OverlayDocument.Action, index: Int, to document: inout JSONValue) -> ActionReport {
+        func report(_ outcome: ActionOutcome, _ addresses: [String] = []) -> ActionReport {
+            ActionReport(actionIndex: index, target: action.target, description: action.description,
+                         outcome: outcome, matchedAddresses: addresses)
+        }
+        let query: JSONPathQuery
+        do {
+            query = try JSONPathQuery.parse(action.target)
+        } catch JSONPathError.unsupported(let message) {
+            return report(.unsupported(message))
+        } catch JSONPathError.syntax(let message) {
+            return report(.invalidTarget(message))
+        } catch {
+            return report(.invalidTarget(String(describing: error)))
         }
 
-        return (document, ApplicationReport(overlayVersion: overlay.overlay, actions: reports))
+        var matches = query.evaluate(on: document)
+        guard !matches.isEmpty else { return report(.orphaned) }
+        let addresses = matches.map { formatAddress($0.address) }
+        let applied = report(.applied(matchedNodes: matches.count), addresses)
+
+        if action.isRemoval {
+            removeNodes(at: matches.map(\.address), from: &document)
+            return applied
+        }
+
+        let updates: [JSONValue]
+        if let update = action.update {
+            updates = [update]
+        } else if let copyPath = action.copy {
+            do {
+                updates = try JSONPathQuery.parse(copyPath).evaluate(on: document).map(\.value)
+            } catch {
+                return report(.invalidTarget("copy: \(error)"), addresses)
+            }
+            // Spec-legal, but nothing was copied: as inert as a target matching nothing.
+            if updates.isEmpty { return report(.orphaned, addresses) }
+        } else {
+            return report(.inert, addresses)
+        }
+
+        do {
+            if matches.count == 1, updates.count == 1 {
+                // The usual case, and one overlay can hold thousands (a created request
+                // each): merged in place, so `$.paths` isn't copied for every one.
+                try checkMergeable(matches[0].value, updates[0], targetDescription: addresses[0])
+                let address = matches[0].address
+                matches = []
+                document.modify(at: address[...]) { mergeInPlace(&$0, updates[0]) }
+            } else {
+                for match in matches {
+                    let merged = try updates.reduce(match.value) {
+                        try merge(target: $0, update: $1, targetDescription: formatAddress(match.address))
+                    }
+                    document.setValue(at: match.address, to: merged)
+                }
+            }
+            return applied
+        } catch {
+            return report(.failed(String(describing: error)), addresses)
+        }
     }
 
     // MARK: Merge semantics (spec-exact)
 
     static func merge(target: JSONValue, update: JSONValue, targetDescription: String) throws -> JSONValue {
+        try checkMergeable(target, update, targetDescription: targetDescription)
+        var result = target
+        mergeInPlace(&result, update)
+        return result
+    }
+
+    /// Throws for the combinations the spec makes an error, anywhere in the update.
+    private static func checkMergeable(_ target: JSONValue, _ update: JSONValue, targetDescription: String) throws {
         switch (target, update) {
         case (.object(let a), .object(let b)):
-            var result = a
-            for (key, updateValue) in b.entries {
+            for (key, value) in b.entries {
                 if let existing = a[key] {
-                    result.set(key, try merge(target: existing, update: updateValue, targetDescription: targetDescription + "['\(key)']"))
-                } else {
-                    result.set(key, updateValue) // update adds new members
+                    try checkMergeable(existing, value, targetDescription: targetDescription + "['\(key)']")
                 }
             }
-            return .object(result)
-        case (.array(let a), .array(let b)):
-            return .array(a + b)
-        case (.null, .null), (.null, .bool), (.null, .number), (.null, .string),
-             (.bool, .null), (.bool, .bool), (.bool, .number), (.bool, .string),
-             (.number, .null), (.number, .bool), (.number, .number), (.number, .string),
-             (.string, .null), (.string, .bool), (.string, .number), (.string, .string):
-            return update
+        case (.array, .array): break
+        case (.object, _), (.array, _), (_, .object), (_, .array):
+            throw EngineError.incompatibleUpdate(target: targetDescription, targetType: typeName(target),
+                                                 updateType: typeName(update))
+        default: break
+        }
+    }
+
+    /// Merges an update that `checkMergeable` accepted: objects recursively (new members
+    /// are added), arrays by concatenation, primitives by replacement.
+    private static func mergeInPlace(_ target: inout JSONValue, _ update: JSONValue) {
+        switch (target, update) {
+        case (.object(var a), .object(let b)):
+            target = .null
+            for (key, value) in b.entries where !a.modify(key, { mergeInPlace(&$0, value) }) { a.append(key, value) }
+            target = .object(a)
+        case (.array(var a), .array(let b)):
+            target = .null
+            a += b
+            target = .array(a)
         default:
-            throw EngineError.incompatibleUpdate(
-                target: targetDescription,
-                targetType: typeName(target),
-                updateType: typeName(update)
-            )
+            target = update
         }
     }
 

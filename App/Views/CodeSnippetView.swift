@@ -25,7 +25,7 @@ struct CodeSnippetButton: View {
 
 private struct CodeSnippetPanel: View {
     @Environment(AppModel.self) private var model
-    @AppStorage(PreferenceKey.codeLanguage) private var languageId = CodeSnippetGenerator.Language.curl.rawValue
+    @Preference(PreferenceKey.codeLanguage) private var languageId = CodeSnippetGenerator.Language.curl.rawValue
     @State private var includeAuth = true
     @State private var code: Result<String, Error>?
     @State private var lineCount = 1
@@ -36,7 +36,7 @@ private struct CodeSnippetPanel: View {
 
     var body: some View {
         let auth = model.currentAuth
-        let hasAuth = if case .none = auth { false } else { true }
+        let hasAuth = if case .none = auth { model.currentHasCookies } else { true }
         let isAWS = if case .awsSignature = auth { true } else { false }
         VStack(alignment: .leading, spacing: DS.space3) {
             HStack(spacing: DS.space3) {
@@ -86,7 +86,7 @@ private struct CodeSnippetPanel: View {
             HStack(alignment: .firstTextBaseline, spacing: DS.space3) {
                 VStack(alignment: .leading, spacing: DS.space1) {
                     if hasAuth {
-                        Toggle("Include authorization", isOn: $includeAuth)
+                        Toggle("Include authorization and cookies", isOn: $includeAuth)
                             .toggleStyle(.checkbox)
                     }
                     Text(footnote(hasAuth: hasAuth, isAWS: isAWS))
@@ -131,7 +131,7 @@ private struct CodeSnippetPanel: View {
     private func footnote(hasAuth: Bool, isAWS: Bool) -> String {
         var text = "As Send would issue it now: variables filled in"
         if hasAuth {
-            text += includeAuth ? ", with your credentials. Share it with care." : ", without authorization."
+            text += includeAuth ? ", with your credentials. Share it with care." : ", without authorization or cookies."
         } else {
             text += "."
         }

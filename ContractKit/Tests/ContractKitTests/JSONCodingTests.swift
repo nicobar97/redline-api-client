@@ -86,7 +86,7 @@ final class JSONCodingTests: XCTestCase {
         """
         let value = try YAMLBridge.parse(yaml)
         XCTAssertEqual(value["int"], .number("42"))
-        XCTAssertEqual(value["float"], .number("2.5"))
+        XCTAssertEqual(value["float"], .number("2.50")) // lexeme kept
         XCTAssertEqual(value["leadingZero"], .number("7"))
         XCTAssertEqual(value["hex"], .number("31"))
         XCTAssertEqual(value["boolTrue"], .bool(true))

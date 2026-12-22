@@ -212,6 +212,15 @@ final class ExportAndStoreTests: XCTestCase {
         try store.saveClientData(data)
         XCTAssertEqual(try store.loadClientData(), data)
     }
+
+    func testRequestReferenceBodyMediaTypeRoundTrip() throws {
+        typealias Reference = ClientData.RequestReference
+        let old = try JSONDecoder().decode(Reference.self, from: Data(#"{"id":"r","sourceId":"s","method":"POST","path":"/a"}"#.utf8))
+        XCTAssertEqual(old, Reference(id: "r", sourceId: "s", method: "POST", path: "/a"))
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(old), as: UTF8.self).contains("bodyMediaType"))
+        let chosen = Reference(id: "r", sourceId: "s", method: "POST", path: "/a", bodyMediaType: "application/xml")
+        XCTAssertEqual(try JSONDecoder().decode(Reference.self, from: JSONEncoder().encode(chosen)), chosen)
+    }
 }
 final class ExportMatrixTests: XCTestCase {
     func testThreeArtifactsInBothFormats() throws {

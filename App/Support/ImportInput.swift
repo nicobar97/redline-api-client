@@ -38,12 +38,15 @@ extension ImportInput {
     /// clipboard holds a valid cURL command and the field now contains its start
     /// (the field may have flattened its line breaks, so the clipboard's text is
     /// what's used). Typing never matches: only a paste puts the clipboard in.
-    static func pastedCurl(old: String, new: String, clipboard: String?) -> String? {
-        guard let clipboard, recognize(clipboard) == .curl else { return nil }
+    static func pastedCurl(old: String, new: String, clipboard: @autoclosure () -> String?) -> String? {
+        // Cheapest first: this runs on every keystroke in a URL field, and parsing a
+        // clipboard with a whole OpenAPI document in it stalled typing.
+        guard new.range(of: "curl", options: .caseInsensitive) != nil, let clipboard = clipboard(),
+              clipboard.drop(while: \.isWhitespace).prefix(5).lowercased() == "curl " else { return nil }
         let head = clipboard.trimmingCharacters(in: .whitespacesAndNewlines)
             .prefix { $0 != "\n" && $0 != "\r" && $0 != "\\" }
             .prefix(24)
-        guard head.count >= 5, new.contains(head), !old.contains(head) else { return nil }
+        guard head.count >= 5, new.contains(head), !old.contains(head), recognize(clipboard) == .curl else { return nil }
         return clipboard
     }
 }

@@ -127,7 +127,7 @@ struct ContentView: View {
 /// (split view, toolbar, title, every sheet and alert).
 private struct DetailColumn: View {
     @Environment(AppModel.self) private var model
-    @AppStorage(PreferenceKey.collectionBar) private var collectionBar = CollectionBarMode.multiple.rawValue
+    @Preference(PreferenceKey.collectionBar) private var collectionBar = CollectionBarMode.multiple.rawValue
 
     var body: some View {
         let mode = CollectionBarMode(rawValue: collectionBar) ?? .multiple

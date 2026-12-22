@@ -36,8 +36,10 @@ extension AppModel {
             let collection = clientData.collections.first { $0.id == collectionId }
             if let ref = collection?.items.reference(method: converted.method, path: converted.path) {
                 openRequest(ref, collectionId: collectionId)
+                errorMessage = "\(converted.method) \(converted.path) already exists in this collection."
+            } else {
+                reattach(method: converted.method, path: converted.path, collectionId: collectionId)
             }
-            errorMessage = "\(converted.method) \(converted.path) already exists in this collection."
             return
         }
         guard let ref = addCreatedRequest(converted, name: draft.name, sourceId: sourceId) else { return }
@@ -46,12 +48,32 @@ extension AppModel {
         statusMessage = "cURL imported as \(converted.method) \(converted.path)"
     }
 
+    /// Adds back a request that was removed from its collection while its operation stayed
+    /// in the contract ("already exists" used to be the only answer), and opens it.
+    func reattach(method: String, path: String, collectionId: String, folderId: String? = nil) {
+        guard let sourceId = clientData.collections.first(where: { $0.id == collectionId })?.sourceId else { return }
+        if selectedCollectionId != collectionId { selectCollection(collectionId) }
+        let op = operation(method: method, path: path)
+        let ref = ClientData.RequestReference(sourceId: sourceId, method: method, path: path,
+                                              operationId: op?.operationId, displayName: op?.summary)
+        updateCollection(collectionId) { collection in
+            if let folderId {
+                collection.items = collection.items.inserting(.request(ref), intoFolder: folderId)
+            } else {
+                collection.items.append(.request(ref))
+            }
+        }
+        openRequest(ref, collectionId: collectionId)
+        statusMessage = "\(method) \(path) is in the contract: added back to the collection as it is there"
+    }
+
     /// A cURL command pasted into a request's URL field: its method, URL, headers
     /// and body become that request's unsaved edits, as if typed (⌘S saves them,
     /// and closing without saving discards them). Headers the request declares
     /// take the pasted values; the others are added; declared ones the command
-    /// doesn't name stay. An Authorization header becomes the request's auth, in
-    /// the Keychain, as a cURL import does (credentials never go in the Overlay).
+    /// doesn't name stay. An Authorization header becomes the request's auth and
+    /// `-b` cookies its own cookies, in the Keychain, as a cURL import does
+    /// (credentials never go in the Overlay).
     func applyCurl(_ command: String, toRequest key: String, operation op: ApiOperation) throws {
         let parsed = try CurlRequestParser.parse(command)
         var authorization: String?
@@ -60,6 +82,7 @@ extension AppModel {
         for (name, value) in parsed.headers {
             switch name.lowercased() {
             case "authorization": authorization = value
+            case "cookie": addOwnCookies(CookiePair.parse(value), forKey: key)
             case "content-type": contentType = value
             default: headers[name] = value
             }
@@ -89,7 +112,7 @@ extension AppModel {
     }
 
     /// Writes the converted operation into the source's Overlay and stores any
-    /// Authorization header as the request's auth (Keychain). Returns the reference
+    /// Authorization header and cookies as the request's own (Keychain). Returns the reference
     /// to insert; the caller decides where it goes in the tree.
     func addCreatedRequest(_ converted: OperationDraftConverter.Result, name: String,
                            sourceId: String, refId: String = UUID().uuidString) -> ClientData.RequestReference? {
@@ -99,6 +122,7 @@ extension AppModel {
         if let authorization = converted.authorization {
             setAuth(forKey: refId, AuthProfile(authorizationHeader: authorization))
         }
+        addOwnCookies(converted.cookies, forKey: refId)
         return ClientData.RequestReference(id: refId, sourceId: sourceId, method: converted.method,
                                            path: converted.path, displayName: name)
     }
@@ -122,13 +146,13 @@ extension AppModel {
     }
 
     func operationExists(method: String, path: String, sourceId: String) -> Bool {
-        guard let (doc, _) = try? store.effectiveDocument(sourceId: sourceId) else { return false }
+        guard let doc = effectiveDocument(sourceId: sourceId) else { return false }
         return doc.value(atKeyPath: OperationLocation.keyPath(method: method, path: path)) != nil
     }
 
     /// `/new-request`, `/new-request-2`, … — the first that is free for `method`.
     func uniquePath(_ base: String, method: String, sourceId: String) -> String {
-        guard let (doc, _) = try? store.effectiveDocument(sourceId: sourceId) else { return base }
+        guard let doc = effectiveDocument(sourceId: sourceId) else { return base }
         var candidate = base
         var n = 2
         while doc.value(atKeyPath: OperationLocation.keyPath(method: method, path: candidate)) != nil {
@@ -179,6 +203,8 @@ extension AppModel {
         copy.id = UUID().uuidString
         copy.name = "Copy of \(original.name)"
         updateCollection(collectionId) { $0.items.append(.draft(copy)) }
+        setAuth(forKey: RequestKey.draft(copy.id), requestAuth(forKey: RequestKey.draft(id)))
+        setOwnCookies(ownCookies(forKey: RequestKey.draft(id)), forKey: RequestKey.draft(copy.id))
         openDraft(copy.id, collectionId: collectionId)
     }
 

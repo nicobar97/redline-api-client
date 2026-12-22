@@ -42,6 +42,8 @@ public enum Reconciler {
                    let (method, path, rest) = operationSteps(steps), rest == [.key("parameters")] {
                     return .parameter(method: method, path: path, location: location, name: name)
                 }
+                // Any other filter below an operation still belongs to that operation.
+                if let (method, path, _) = operationSteps(steps) { return .operation(method: method, path: path) }
                 return .unknown(target: target)
             default: return .unknown(target: target)
             }
@@ -122,67 +124,51 @@ public enum Reconciler {
 
     public static func diff(old: JSONValue, new: JSONValue) -> SourceDiff {
         var result = SourceDiff()
-        let oldOps = operations(old)
-        let newOps = operations(new)
-
-        for key in newOps.keys where oldOps[key] == nil { result.addedOperations.append(key) }
-        for key in oldOps.keys where newOps[key] == nil { result.removedOperations.append(key) }
-        for key in oldOps.keys {
-            if let newValue = newOps[key], !oldOps[key]!.semanticallyEquals(newValue) {
-                result.changedOperations.append(key)
-            }
-        }
+        // Results are listed in document order.
+        let oldOps = operations(old), newOps = operations(new)
+        let oldValues = Dictionary(oldOps, uniquingKeysWith: { first, _ in first })
+        let newValues = Dictionary(newOps, uniquingKeysWith: { first, _ in first })
+        result.addedOperations = newOps.map(\.0).filter { oldValues[$0] == nil }
+        result.removedOperations = oldOps.map(\.0).filter { newValues[$0] == nil }
+        result.changedOperations = oldOps.filter { newValues[$0.0]?.semanticallyEquals($0.1) == false }.map(\.0)
 
         // Rename candidates: same operationId, different path/method.
-        var oldById: [String: OperationKey] = [:]
-        for (key, value) in oldOps {
-            if let id = value["operationId"]?.stringValue { oldById[id] = key }
+        var removedById: [String: OperationKey] = [:]
+        for key in result.removedOperations {
+            if let id = oldValues[key]?["operationId"]?.stringValue { removedById[id] = key }
         }
         for key in result.addedOperations {
-            if let id = newOps[key]?["operationId"]?.stringValue,
-               let oldKey = oldById[id], result.removedOperations.contains(oldKey) {
+            if let id = newValues[key]?["operationId"]?.stringValue, let oldKey = removedById[id] {
                 result.renameCandidates.append((from: oldKey, to: key, operationId: id))
             }
         }
 
-        let oldSchemas = schemaMap(old)
-        let newSchemas = schemaMap(new)
-        for name in newSchemas.keys where oldSchemas[name] == nil { result.addedSchemas.append(name) }
-        for name in oldSchemas.keys where newSchemas[name] == nil { result.removedSchemas.append(name) }
-        for name in oldSchemas.keys {
-            if let newValue = newSchemas[name], !oldSchemas[name]!.semanticallyEquals(newValue) {
-                result.changedSchemas.append(name)
-            }
-        }
+        let oldSchemas = schemas(old), newSchemas = schemas(new)
+        let oldByName = Dictionary(oldSchemas, uniquingKeysWith: { first, _ in first })
+        let newByName = Dictionary(newSchemas, uniquingKeysWith: { first, _ in first })
+        result.addedSchemas = newSchemas.map(\.0).filter { oldByName[$0] == nil }
+        result.removedSchemas = oldSchemas.map(\.0).filter { newByName[$0] == nil }
+        result.changedSchemas = oldSchemas.filter { newByName[$0.0]?.semanticallyEquals($0.1) == false }.map(\.0)
         return result
     }
 
-    static func operations(_ doc: JSONValue) -> [OperationKey: JSONValue] {
-        var result: [OperationKey: JSONValue] = [:]
-        guard let paths = doc["paths"]?.objectValue else { return result }
-        for (path, item) in paths.entries {
-            guard let obj = item.objectValue else { continue }
-            for (method, op) in OperationLocation.operations(in: obj) {
-                result[OperationKey(method: method, path: path)] = op
-            }
+    private static func operations(_ doc: JSONValue) -> [(OperationKey, JSONValue)] {
+        (doc["paths"]?.objectValue?.entries ?? []).flatMap { path, item in
+            item.objectValue.map(OperationLocation.operations)?.map { (OperationKey(method: $0.method, path: path), $0.value) } ?? []
         }
-        return result
     }
 
-    static func schemaMap(_ doc: JSONValue) -> [String: JSONValue] {
-        var result: [String: JSONValue] = [:]
-        guard let schemas = doc.value(atKeyPath: ["components", "schemas"])?.objectValue else { return result }
-        for (name, schema) in schemas.entries { result[name] = schema }
-        return result
+    private static func schemas(_ doc: JSONValue) -> [(String, JSONValue)] {
+        (doc.value(atKeyPath: ["components", "schemas"])?.objectValue?.entries ?? []).map { ($0.key, $0.value) }
     }
 
     // MARK: Action reconciliation
 
     public enum ActionStatus: Equatable, Sendable {
-        /// Target matches in the new source and the underlying node is unchanged.
+        /// Target matches in the new source, and what the action touches is unchanged.
         case intact
-        /// Target matches but the provider changed the node — customization will be
-        /// reapplied over new content; review for conflicts.
+        /// Target matches but the provider changed what the action touches — the
+        /// customization is reapplied over new content; review for conflicts.
         case targetChanged
         /// Target no longer matches: node deleted, renamed or restructured.
         case orphaned(reason: String)
@@ -209,10 +195,19 @@ public enum Reconciler {
 
     public static func reconcile(overlay: OverlayDocument, oldSource: JSONValue, newSource: JSONValue) -> ReconciliationReport {
         let sourceDiff = diff(old: oldSource, new: newSource)
+        // An action can target what an earlier one added (`$` adds `servers`, then
+        // `$.servers[0].url` edits it), so each is checked against both documents as the
+        // actions before it left them.
+        var oldDocument = oldSource
+        var newDocument = newSource
         var reports: [ActionReconciliation] = []
 
         for (index, action) in overlay.actions.enumerated() {
             let identity = identity(ofTarget: action.target)
+            defer {
+                _ = OverlayEngine.apply(action, index: index, to: &oldDocument)
+                _ = OverlayEngine.apply(action, index: index, to: &newDocument)
+            }
             let status: ActionStatus
             var suggestions: [(from: OperationKey, to: OperationKey, operationId: String)] = []
 
@@ -223,13 +218,13 @@ public enum Reconciler {
                 continue
             }
 
-            let oldMatches = query.evaluate(on: oldSource)
-            let newMatches = query.evaluate(on: newSource)
+            let oldMatches = query.evaluate(on: oldDocument)
+            let newMatches = query.evaluate(on: newDocument)
 
             if newMatches.isEmpty {
                 var reason = "target matches no nodes in the new source"
                 switch identity {
-                case .operation(let m, let p):
+                case .operation(let m, let p), .parameter(let m, let p, _, _):
                     let key = OperationKey(method: m, path: p)
                     if sourceDiff.removedOperations.contains(key) { reason = "operation was removed by the provider" }
                     suggestions = sourceDiff.renameCandidates.filter { $0.from == key }
@@ -244,8 +239,9 @@ public enum Reconciler {
             } else {
                 let oldValues = oldMatches.map(\.value)
                 let newValues = newMatches.map(\.value)
+                let touched = action.isRemoval ? nil : action.update
                 let same = oldValues.count == newValues.count &&
-                    zip(oldValues, newValues).allSatisfy { $0.semanticallyEquals($1) }
+                    zip(oldValues, newValues).allSatisfy { unchanged($0, $1, whereTouchedBy: touched) }
                 status = same ? .intact : .targetChanged
             }
 
@@ -254,5 +250,16 @@ public enum Reconciler {
         }
 
         return ReconciliationReport(diff: sourceDiff, actions: reports)
+    }
+
+    /// Whether `old` and `new` agree on the members `update` writes to. Without an
+    /// update (a removal or a copy) the whole node counts. An unrelated change next to a
+    /// customization isn't a conflict: `$.paths` changes in almost every release.
+    private static func unchanged(_ old: JSONValue?, _ new: JSONValue?, whereTouchedBy update: JSONValue?) -> Bool {
+        if let members = update?.objectValue, old == nil || old?.objectValue != nil, new == nil || new?.objectValue != nil {
+            return members.entries.allSatisfy { unchanged(old?[$0.key], new?[$0.key], whereTouchedBy: $0.value) }
+        }
+        guard let old, let new else { return old == nil && new == nil }
+        return old.semanticallyEquals(new)
     }
 }

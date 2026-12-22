@@ -26,193 +26,220 @@ enum SyntaxLanguage: String {
 }
 
 enum SyntaxHighlighter {
+    /// One colored run, in UTF-16 offsets (what `NSString`, and so AppKit text, uses).
+    struct Token: Sendable, Equatable {
+        enum Kind: Sendable { case key, string, number, literal, tag, attribute, comment, punctuation }
+        var kind: Kind
+        var range: NSRange
+    }
+
+    static func tokens(_ text: String, language: SyntaxLanguage) -> [Token] {
+        let units = Array(text.utf16)
+        switch language {
+        case .json: return json(units)
+        case .yaml: return yaml(units)
+        case .xml: return xml(units)
+        case .plain: return []
+        }
+    }
+
+    /// For small texts shown in SwiftUI; a response body colors its tokens in `CodeTextView`.
     static func highlight(_ text: String, language: SyntaxLanguage, fontSize: CGFloat = 11) -> AttributedString {
         var attributed = AttributedString(text)
         attributed.font = .system(size: fontSize, design: .monospaced)
         let bold = Font.system(size: fontSize, weight: .semibold, design: .monospaced)
-        switch language {
-        case .json: highlightJSON(text, into: &attributed, bold: bold)
-        case .yaml: highlightYAML(text, into: &attributed, bold: bold)
-        case .xml: highlightXML(text, into: &attributed)
-        case .plain: break
+        for token in tokens(text, language: language) {
+            guard let range = Range(token.range, in: text), let bounds = Range(range, in: attributed) else { continue }
+            attributed[bounds].foregroundColor = Color(nsColor: color(token.kind))
+            if token.kind == .literal { attributed[bounds].font = bold }
         }
         return attributed
     }
 
     // MARK: Palette (Xcode's Default theme, light / dark)
 
-    /// Object keys and YAML keys (Xcode: "Other Properties").
-    static let keyColor = dynamic(light: 0x326D74, dark: 0x67B7A4)
-    static let stringColor = dynamic(light: 0xC41A16, dark: 0xFC6A5D)
-    static let numberColor = dynamic(light: 0x1C00CF, dark: 0xD0BF69)
-    /// `true`, `false`, `null` (Xcode: "Keywords", bold).
-    static let literalColor = dynamic(light: 0x9B2393, dark: 0xFC5FA3)
-    static let tagColor = dynamic(light: 0x0B4F79, dark: 0x5DD8FF)
-    static let attributeColor = dynamic(light: 0x815F03, dark: 0xBF8555)
-    static let commentColor = dynamic(light: 0x5D6C79, dark: 0x6C7986)
-    static let punctuationColor = Color.secondary
+    static func color(_ kind: Token.Kind) -> NSColor {
+        switch kind {
+        case .key: keyColor
+        case .string: stringColor
+        case .number: numberColor
+        case .literal: literalColor
+        case .tag: tagColor
+        case .attribute: attributeColor
+        case .comment: commentColor
+        case .punctuation: .secondaryLabelColor
+        }
+    }
 
-    private static func dynamic(light: UInt32, dark: UInt32) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
+    /// Object keys and YAML keys (Xcode: "Other Properties").
+    private static let keyColor = dynamic(light: 0x326D74, dark: 0x67B7A4)
+    private static let stringColor = dynamic(light: 0xC41A16, dark: 0xFC6A5D)
+    private static let numberColor = dynamic(light: 0x1C00CF, dark: 0xD0BF69)
+    /// `true`, `false`, `null` (Xcode: "Keywords", bold).
+    private static let literalColor = dynamic(light: 0x9B2393, dark: 0xFC5FA3)
+    private static let tagColor = dynamic(light: 0x0B4F79, dark: 0x5DD8FF)
+    private static let attributeColor = dynamic(light: 0x815F03, dark: 0xBF8555)
+    private static let commentColor = dynamic(light: 0x5D6C79, dark: 0x6C7986)
+
+    private static func dynamic(light: UInt32, dark: UInt32) -> NSColor {
+        NSColor(name: nil) { appearance in
             let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             let hex = isDark ? dark : light
             return NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
                            green: CGFloat((hex >> 8) & 0xFF) / 255,
                            blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
-        })
-    }
-
-    private static func paint(_ attributed: inout AttributedString, _ range: Range<String.Index>, _ color: Color,
-                              bold: Font? = nil) {
-        guard let lower = AttributedString.Index(range.lowerBound, within: attributed),
-              let upper = AttributedString.Index(range.upperBound, within: attributed) else { return }
-        attributed[lower..<upper].foregroundColor = color
-        if let bold { attributed[lower..<upper].font = bold }
-    }
-
-    // MARK: JSON
-
-    private static func highlightJSON(_ text: String, into attributed: inout AttributedString, bold: Font) {
-        // UTF-16 code units, so offsets match `String.Index(utf16Offset:)` even with
-        // emoji (scalars would shift every color after one). JSON's syntax is ASCII.
-        let scalars = Array(text.utf16)
-        var i = 0
-        func index(_ offset: Int) -> String.Index {
-            String.Index(utf16Offset: offset, in: text)
         }
-        func ch(_ c: Character) -> UInt16 { UInt16(c.asciiValue!) }
-        while i < scalars.count {
-            let c = scalars[i]
+    }
+
+    // MARK: Scanning (one pass over the UTF-16 units; the syntax itself is ASCII)
+
+    private static func ch(_ c: Unicode.Scalar) -> UInt16 { UInt16(c.value) }
+
+    private static func token(_ kind: Token.Kind, _ start: Int, _ end: Int) -> Token {
+        Token(kind: kind, range: NSRange(location: start, length: end - start))
+    }
+
+    private static func isBlank(_ c: UInt16) -> Bool { c == 0x20 || c == 0x09 || c == 0x0D }
+
+    private static func isDigit(_ c: UInt16) -> Bool { c >= 0x30 && c <= 0x39 }
+
+    private static func json(_ s: [UInt16]) -> [Token] {
+        var tokens: [Token] = []
+        var i = 0
+        while i < s.count {
+            let c = s[i], start = i
             if c == ch("\"") {
-                let start = i
                 i += 1
-                while i < scalars.count {
-                    if scalars[i] == ch("\\") { i += 2; continue }
-                    if scalars[i] == ch("\"") { i += 1; break }
+                while i < s.count {
+                    if s[i] == ch("\\") { i += 2; continue }
                     i += 1
+                    if s[i - 1] == ch("\"") { break }
                 }
-                // Key if the next non-space character is a colon.
+                i = min(i, s.count)
+                // A key if the next non-space character is a colon.
                 var j = i
-                while j < scalars.count, scalars[j] == ch(" ") || scalars[j] == ch("\t") || scalars[j] == ch("\n") || scalars[j] == ch("\r") { j += 1 }
-                let isKey = j < scalars.count && scalars[j] == ch(":")
-                paint(&attributed, index(start)..<index(min(i, scalars.count)), isKey ? keyColor : stringColor)
-            } else if c == ch("-") || (c >= ch("0") && c <= ch("9")) {
-                let start = i
-                while i < scalars.count, isNumberScalar(scalars[i]) { i += 1 }
-                paint(&attributed, index(start)..<index(i), numberColor)
-            } else if c == ch("t") || c == ch("f") || c == ch("n") {
-                let start = i
-                while i < scalars.count, scalars[i] >= ch("a") && scalars[i] <= ch("z") { i += 1 }
-                let word = String(decoding: scalars[start..<i], as: UTF16.self)
-                if word == "true" || word == "false" || word == "null" {
-                    paint(&attributed, index(start)..<index(i), literalColor, bold: bold)
+                while j < s.count, isBlank(s[j]) || s[j] == 0x0A { j += 1 }
+                tokens.append(token(j < s.count && s[j] == ch(":") ? .key : .string, start, i))
+            } else if c == ch("-") || isDigit(c) {
+                while i < s.count, isDigit(s[i]) || [0x2E, 0x65, 0x45, 0x2B, 0x2D].contains(s[i]) { i += 1 }
+                tokens.append(token(.number, start, i))
+            } else if c >= ch("a"), c <= ch("z") {
+                while i < s.count, s[i] >= ch("a"), s[i] <= ch("z") { i += 1 }
+                if ["true", "false", "null"].contains(String(decoding: s[start..<i], as: UTF16.self)) {
+                    tokens.append(token(.literal, start, i))
                 }
-            } else if c == ch("{") || c == ch("}") || c == ch("[") || c == ch("]") || c == ch(":") || c == ch(",") {
-                paint(&attributed, index(i)..<index(i + 1), punctuationColor)
-                i += 1
             } else {
                 i += 1
-            }
-        }
-    }
-
-    private static func isNumberScalar(_ s: UInt16) -> Bool {
-        (s >= 0x30 && s <= 0x39) || s == 0x2E || s == 0x65 || s == 0x45 || s == 0x2B || s == 0x2D
-    }
-
-    // MARK: YAML (line-oriented)
-
-    private static func highlightYAML(_ text: String, into attributed: inout AttributedString, bold: Font) {
-        var offset = 0
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let lineStart = offset
-            let lineText = String(line)
-            offset += line.count + 1
-            let trimmed = lineText.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("#") {
-                paint(&attributed, text.index(text.startIndex, offsetBy: lineStart)..<text.index(text.startIndex, offsetBy: lineStart + line.count), commentColor)
-                continue
-            }
-            // Comments after content.
-            if let hash = lineText.firstIndex(of: "#") {
-                let col = lineText.distance(from: lineText.startIndex, to: hash)
-                paint(&attributed,
-                      text.index(text.startIndex, offsetBy: lineStart + col)..<text.index(text.startIndex, offsetBy: lineStart + line.count),
-                      commentColor)
-            }
-            // Key: indentation + name + colon.
-            if let colon = lineText.firstIndex(of: ":") {
-                let before = String(lineText[lineText.startIndex..<colon])
-                let indent = before.prefix(while: { $0 == " " || $0 == "-" || $0 == " " })
-                let name = before.dropFirst(indent.count)
-                if !name.isEmpty, name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" || $0 == "." || $0 == "/" || $0 == "'" || $0 == "\"" }) {
-                    let keyStart = lineStart + indent.count
-                    paint(&attributed,
-                          text.index(text.startIndex, offsetBy: keyStart)..<text.index(text.startIndex, offsetBy: lineStart + before.count),
-                          keyColor)
-                }
-                // Scalar value after colon.
-                let valueStart = lineText.distance(from: lineText.startIndex, to: colon) + 1
-                let value = String(lineText.dropFirst(valueStart)).trimmingCharacters(in: .whitespaces)
-                if !value.isEmpty, !value.hasPrefix("#") {
-                    let vStart = lineStart + valueStart + (String(lineText.dropFirst(valueStart)).prefix(while: { $0 == " " }).count)
-                    let (color, isBold) = yamlScalarColor(value)
-                    paint(&attributed,
-                          text.index(text.startIndex, offsetBy: vStart)..<text.index(text.startIndex, offsetBy: lineStart + line.count),
-                          color, bold: isBold ? bold : nil)
+                if [ch("{"), ch("}"), ch("["), ch("]"), ch(":"), ch(",")].contains(c) {
+                    tokens.append(token(.punctuation, start, i))
                 }
             }
         }
+        return tokens
+    }
+
+    /// Line by line. (It used to find each line by counting characters from the start
+    /// of the text, which took minutes on a large document.)
+    private static func yaml(_ s: [UInt16]) -> [Token] {
+        var tokens: [Token] = []
+        var line = 0
+        while line < s.count {
+            var end = line
+            while end < s.count, s[end] != 0x0A { end += 1 }
+            yamlLine(s, line, end, &tokens)
+            line = end + 1
+        }
+        return tokens
+    }
+
+    private static func yamlLine(_ s: [UInt16], _ lineStart: Int, _ lineEnd: Int, _ tokens: inout [Token]) {
+        var start = lineStart, end = lineEnd
+        // A comment starts at a `#` outside quotes, first on the line or after a space.
+        var quote: UInt16?
+        for i in start..<end {
+            if let open = quote {
+                if s[i] == open { quote = nil }
+            } else if s[i] == ch("\"") || s[i] == ch("'") {
+                if i == start || isBlank(s[i - 1]) || s[i - 1] == ch("[") || s[i - 1] == ch(",") { quote = s[i] }
+            } else if s[i] == ch("#"), i == start || isBlank(s[i - 1]) {
+                tokens.append(token(.comment, i, end))
+                end = i
+                break
+            }
+        }
+        while start < end, isBlank(s[start]) || (s[start] == ch("-") && (start + 1 >= end || isBlank(s[start + 1]))) { start += 1 }
+        while end > start, isBlank(s[end - 1]) { end -= 1 }
+        guard start < end else { return }
+        // A key ends at a colon followed by a space or the end of the line.
+        var valueStart = start
+        quote = nil
+        for i in start..<end {
+            if let open = quote {
+                if s[i] == open { quote = nil }
+            } else if i == start, s[i] == ch("\"") || s[i] == ch("'") {
+                quote = s[i]
+            } else if s[i] == ch(":"), i + 1 == end || isBlank(s[i + 1]) {
+                tokens.append(token(.key, start, i))
+                valueStart = i + 1
+                break
+            }
+        }
+        while valueStart < end, isBlank(s[valueStart]) { valueStart += 1 }
+        guard valueStart < end else { return }
+        tokens.append(token(yamlScalar(String(decoding: s[valueStart..<end], as: UTF16.self)), valueStart, end))
     }
 
     /// Every scalar gets a color, as in Xcode: unquoted text is a string too.
-    private static func yamlScalarColor(_ value: String) -> (Color, bold: Bool) {
-        if value == "true" || value == "false" || value == "null" || value == "~" { return (literalColor, true) }
-        if Double(value) != nil { return (numberColor, false) }
-        if value.hasPrefix("|") || value.hasPrefix(">") || value.hasPrefix("&") || value.hasPrefix("*") { return (punctuationColor, false) }
-        return (stringColor, false)
+    private static func yamlScalar(_ value: String) -> Token.Kind {
+        if ["true", "false", "null", "~"].contains(value) { return .literal }
+        if Double(value) != nil { return .number }
+        if let first = value.first, "|>&*".contains(first) { return .punctuation }
+        return .string
     }
 
-    // MARK: XML / HTML
-
-    private static func highlightXML(_ text: String, into attributed: inout AttributedString) {
-        var searchStart = text.startIndex
-        while let open = text.range(of: "<", range: searchStart..<text.endIndex) {
-            guard let close = text.range(of: ">", range: open.upperBound..<text.endIndex) else { break }
-            let tagRange = open.lowerBound..<close.upperBound
-            let tag = String(text[tagRange])
-            if tag.hasPrefix("<!--") {
-                if let end = text.range(of: "-->", range: open.lowerBound..<text.endIndex) {
-                    paint(&attributed, open.lowerBound..<end.upperBound, commentColor)
-                    searchStart = end.upperBound
-                    continue
-                }
-            }
-            paint(&attributed, tagRange, tagColor)
-            // Attribute names and quoted values inside the tag.
-            var cursor = open.upperBound
-            let inner = text[open.upperBound..<close.lowerBound]
-            var innerCursor = inner.startIndex
-            while let quote = inner.range(of: "\"", range: innerCursor..<inner.endIndex) {
-                guard let endQuote = inner.range(of: "\"", range: quote.upperBound..<inner.endIndex) else { break }
-                // Attribute name = word before '=' preceding the quote.
-                if let eq = inner.range(of: "=", options: .backwards, range: innerCursor..<quote.lowerBound) {
-                    var nameStart = eq.lowerBound
-                    while nameStart > inner.startIndex {
-                        let prev = inner.index(before: nameStart)
-                        let ch = inner[prev]
-                        if ch.isLetter || ch.isNumber || ch == "-" || ch == "_" || ch == ":" {
-                            nameStart = prev
-                        } else { break }
-                    }
-                    paint(&attributed, nameStart..<eq.lowerBound, attributeColor)
-                }
-                paint(&attributed, quote.lowerBound..<endQuote.upperBound, stringColor)
-                innerCursor = endQuote.upperBound
-                cursor = endQuote.upperBound
-            }
-            _ = cursor
-            searchStart = close.upperBound
+    private static func xml(_ s: [UInt16]) -> [Token] {
+        var tokens: [Token] = []
+        func matches(_ text: StaticString, at i: Int) -> Bool {
+            i + text.utf8CodeUnitCount <= s.count
+                && (0..<text.utf8CodeUnitCount).allSatisfy { s[i + $0] == UInt16(text.utf8Start[$0]) }
         }
+        func isName(_ c: UInt16) -> Bool {
+            isDigit(c) || (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || c > 0x7F
+                || [ch("-"), ch("_"), ch(":"), ch(".")].contains(c)
+        }
+        var i = 0
+        while i < s.count {
+            guard s[i] == ch("<") else { i += 1; continue }
+            let start = i
+            if matches("<!--", at: i) {
+                while i < s.count, !matches("-->", at: i) { i += 1 }
+                i = min(i + 3, s.count)
+                tokens.append(token(.comment, start, i))
+                continue
+            }
+            // The tag, then attribute names and quoted values over it.
+            var inner: [Token] = []
+            i += 1
+            while i < s.count, s[i] != ch(">") {
+                if s[i] == ch("\"") || s[i] == ch("'") {
+                    let open = i
+                    i += 1
+                    while i < s.count, s[i] != s[open] { i += 1 }
+                    i = min(i + 1, s.count)
+                    inner.append(token(.string, open, i))
+                } else if s[i] == ch("=") {
+                    var name = i
+                    while name > start + 1, isName(s[name - 1]) { name -= 1 }
+                    if name < i { inner.append(token(.attribute, name, i)) }
+                    i += 1
+                } else {
+                    i += 1
+                }
+            }
+            i = min(i + 1, s.count)
+            tokens.append(token(.tag, start, i))
+            tokens += inner
+        }
+        return tokens
     }
 }

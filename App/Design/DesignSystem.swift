@@ -474,7 +474,7 @@ extension View {
 }
 
 private struct MotionModifier<V: Equatable>: ViewModifier {
-    @AppStorage(PreferenceKey.motion) private var motion = MotionSpeed.standard.rawValue
+    @Preference(PreferenceKey.motion) private var motion = MotionSpeed.standard.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let value: V
 

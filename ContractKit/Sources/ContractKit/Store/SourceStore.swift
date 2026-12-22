@@ -62,32 +62,56 @@ public final class SourceStore {
         public var snapshots: [SnapshotInfo]
     }
 
-    public enum StoreError: Error, CustomStringConvertible {
+    public enum StoreError: LocalizedError, CustomStringConvertible {
         case unknownSource(String)
         case unknownSnapshot(String)
         case corruptMetadata(String)
+        /// The content parsed, but isn't an OpenAPI 3.x document (says what it is instead).
+        case notOpenAPI(String)
 
         public var description: String {
             switch self {
             case .unknownSource(let id): return "Unknown source '\(id)'"
             case .unknownSnapshot(let h): return "Unknown snapshot '\(h)'"
             case .corruptMetadata(let m): return "Corrupt store metadata: \(m)"
+            case .notOpenAPI(let found): return "This isn't an OpenAPI 3.x document: \(found)."
             }
         }
+
+        public var errorDescription: String? { description }
     }
 
     // MARK: Sources
 
+    /// Every readable source. One corrupt `source.json` doesn't hide the others: it is
+    /// left on disk and listed by `unreadableSources()`.
     public func listSources() throws -> [SourceRecord] {
-        let fm = FileManager.default
-        guard let entries = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey]) else { return [] }
-        var records: [SourceRecord] = []
-        for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-            let metaURL = entry.appendingPathComponent("source.json")
-            guard fm.fileExists(atPath: metaURL.path) else { continue }
-            records.append(try readRecord(at: metaURL))
+        scan().compactMap { try? $0.record.get() }
+    }
+
+    /// A source whose metadata can't be read.
+    public struct UnreadableSource: Equatable, Sendable {
+        public var id: String
+        /// Its `source.json`.
+        public var url: URL
+        public var reason: String
+    }
+
+    public func unreadableSources() -> [UnreadableSource] {
+        scan().compactMap { entry in
+            guard case .failure(let error) = entry.record else { return nil }
+            return UnreadableSource(id: entry.url.deletingLastPathComponent().lastPathComponent, url: entry.url,
+                                    reason: String(describing: error))
         }
-        return records
+    }
+
+    private func scan() -> [(url: URL, record: Result<SourceRecord, Error>)] {
+        let entries = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        return entries.sorted { $0.lastPathComponent < $1.lastPathComponent }.compactMap { entry in
+            let url = entry.appendingPathComponent("source.json")
+            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+            return (url, Result { try readRecord(at: url) })
+        }
     }
 
     /// Import raw document bytes as a new source with its first immutable snapshot.
@@ -95,11 +119,12 @@ public final class SourceStore {
     public func addSource(displayName: String, data: Data, remoteURL: String? = nil,
                           etag: String? = nil, lastModified: String? = nil,
                           origin: SnapshotInfo.Origin = .imported) throws -> SourceRecord {
+        let version = try Self.openAPIVersion(of: data)
         let id = UUID().uuidString
         let sourceDir = directory.appendingPathComponent(id, isDirectory: true)
         try FileManager.default.createDirectory(at: sourceDir.appendingPathComponent("snapshots"), withIntermediateDirectories: true)
 
-        let snapshot = try writeSnapshot(data: data, to: sourceDir, etag: etag, lastModified: lastModified, origin: origin)
+        let snapshot = try writeSnapshot(data: data, version: version, to: sourceDir, etag: etag, lastModified: lastModified, origin: origin)
         let record = SourceRecord(
             id: id, displayName: displayName, remoteURL: remoteURL,
             currentSnapshot: snapshot.hash, createdAt: Date(), snapshots: [snapshot]
@@ -108,29 +133,49 @@ public final class SourceStore {
         return record
     }
 
-    /// Store a new snapshot for an existing source. Deduplicates by content hash:
-    /// identical content returns the existing snapshot and does not touch history.
+    /// What storing fetched content did.
+    public struct SnapshotUpdate: Equatable, Sendable {
+        public var snapshot: SnapshotInfo
+        /// False when this content was already in the source's history.
+        public var isNew: Bool
+        /// Whether the current snapshot is now a different one. Also true when the
+        /// provider went back to an earlier version, which isn't new content.
+        public var changedCurrent: Bool
+    }
+
+    /// `storeSnapshot` without `changedCurrent`.
     @discardableResult
     public func addSnapshot(sourceId: String, data: Data, etag: String? = nil,
                             lastModified: String? = nil, origin: SnapshotInfo.Origin = .remote) throws -> (snapshot: SnapshotInfo, isNew: Bool) {
+        let update = try storeSnapshot(sourceId: sourceId, data: data, etag: etag, lastModified: lastModified, origin: origin)
+        return (update.snapshot, update.isNew)
+    }
+
+    /// Makes `data` the source's current snapshot, adding it to the history unless
+    /// identical content is already there. Content that isn't an OpenAPI 3.x document (an
+    /// error body or a sign-in page served with a 200) is refused, changing nothing.
+    @discardableResult
+    public func storeSnapshot(sourceId: String, data: Data, etag: String? = nil, lastModified: String? = nil,
+                              origin: SnapshotInfo.Origin = .remote) throws -> SnapshotUpdate {
         var record = try self.record(sourceId)
-        let sourceDir = directory.appendingPathComponent(record.id, isDirectory: true)
+        let previous = record.currentSnapshot
         let hash = Self.contentHash(data)
-        if let existing = record.snapshots.first(where: { $0.hash == hash }) {
+        // Checked again unless known good: older versions stored any content.
+        let known = record.snapshots.firstIndex { $0.hash == hash && $0.openapiVersion?.hasPrefix("3.") == true }
+        let version = known == nil ? try Self.openAPIVersion(of: data) : ""
+        if let known {
             // Refresh fetch metadata on the existing snapshot entry only.
-            if let i = record.snapshots.firstIndex(where: { $0.hash == hash }) {
-                record.snapshots[i].etag = etag ?? record.snapshots[i].etag
-                record.snapshots[i].lastModified = lastModified ?? record.snapshots[i].lastModified
-            }
-            record.currentSnapshot = existing.hash
-            try writeRecord(record)
-            return (existing, false)
+            record.snapshots[known].etag = etag ?? record.snapshots[known].etag
+            record.snapshots[known].lastModified = lastModified ?? record.snapshots[known].lastModified
+        } else {
+            let sourceDir = directory.appendingPathComponent(record.id, isDirectory: true)
+            record.snapshots.append(try writeSnapshot(data: data, version: version, to: sourceDir, etag: etag,
+                                                      lastModified: lastModified, origin: origin))
         }
-        let snapshot = try writeSnapshot(data: data, to: sourceDir, etag: etag, lastModified: lastModified, origin: origin)
-        record.snapshots.append(snapshot)
-        record.currentSnapshot = snapshot.hash
+        record.currentSnapshot = hash
         try writeRecord(record)
-        return (snapshot, true)
+        return SnapshotUpdate(snapshot: record.snapshots[known ?? record.snapshots.count - 1], isNew: known == nil,
+                              changedCurrent: hash != previous)
     }
 
     public func setCurrentSnapshot(sourceId: String, hash: String) throws {
@@ -180,14 +225,32 @@ public final class SourceStore {
     public func snapshotValue(sourceId: String, hash: String) throws -> JSONValue {
         let record = try self.record(sourceId)
         guard let info = record.snapshots.first(where: { $0.hash == hash }) else { throw StoreError.unknownSnapshot(hash) }
-        let data = try rawSnapshot(sourceId: sourceId, hash: hash)
-        switch info.format {
+        return try Self.parse(rawSnapshot(sourceId: sourceId, hash: hash), format: info.format)
+    }
+
+    // MARK: Internals
+
+    private static func parse(_ data: Data, format: Format) throws -> JSONValue {
+        switch format {
         case .json: return try JSONValue.parse(data)
         case .yaml: return try YAMLBridge.parse(String(decoding: data, as: UTF8.self))
         }
     }
 
-    // MARK: Internals
+    /// The document's `openapi` version. Throws when `data` isn't OpenAPI 3.x.
+    private static func openAPIVersion(of data: Data) throws -> String {
+        let document = try parse(data, format: Format.detect(from: data))
+        guard document.objectValue != nil else { throw StoreError.notOpenAPI("it isn't an object, but plain text or a list") }
+        switch document["openapi"] {
+        case .string(let version)? where version.hasPrefix("3."): return version
+        case .string(let version)?: throw StoreError.notOpenAPI("its 'openapi' version is '\(version)'")
+        case .some(let other):
+            throw StoreError.notOpenAPI("its 'openapi' version must be text like \"3.1.0\", not \(other.serialized(pretty: false))")
+        case nil:
+            if let swagger = document["swagger"]?.stringValue { throw StoreError.notOpenAPI("it is Swagger \(swagger)") }
+            throw StoreError.notOpenAPI("it has no 'openapi' version field")
+        }
+    }
 
     public static func contentHash(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
@@ -197,16 +260,9 @@ public final class SourceStore {
         sourceDir.appendingPathComponent("snapshots").appendingPathComponent("\(hash).\(format.fileExtension)")
     }
 
-    func writeSnapshot(data: Data, to sourceDir: URL, etag: String?, lastModified: String?, origin: SnapshotInfo.Origin) throws -> SnapshotInfo {
+    private func writeSnapshot(data: Data, version: String, to sourceDir: URL, etag: String?, lastModified: String?, origin: SnapshotInfo.Origin) throws -> SnapshotInfo {
         let format = Format.detect(from: data)
         let hash = Self.contentHash(data)
-        let value: JSONValue
-        switch format {
-        case .json: value = try JSONValue.parse(data)
-        case .yaml: value = try YAMLBridge.parse(String(decoding: data, as: UTF8.self))
-        }
-        let version = value["openapi"]?.stringValue
-
         let fileURL = snapshotURL(sourceDir: sourceDir, hash: hash, format: format)
         // Immutable: write once. If the file exists its bytes are identical by hash.
         if !FileManager.default.fileExists(atPath: fileURL.path) {

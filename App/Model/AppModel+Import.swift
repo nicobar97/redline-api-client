@@ -19,7 +19,7 @@ extension AppModel {
             let record = try store.sources.addSource(displayName: url.deletingPathExtension().lastPathComponent, data: data)
             finishImport(record, message: "Imported \(record.displayName) into a new collection")
         } catch {
-            errorMessage = "Import failed: \(error)"
+            errorMessage = "Import failed: \((error as? LocalizedError)?.errorDescription ?? String(describing: error))"
         }
     }
 
@@ -68,7 +68,7 @@ extension AppModel {
                                                      etag: etag, lastModified: lastModified, origin: .remote)
             finishImport(record, message: "Imported \(record.displayName) from remote into a new collection")
         } catch {
-            errorMessage = "Remote import failed: \(error)"
+            errorMessage = "Remote import failed: \((error as? LocalizedError)?.errorDescription ?? String(describing: error))"
         }
     }
 

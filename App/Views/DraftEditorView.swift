@@ -165,6 +165,7 @@ struct DraftEditorView: View {
         VStack(alignment: .leading, spacing: DS.space2) {
             Text("Headers").sectionHeader()
             HeaderListEditor(headers: field(\.headers))
+            CookieEditor(requestKey: key, url: RequestBuilder.substitute(draft.url, variables: model.activeVariables))
         }
     }
 }

@@ -60,6 +60,29 @@ extension JSONValue {
         return setValue(at: Array(parentAddress), to: parent)
     }
 
+    /// Changes the node at `address` in place. Unlike `value(at:)` + `setValue`, the
+    /// containers above it aren't copied. False if the address doesn't resolve.
+    @discardableResult
+    mutating func modify(at address: ArraySlice<AddressStep>, _ change: (inout JSONValue) -> Void) -> Bool {
+        guard let step = address.first else { change(&self); return true }
+        let rest = address.dropFirst()
+        var found = false
+        // The payload is taken out of `self` first, so that it is uniquely referenced.
+        switch (step, self) {
+        case (.key(let key), .object(var object)):
+            self = .null
+            object.modify(key) { found = $0.modify(at: rest, change) }
+            self = .object(object)
+        case (.index(let index), .array(var items)):
+            guard items.indices.contains(index) else { return false }
+            self = .null
+            found = items[index].modify(at: rest, change)
+            self = .array(items)
+        default: break
+        }
+        return found
+    }
+
     /// Remove the node at `address` from its parent container.
     @discardableResult
     public mutating func removeValue(at address: JSONAddress) -> Bool {
@@ -192,7 +215,9 @@ public struct JSONPathQuery: Sendable {
         case .slice(let start, let end, let step):
             guard case .array(let items) = node.value else { return }
             let n = items.count
-            let stepValue = step ?? 1
+            // Clamped: past the array's length every step is the same, and adding a huge
+            // one to an index would overflow.
+            let stepValue = min(max(step ?? 1, -n - 1), n + 1)
             guard stepValue != 0 else { return }
             let lower = 0, upper = n
             func normalize(_ v: Int) -> Int { v < 0 ? max(n + v, 0) : min(v, n) }
@@ -305,12 +330,13 @@ struct FilterEvaluator {
 
     func compare(_ l: Result, _ op: JSONPathQuery.ComparisonOp, _ r: Result) -> Bool {
         // Existence comparisons: Nothing == Nothing is true; Nothing vs anything else false.
+        // `<=` and `>=` hold whenever `==` does (RFC 9535 §2.3.5.2.2).
         let lv = singularValue(l)
         let rv = singularValue(r)
         let lNothing = isNothing(l), rNothing = isNothing(r)
         if lNothing || rNothing {
             switch op {
-            case .eq: return lNothing && rNothing
+            case .eq, .le, .ge: return lNothing && rNothing
             case .ne: return !(lNothing && rNothing)
             default: return false
             }
@@ -327,7 +353,7 @@ struct FilterEvaluator {
             if case .string(let sa) = a, case .string(let sb) = b {
                 switch op { case .lt: return sa < sb; case .le: return sa <= sb; case .gt: return sa > sb; default: return sa >= sb }
             }
-            return false
+            return (op == .le || op == .ge) && jsonEqual(a, b)
         }
     }
 
@@ -340,13 +366,8 @@ struct FilterEvaluator {
     }
 
     func jsonEqual(_ a: JSONValue, _ b: JSONValue) -> Bool {
-        // RFC 9535: numbers compare by mathematical value; strings/bools/null structurally.
-        if case .number(let na) = a, case .number(let nb) = b {
-            if na == nb { return true }
-            if let da = Decimal(string: na), let db = Decimal(string: nb) { return da == db }
-            return false
-        }
-        return a == b
+        // RFC 9535: numbers compare by mathematical value, objects regardless of member order.
+        a.semanticallyEquals(b)
     }
 
     func function(_ name: String, _ args: [JSONPathQuery.FilterExpr]) -> Result {
@@ -354,7 +375,7 @@ struct FilterEvaluator {
         case "length":
             guard args.count == 1, let v = singularValue(evaluate(args[0])) else { return .nothing }
             switch v {
-            case .string(let s): return .value(.number(String(s.count)))
+            case .string(let s): return .value(.number(String(s.unicodeScalars.count)))
             case .array(let a): return .value(.number(String(a.count)))
             case .object(let o): return .value(.number(String(o.count)))
             default: return .nothing

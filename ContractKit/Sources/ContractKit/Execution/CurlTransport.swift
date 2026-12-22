@@ -19,7 +19,8 @@ enum CurlTransport {
         (request.httpMethod ?? "GET").uppercased() == "GET" && !(request.httpBody?.isEmpty ?? true)
     }
 
-    static func execute(_ request: URLRequest, verifiesCertificates: Bool = true) async -> ExecutionResult {
+    static func execute(_ request: URLRequest, verifiesCertificates: Bool = true,
+                        jar: CookieJar? = nil) async -> ExecutionResult {
         let start = Date()
         let url = request.url?.absoluteString ?? ""
         func failure(_ message: String) -> ExecutionResult {
@@ -84,14 +85,17 @@ enum CurlTransport {
 
         let headerText = (try? String(contentsOf: headersFile, encoding: .utf8))
             ?? String(decoding: (try? Data(contentsOf: headersFile)) ?? Data(), as: UTF8.self)
-        return ExecutionResult(
+        let (cookies, finalURL) = Self.followed(headerText, from: request.url, jar: jar)
+        var result = ExecutionResult(
             statusCode: Int(written.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0,
             headers: Self.lastHeaderBlock(headerText),
             body: (try? Data(contentsOf: outputFile)) ?? Data(),
             duration: Date().timeIntervalSince(start),
-            url: url,
+            url: finalURL ?? url,
             error: nil
         )
+        result.cookies = cookies
+        return result
     }
 
     // MARK: Pieces (internal for tests)
@@ -141,18 +145,43 @@ enum CurlTransport {
     /// The final response's headers. Redirects and `100 Continue` each add a block
     /// to the dump; only the last one belongs to the response shown.
     static func lastHeaderBlock(_ dump: String) -> [(name: String, value: String)] {
-        let normalized = dump.replacingOccurrences(of: "\r\n", with: "\n")
-        let blocks = normalized.components(separatedBy: "\n\n")
+        (headerBlocks(dump).last ?? []).sorted { $0.name.lowercased() < $1.name.lowercased() }
+    }
+
+    /// Every response in the dump, in order.
+    private static func headerBlocks(_ dump: String) -> [[(name: String, value: String)]] {
+        dump.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n\n")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { $0.hasPrefix("HTTP/") }
-        guard let last = blocks.last else { return [] }
-        return last.split(separator: "\n").dropFirst().compactMap { line in
-            guard let colon = line.firstIndex(of: ":") else { return nil }
-            let name = line[..<colon].trimmingCharacters(in: .whitespaces)
-            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-            return name.isEmpty ? nil : (name: name, value: value)
+            .map { block in
+                block.split(separator: "\n").dropFirst().compactMap { line in
+                    guard let colon = line.firstIndex(of: ":") else { return nil }
+                    let name = line[..<colon].trimmingCharacters(in: .whitespaces)
+                    let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                    return name.isEmpty ? nil : (name: name, value: value)
+                }
+            }
+    }
+
+    /// Walks the responses from `url`, following each `Location`: stores the cookies
+    /// each one set in `jar`, and returns them with the last URL.
+    static func followed(_ dump: String, from url: URL?, jar: CookieJar?) -> ([ReceivedCookie], String?) {
+        guard var current = url else { return ([], nil) }
+        var received: [ReceivedCookie] = []
+        let blocks = headerBlocks(dump)
+        for (index, block) in blocks.enumerated() {
+            for header in block where header.name.lowercased() == "set-cookie" {
+                let cookies = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header.value], for: current)
+                jar?.store(cookies, for: current)
+                received += cookies.map(ReceivedCookie.init)
+            }
+            if index < blocks.count - 1,
+               let location = block.first(where: { $0.name.lowercased() == "location" })?.value,
+               let next = URL(string: location, relativeTo: current)?.absoluteURL {
+                current = next
+            }
         }
-        .sorted { $0.name.lowercased() < $1.name.lowercased() }
+        return (received, current.absoluteString)
     }
 
     /// curl's error, without its `curl: (n)` prefix; common failures in plain words.

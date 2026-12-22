@@ -6,7 +6,7 @@ import ContractKit
 /// whose tabs sit in the window's toolbar, one grouped Form per pane, every change
 /// applied instantly. The window title follows the pane, as the system does.
 struct SettingsView: View {
-    @AppStorage(PreferenceKey.settingsTab) private var tab = SettingsTab.appearance.rawValue
+    @Preference(PreferenceKey.settingsTab) private var tab = SettingsTab.appearance.rawValue
 
     enum SettingsTab: String, CaseIterable, Identifiable {
         case appearance, environments, importExport, workspace, shortcuts, updates, about
@@ -129,14 +129,14 @@ struct UpdateSettings: View {
 // MARK: - Appearance
 
 struct AppearanceSettings: View {
-    @AppStorage(PreferenceKey.appearance) private var appearance = AppAppearance.system.rawValue
-    @AppStorage(PreferenceKey.accent) private var accent = AppAccent.standard.rawValue
-    @AppStorage(PreferenceKey.prettyResponses) private var pretty = true
-    @AppStorage(PreferenceKey.collectionBar) private var collectionBar = CollectionBarMode.multiple.rawValue
-    @AppStorage(PreferenceKey.tabPreview) private var tabPreview = true
-    @AppStorage(PreferenceKey.motion) private var motion = MotionSpeed.standard.rawValue
-    @AppStorage(PreferenceKey.tabPreviewDelay) private var tabPreviewDelay = TabPreviewDelay.standard.rawValue
-    @AppStorage(PreferenceKey.sidebarAutoScroll) private var sidebarAutoScroll = false
+    @Preference(PreferenceKey.appearance) private var appearance = AppAppearance.system.rawValue
+    @Preference(PreferenceKey.accent) private var accent = AppAccent.standard.rawValue
+    @Preference(PreferenceKey.prettyResponses) private var pretty = true
+    @Preference(PreferenceKey.collectionBar) private var collectionBar = CollectionBarMode.multiple.rawValue
+    @Preference(PreferenceKey.tabPreview) private var tabPreview = true
+    @Preference(PreferenceKey.motion) private var motion = MotionSpeed.standard.rawValue
+    @Preference(PreferenceKey.tabPreviewDelay) private var tabPreviewDelay = TabPreviewDelay.standard.rawValue
+    @Preference(PreferenceKey.sidebarAutoScroll) private var sidebarAutoScroll = false
 
     private var barMode: CollectionBarMode { CollectionBarMode(rawValue: collectionBar) ?? .multiple }
 
@@ -261,7 +261,7 @@ struct AppearanceSettings: View {
 private struct TabsSketch: View {
     @Environment(\.accent) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(PreferenceKey.motion) private var motion = MotionSpeed.standard.rawValue
+    @Preference(PreferenceKey.motion) private var motion = MotionSpeed.standard.rawValue
     let collectionBar: CollectionBarMode
     let preview: Bool
     /// Advances every beat: the active tab and collection change, and the pointer
@@ -573,10 +573,11 @@ struct ImportExportSettings: View {
 
 struct WorkspaceSettings: View {
     @Environment(AppModel.self) private var model
-    @AppStorage(PreferenceKey.pollOnLaunch) private var pollOnLaunch = true
-    @AppStorage(PreferenceKey.allowInsecureHTTP) private var allowInsecureHTTP = true
-    @AppStorage(PreferenceKey.allowPrivateNetworks) private var allowPrivateNetworks = true
-    @AppStorage(PreferenceKey.verifyCertificates) private var verifyCertificates = true
+    @Preference(PreferenceKey.pollOnLaunch) private var pollOnLaunch = true
+    @Preference(PreferenceKey.allowInsecureHTTP) private var allowInsecureHTTP = true
+    @Preference(PreferenceKey.allowPrivateNetworks) private var allowPrivateNetworks = true
+    @Preference(PreferenceKey.verifyCertificates) private var verifyCertificates = true
+    @Preference(PreferenceKey.automaticCookies) private var automaticCookies = true
     @State private var confirmReset = false
 
     var body: some View {
@@ -616,6 +617,13 @@ struct WorkspaceSettings: View {
                 + Text(verifyCertificates
                        ? " Certificate verification is on: an HTTPS server must have a certificate this Mac trusts."
                        : " Certificate verification is off: requests accept any server certificate, so a server can't be proved to be the real one. Turn it off only for your own servers, such as ones signed by a company certificate authority this Mac doesn't trust.")
+            }
+            Section {
+                Toggle("Store and send cookies", isOn: $automaticCookies)
+            } header: {
+                Text("Cookies")
+            } footer: {
+                Text("Each collection keeps the cookies its servers set, in the Keychain, and sends them back to the addresses they belong to. Cookies you add to a request yourself are always sent.")
             }
             Section {
                 Button("Reset Workspace…", role: .destructive) { confirmReset = true }
@@ -750,6 +758,9 @@ struct EnvironmentsSettings: View {
                             model.setEnvironmentVariable(env.id, name: name, value: value, secret: secret)
                         },
                         onRemove: { name in model.removeEnvironmentVariable(env.id, name: name) })
+                    // Fresh fields per environment: reused, a half-edited value was
+                    // committed to whichever one was selected next.
+                    .id(env.id)
                     Text("Secret values are stored in the macOS Keychain. Use {{name}} in URLs, headers, bodies and auth fields.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -788,7 +799,7 @@ struct EnvironmentsSettings: View {
 private struct AccentSketch: View {
     @Environment(\.accent) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(PreferenceKey.motion) private var motion = MotionSpeed.standard.rawValue
+    @Preference(PreferenceKey.motion) private var motion = MotionSpeed.standard.rawValue
     @State private var step = 0
     @Namespace private var glide
 

@@ -17,6 +17,16 @@ public struct ClientData: Codable, Equatable, Sendable {
         self.preferences = preferences
     }
 
+    /// Tolerates a workspace written before one of these existed: a missing key must
+    /// not make the whole file unreadable.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        collections = try c.decodeIfPresent([Collection].self, forKey: .collections) ?? []
+        environments = try c.decodeIfPresent([Environment].self, forKey: .environments) ?? []
+        activeEnvironmentId = try c.decodeIfPresent(String.self, forKey: .activeEnvironmentId)
+        preferences = try c.decodeIfPresent([String: String].self, forKey: .preferences) ?? [:]
+    }
+
     public struct Collection: Codable, Equatable, Identifiable, Sendable {
         public var id: String
         public var name: String
@@ -105,11 +115,16 @@ public struct ClientData: Codable, Equatable, Sendable {
         public var path: String
         public var operationId: String?
         public var displayName: String?
+        /// Which of the operation's body media types this request sends; nil means the
+        /// first one the contract lists.
+        public var bodyMediaType: String?
 
         public init(id: String = UUID().uuidString, sourceId: String, method: String,
-                    path: String, operationId: String? = nil, displayName: String? = nil) {
+                    path: String, operationId: String? = nil, displayName: String? = nil,
+                    bodyMediaType: String? = nil) {
             self.id = id; self.sourceId = sourceId; self.method = method
             self.path = path; self.operationId = operationId; self.displayName = displayName
+            self.bodyMediaType = bodyMediaType
         }
     }
 
@@ -125,6 +140,14 @@ public struct ClientData: Codable, Equatable, Sendable {
                     variables: [String: String] = [:], secretVariableNames: [String] = []) {
             self.id = id; self.name = name; self.variables = variables
             self.secretVariableNames = secretVariableNames
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            name = try c.decode(String.self, forKey: .name)
+            variables = try c.decodeIfPresent([String: String].self, forKey: .variables) ?? [:]
+            secretVariableNames = try c.decodeIfPresent([String].self, forKey: .secretVariableNames) ?? []
         }
     }
 }
@@ -195,6 +218,36 @@ public final class WorkspaceStore {
         try overlay.validate()
         let url = overlayURL(sourceId: sourceId)
         try overlay.serializedJSON().data(using: .utf8)!.write(to: url, options: .atomic)
+    }
+
+    // MARK: Unreadable files
+
+    /// Renames a `workspace.json` that can't be read to `workspace.unreadable-<date>.json`,
+    /// so that saving can't overwrite it. Returns the new URL, nil when there is no file.
+    @discardableResult
+    public func moveClientDataAside() throws -> URL? {
+        try moveAside(directory.appendingPathComponent("workspace.json"))
+    }
+
+    /// The same for a source's `overlay.json`.
+    @discardableResult
+    public func moveOverlayAside(sourceId: String) throws -> URL? {
+        try moveAside(overlayURL(sourceId: sourceId))
+    }
+
+    private func moveAside(_ url: URL) throws -> URL? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "")
+        let base = "\(url.deletingPathExtension().lastPathComponent).unreadable-\(stamp)"
+        let folder = url.deletingLastPathComponent()
+        var target = folder.appendingPathComponent("\(base).json")
+        var copy = 2
+        while FileManager.default.fileExists(atPath: target.path) {
+            target = folder.appendingPathComponent("\(base)-\(copy).json")
+            copy += 1
+        }
+        try FileManager.default.moveItem(at: url, to: target)
+        return target
     }
 
     /// One-time migration: a pre-existing workspace-level overlay.json belonged to

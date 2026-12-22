@@ -35,7 +35,7 @@ extension AppModel {
     /// Deleting a collection deletes its source (snapshots, overlay, remote config).
     func deleteCollection(_ collectionId: String) {
         guard let collection = clientData.collections.first(where: { $0.id == collectionId }) else { return }
-        secrets.delete(account: SecretAccount.auth(AuthKey.collection(collectionId)))
+        forgetSecrets(ofCollection: collection)
         authByKey.removeValue(forKey: AuthKey.collection(collectionId))
         if let sourceId = collection.sourceId {
             do {
@@ -50,6 +50,14 @@ extension AppModel {
         closeTabs(forItems: collection.items.requestIds)
         forgetRequestState(collection.items.requestIds)
         if selectedCollectionId == collectionId { clearSelection() }
+    }
+
+    /// Deletes a collection's own credentials: its auth, secret variables and cookies.
+    private func forgetSecrets(ofCollection collection: ClientData.Collection) {
+        var accounts: Set = [SecretAccount.auth(AuthKey.collection(collection.id)), SecretAccount.cookieJar(collection.id)]
+        for name in collection.secretVariableNames { accounts.insert(SecretAccount.collection(collection.id, name)) }
+        secrets.delete(accounts: accounts)
+        cookieJars.removeValue(forKey: collection.id)
     }
 
     func addFolder(named name: String, toCollection collectionId: String, parentFolderId: String? = nil) {
@@ -90,8 +98,10 @@ extension AppModel {
     }
 
     func removeOperationFromCollection(_ op: ApiOperation, collectionId: String) {
-        guard let ref = clientData.collections.first(where: { $0.id == collectionId })?
-            .items.reference(method: op.method, path: op.path) else { return }
+        let items = clientData.collections.first { $0.id == collectionId }?.items ?? []
+        // The open one, when several references point at this operation.
+        guard let ref = selectedRequestId.flatMap(items.reference(withId:))
+                ?? items.reference(method: op.method, path: op.path) else { return }
         removeRequest(ref.id, fromCollection: collectionId)
     }
 
@@ -108,6 +118,7 @@ extension AppModel {
            dragged.items.item(withId: folderId) != nil {
             return
         }
+        guard prepareMove(of: payload.itemId, toCollection: collectionId) else { return }
         var extracted: CollectionItem?
         for index in clientData.collections.indices {
             let (items, found) = clientData.collections[index].items.extracting(payload.itemId)
@@ -129,6 +140,53 @@ extension AppModel {
         retagOpenTabs(movedItem: item, toCollection: collectionId)
     }
 
+    /// A request belongs to its collection's contract. Dropped on another collection,
+    /// one created in the app moves with it, into the other's Overlay. A provider's
+    /// can't: it is refused, rather than left pointing at a contract its new collection
+    /// doesn't have (it could no longer be opened there). All or nothing for a folder.
+    private func prepareMove(of itemId: String, toCollection collectionId: String) -> Bool {
+        guard let owner = clientData.collections.collection(containing: itemId), owner.id != collectionId,
+              let item = owner.items.item(withId: itemId) else { return true }
+        let references = [item].references
+        guard !references.isEmpty else { return true }
+        guard let targetId = ensureSource(forCollection: collectionId) else { return false }
+        var moves: [(ref: ClientData.RequestReference, operation: JSONObject)] = []
+        for ref in references where ref.sourceId != targetId {
+            let author = OverlayAuthor(document: readableOverlay(ref.sourceId) ?? .emptyCustomizations)
+            guard !sourceDeclares(method: ref.method, path: ref.path, sourceId: ref.sourceId),
+                  author.createdOperation(method: ref.method, path: ref.path) != nil,
+                  let raw = operation(forRefId: ref.id)?.raw, let object = raw.objectValue,
+                  !raw.serialized(pretty: false).contains("\"$ref\"") else {
+                errorMessage = "\(ref.method.uppercased()) \(ref.path) is part of \(owner.name)'s contract, so it can't move to another collection. Import the contract there instead."
+                return false
+            }
+            guard !operationExists(method: ref.method, path: ref.path, sourceId: targetId),
+                  !moves.contains(where: { $0.ref.method == ref.method && $0.ref.path == ref.path }) else {
+                errorMessage = "\(ref.method.uppercased()) \(ref.path) already exists in that collection."
+                return false
+            }
+            moves.append((ref, object))
+        }
+        guard !moves.isEmpty else { return true }
+        guard commitOverlayEdit(sourceId: targetId, { author in
+            for move in moves { author.setCreatedOperation(move.operation, method: move.ref.method, path: move.ref.path) }
+        }) else { return false }
+        for sourceId in Set(moves.map(\.ref.sourceId)) {
+            commitOverlayEdit(sourceId: sourceId) { author in
+                for move in moves where move.ref.sourceId == sourceId {
+                    author.removeCreatedOperation(method: move.ref.method, path: move.ref.path)
+                }
+            }
+        }
+        for index in clientData.collections.indices {
+            for move in moves {
+                clientData.collections[index].items = clientData.collections[index].items
+                    .updatingReference(move.ref.id) { $0.sourceId = targetId }
+            }
+        }
+        return true
+    }
+
     /// Open tabs remember their owning collection; keep that in sync after a move.
     private func retagOpenTabs(movedItem: CollectionItem, toCollection collectionId: String) {
         let ids: Set<String>
@@ -140,7 +198,16 @@ extension AppModel {
         openTabs = openTabs.map { tab in
             let itemId = RequestKey.draftId(tab.id) ?? tab.id
             guard ids.contains(itemId) else { return tab }
-            return RequestTab(id: tab.id, kind: tab.kind, collectionId: collectionId)
+            guard case .operation(let refId, _, let method, let path) = tab.kind,
+                  let ref = clientData.collections.reference(withId: refId)?.reference else {
+                return RequestTab(id: tab.id, kind: tab.kind, collectionId: collectionId)
+            }
+            return RequestTab(id: tab.id, kind: .operation(refId: refId, sourceId: ref.sourceId, method: method, path: path),
+                              collectionId: collectionId)
+        }
+        // The open request moved: its new collection becomes the open one.
+        if let active = openTabs.first(where: { $0.id == activeTabId }), active.collectionId != selectedCollectionId {
+            activateTab(active)
         }
     }
 
@@ -250,6 +317,7 @@ extension AppModel {
         for case let sourceId? in clientData.collections.map(\.sourceId) {
             try? store.sources.deleteSource(sourceId)
         }
+        let removed = clientData.collections
         clientData.collections = []
         saveClientData()
         reloadSources()
@@ -261,10 +329,14 @@ extension AppModel {
         pendingClose = nil
         draftEdits = [:]
         pendingEdits = [:]
-        runtimeByOperation = [:]
+        for collection in removed {
+            forgetSecrets(ofCollection: collection)
+            forgetRequestState(collection.items.requestIds)
+        }
+        runtimeByRequest = [:]
         authByKey = [:]
         executionByRequest = [:]
-        lastStatusByOperation = [:]
+        lastStatusByRequest = [:]
         sidebarExpansion = [:]
         clearSelection()
         statusMessage = "Workspace reset"

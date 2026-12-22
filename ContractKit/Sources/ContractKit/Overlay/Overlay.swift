@@ -80,7 +80,7 @@ public struct OverlayDocument: Equatable, Sendable {
             case .missingField(let f): return "Overlay is missing required field '\(f)'"
             case .wrongType(let f, let t): return "Overlay field '\(f)' must be \(t)"
             case .mutuallyExclusive(let m): return "Overlay action invalid: \(m)"
-            case .invalidRemoveValue: return "Overlay action 'remove' must be boolean true when present"
+            case .invalidRemoveValue: return "Overlay action 'remove' must be a boolean"
             case .emptyTarget(let i): return "Overlay action \(i) has an empty target"
             }
         }
@@ -94,9 +94,6 @@ public struct OverlayDocument: Equatable, Sendable {
             if action.target.isEmpty { throw ValidationError.emptyTarget(actionIndex: i) }
             if action.update != nil && action.copy != nil {
                 throw ValidationError.mutuallyExclusive("action \(i) has both 'update' and 'copy'")
-            }
-            if let remove = action.remove, remove != true {
-                throw ValidationError.invalidRemoveValue
             }
             if action.update == nil && action.copy == nil && action.remove != true {
                 // Spec allows a target-only action (no-op); keep it, but it is inert.

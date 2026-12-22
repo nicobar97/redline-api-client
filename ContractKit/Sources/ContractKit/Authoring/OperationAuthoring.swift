@@ -100,6 +100,8 @@ public enum OperationDraftConverter {
         /// The `Authorization` header value, kept out of the operation: credentials
         /// belong in the Keychain, never in the Overlay (rule 8).
         public var authorization: String?
+        /// The `Cookie` header's cookies: credentials too, kept out for the same reason.
+        public var cookies: [CookiePair] = []
     }
 
     /// `pathVariables` gives example values for Postman-style `:name` segments, which
@@ -125,13 +127,25 @@ public enum OperationDraftConverter {
             parameters.append(.object(param))
         }
         parts.path = segments.joined(separator: "/")
-        parameters += parts.query.map { parameter(name: $0.name, location: "query", example: $0.value) }
+        // A parameter is unique by name in OpenAPI, so a repeated key (`tag=a&tag=b`) is
+        // one array parameter, which is sent as repeated keys again.
+        let values = Dictionary(grouping: parts.query, by: \.name)
+        var seen = Set<String>()
+        for item in parts.query where seen.insert(item.name).inserted {
+            var param = parameter(name: item.name, location: "query", example: item.value)
+            if let repeated = values[item.name], repeated.count > 1 {
+                param = repeating(param, values: repeated.map(\.value))
+            }
+            parameters.append(param)
+        }
         var authorization: String?
         var contentType: String?
+        var cookies: [CookiePair] = []
         for (name, value) in headers.sorted(by: { $0.key.lowercased() < $1.key.lowercased() }) {
             switch name.lowercased() {
             case "authorization": authorization = value
             case "content-type": contentType = value
+            case "cookie": cookies = CookiePair.merging(CookiePair.parse(value))
             default: parameters.append(parameter(name: name, location: "header", example: value))
             }
         }
@@ -144,7 +158,16 @@ public enum OperationDraftConverter {
             operation.set("requestBody", ["content": .object(JSONObject([(key: media, value: ["example": example] as JSONValue)]))])
         }
         operation.set("responses", ["200": ["description": "OK"]])
-        return Result(method: method.uppercased(), path: parts.path, operation: operation, authorization: authorization)
+        return Result(method: method.uppercased(), path: parts.path, operation: operation,
+                      authorization: authorization, cookies: cookies)
+    }
+
+    /// `parameter` holding several values, sent as repeated keys.
+    static func repeating(_ parameter: JSONValue, values: [String]) -> JSONValue {
+        guard var object = parameter.objectValue else { return parameter }
+        object.set("schema", ["type": "array", "items": ["type": "string"]])
+        object.set("example", .array(values.map { .string($0) }))
+        return .object(object)
     }
 
     public static func parameter(name: String, location: String, example: String) -> JSONValue {
@@ -178,6 +201,9 @@ public struct OperationPatch: Equatable, Sendable {
     /// on the operation update that parameter's example instead of duplicating it.
     public var addedParameters: [ParameterKey: String] = [:]
     public var removedParameters: Set<ParameterKey> = []
+    /// Values of the query keys in `addedParameters` that repeat (`tag=a&tag=b`): saved
+    /// as an array parameter, so they are sent as repeated keys again.
+    public var repeatedQuery: [String: [String]] = [:]
     /// Request body example for a media type.
     public var body: (mediaType: String, example: JSONValue)? {
         get { bodyMediaType.flatMap { media in bodyExample.map { (media, $0) } } }
@@ -205,44 +231,74 @@ extension OverlayAuthor {
 
     /// The created operation object for method + path, if this Overlay owns one.
     public func createdOperation(method: String, path: String) -> JSONObject? {
-        document.actions.first { $0.target == Self.pathsTarget }?
-            .update?[path]?.value(atKeyPath: OperationLocation.pathItemKeys(method: method))?.objectValue
+        let keys = [path] + OperationLocation.pathItemKeys(method: method)
+        return createdPathActions(path).lazy
+            .compactMap { document.actions[$0].update?.value(atKeyPath: keys)?.objectValue }.first
+    }
+
+    /// The `$.paths` updates that hold `path`.
+    private func createdPathActions(_ path: String) -> [Int] {
+        document.actions.indices.filter { i in
+            let action = document.actions[i]
+            return action.target == Self.pathsTarget && !action.isRemoval && action.update?[path] != nil
+        }
     }
 
     /// Creates — or wholesale replaces — a workspace-owned operation.
+    ///
+    /// Each created path has its own `$.paths` action: an action applies as a whole or
+    /// not at all, so when the provider adds the same operation with a shape that can't
+    /// be merged, only that request is affected.
     public mutating func setCreatedOperation(_ operation: JSONObject, method: String, path: String,
                                              description: String? = nil) {
         var op = operation
         if op["operationId"] == nil { op.set("operationId", .string("redline-\(UUID().uuidString.prefix(8).lowercased())")) }
         op.set("x-redline-created", .bool(true))
-        if let i = document.actions.firstIndex(where: { $0.target == Self.pathsTarget && !$0.isRemoval && $0.copy == nil }),
-           var paths = document.actions[i].update?.objectValue {
+        splitCreatedPaths()
+        if let i = createdPathActions(path).first, var paths = document.actions[i].update?.objectValue {
             var pathItem = paths[path]?.objectValue ?? JSONObject()
             Self.setOperation(op, method: method, in: &pathItem)
             paths.set(path, .object(pathItem))
             document.actions[i].update = .object(paths)
         } else {
-            // One action holds every created operation, so it gets a stable label.
             var pathItem = JSONObject()
             Self.setOperation(op, method: method, in: &pathItem)
             document.actions.append(OverlayDocument.Action(
-                target: Self.pathsTarget, description: description ?? "Requests created in Redline",
+                target: Self.pathsTarget, description: description ?? "Created in Redline: \(path)",
                 update: .object(JSONObject([(path, .object(pathItem))]))))
+        }
+    }
+
+    /// Overlays saved by earlier versions hold every created request in one action.
+    /// One action per path, in the same place, applies the same way.
+    private mutating func splitCreatedPaths() {
+        func isShared(_ action: OverlayDocument.Action) -> Bool {
+            action.target == Self.pathsTarget && !action.isRemoval && action.description == "Requests created in Redline"
+                && action.extraFields.isEmpty && (action.update?.objectValue?.count ?? 0) > 1
+        }
+        guard document.actions.contains(where: isShared) else { return }
+        document.actions = document.actions.flatMap { action -> [OverlayDocument.Action] in
+            guard isShared(action), let paths = action.update?.objectValue else { return [action] }
+            return paths.entries.map { path, item in
+                .init(target: Self.pathsTarget, description: "Created in Redline: \(path)",
+                      update: .object(JSONObject([(path, item)])))
+            }
         }
     }
 
     /// Prunes one workspace-created method/path, dropping empty path items and the
     /// `$.paths` action itself when it becomes empty.
     public mutating func removeCreatedOperation(method: String, path: String) {
-        guard let i = document.actions.firstIndex(where: { $0.target == Self.pathsTarget }),
-              var paths = document.actions[i].update?.objectValue,
-              var pathItem = paths[path]?.objectValue else { return }
-        Self.removeOperation(method: method, from: &pathItem)
-        if pathItem.isEmpty { paths.remove(path) } else { paths.set(path, .object(pathItem)) }
-        if paths.isEmpty {
-            document.actions.remove(at: i)
-        } else {
-            document.actions[i].update = .object(paths)
+        for i in createdPathActions(path).reversed() {
+            guard var paths = document.actions[i].update?.objectValue,
+                  var pathItem = paths[path]?.objectValue else { continue }
+            Self.removeOperation(method: method, from: &pathItem)
+            if pathItem.isEmpty { paths.remove(path) } else { paths.set(path, .object(pathItem)) }
+            if paths.isEmpty {
+                document.actions.remove(at: i)
+            } else {
+                document.actions[i].update = .object(paths)
+            }
         }
     }
 
@@ -299,19 +355,57 @@ extension OverlayAuthor {
     /// `source` is the same operation in the provider snapshot (nil when it doesn't
     /// exist there). Which actions are emitted is decided from `source`, so a second
     /// save never targets something only the first save created.
+    ///
+    /// `resolver` reads the effective document. Without it, parameters and bodies the
+    /// operation shares with others (a `$ref`, or declared on the path) can't be edited.
+    @discardableResult
     public mutating func apply(_ patch: OperationPatch, method: String, path: String,
-                               effective: JSONObject, source: JSONObject?) {
-        guard !patch.isEmpty else { return }
+                               effective: JSONObject, source: JSONObject?,
+                               resolver: SchemaResolver? = nil) -> PatchResult {
+        guard !patch.isEmpty else { return PatchResult() }
+        let shared = SharedParts(resolver: resolver, path: path)
         if var owned = createdOperation(method: method, path: path) {
-            Self.patch(&owned, with: patch)
+            Self.patch(&owned, with: patch, shared: shared)
             setCreatedOperation(owned, method: method, path: path)
         } else {
-            applyToProviderOperation(patch, method: method, path: path, effective: effective, source: source ?? JSONObject())
+            applyToProviderOperation(patch, method: method, path: path, effective: effective,
+                                     source: source ?? JSONObject(), shared: shared)
+        }
+        // A parameter declared on the path applies to all of its operations, and OpenAPI
+        // has no way to leave it out of one.
+        let unremovable = patch.removedParameters.filter { shared.pathParameter($0) != nil }
+        return PatchResult(unremovableParameters: unremovable.sorted { ($0.location, $0.name) < ($1.location, $1.name) })
+    }
+
+    /// What a patch could not do.
+    public struct PatchResult: Equatable, Sendable {
+        /// Parameters the patch removes but the path declares for all of its operations:
+        /// they stay (an operation-level edit of one is dropped).
+        public var unremovableParameters: [OperationPatch.ParameterKey] = []
+    }
+
+    /// The definitions an operation uses without holding them itself.
+    struct SharedParts {
+        var resolver: SchemaResolver?
+        var path: String
+
+        /// The parameter `value` refers to; `value` itself when it isn't a `$ref`.
+        func resolved(_ value: JSONValue) -> JSONValue { resolver?.resolve(value) ?? value }
+
+        func pathParameter(_ key: OperationPatch.ParameterKey) -> JSONObject? {
+            resolver?.document["paths"]?[path]?["parameters"]?.arrayValue?.lazy.map(resolved)
+                .first { OverlayAuthor.parameterKey($0) == key }?.objectValue
+        }
+
+        /// The full request body behind a `$ref`; nil when `body` isn't one, or it leads nowhere.
+        func referencedBody(_ body: JSONValue?) -> JSONObject? {
+            guard let body, body["$ref"] != nil, let object = resolved(body).objectValue, object["$ref"] == nil else { return nil }
+            return object
         }
     }
 
     /// In-place edit of an operation object we own.
-    static func patch(_ op: inout JSONObject, with patch: OperationPatch) {
+    static func patch(_ op: inout JSONObject, with patch: OperationPatch, shared: SharedParts) {
         if let summary = patch.summary { op.set("summary", .string(summary)) }
         if let description = patch.description { op.set("description", .string(description)) }
         switch patch.server {
@@ -322,33 +416,44 @@ extension OverlayAuthor {
 
         var parameters = op["parameters"]?.arrayValue ?? []
         func index(of key: OperationPatch.ParameterKey) -> Int? {
-            parameters.firstIndex { $0["name"]?.stringValue == key.name && $0["in"]?.stringValue == key.location }
+            parameters.firstIndex { parameterKey(shared.resolved($0)) == key }
         }
+        // A `$ref` is replaced by the parameter it refers to: the example is this request's.
         func setExample(_ value: String, at i: Int) {
-            guard var param = parameters[i].objectValue else { return }
+            guard var param = shared.resolved(parameters[i]).objectValue else { return }
             if value.isEmpty { param.remove("example") } else { param.set("example", .string(value)) }
             parameters[i] = .object(param)
         }
         for (key, value) in patch.parameterExamples {
-            if let i = index(of: key) { setExample(value, at: i) }
+            if let i = index(of: key) {
+                setExample(value, at: i)
+            } else if !value.isEmpty, var param = shared.pathParameter(key) {
+                param.set("example", .string(value))
+                parameters.append(.object(param))
+            }
         }
         for (key, value) in patch.addedParameters.sorted(by: { ($0.key.location, $0.key.name) < ($1.key.location, $1.key.name) }) {
             if let i = index(of: key) {
                 setExample(value, at: i)
+            } else if var param = shared.pathParameter(key) {
+                param.set("example", .string(value))
+                parameters.append(.object(param))
             } else {
                 parameters.append(OperationDraftConverter.parameter(name: key.name, location: key.location, example: value))
             }
+            if key.location == "query", let values = patch.repeatedQuery[key.name], let i = index(of: key) {
+                parameters[i] = OperationDraftConverter.repeating(shared.resolved(parameters[i]), values: values)
+            }
         }
         parameters.removeAll { param in
-            patch.removedParameters.contains(.init(location: param["in"]?.stringValue ?? "",
-                                                   name: param["name"]?.stringValue ?? ""))
+            parameterKey(shared.resolved(param)).map(patch.removedParameters.contains) ?? false
         }
         if parameters.isEmpty { op.remove("parameters") } else { op.set("parameters", .array(parameters)) }
 
         if patch.removesBody {
             op.remove("requestBody")
         } else if let (media, example) = patch.body {
-            var requestBody = op["requestBody"]?.objectValue ?? JSONObject()
+            var requestBody = shared.referencedBody(op["requestBody"]) ?? op["requestBody"]?.objectValue ?? JSONObject()
             var content = requestBody["content"]?.objectValue ?? JSONObject()
             var mediaObject = content[media]?.objectValue ?? JSONObject()
             mediaObject.set("example", example)
@@ -359,7 +464,7 @@ extension OverlayAuthor {
     }
 
     private mutating func applyToProviderOperation(_ patch: OperationPatch, method: String, path: String,
-                                                   effective: JSONObject, source: JSONObject) {
+                                                   effective: JSONObject, source: JSONObject, shared: SharedParts) {
         let target = Self.operationTarget(method: method, path: path)
         let label = "\(method.uppercased()) \(path)"
 
@@ -384,24 +489,52 @@ extension OverlayAuthor {
         }
 
         // Parameters. Ones this Overlay added are edited inside the action that added
-        // them; provider ones through a name+in filter (a `$ref`/path-level parameter
-        // doesn't match it and shows up as orphaned in Diagnostics, never silently lost).
+        // them. A provider one is edited through a name+in filter; one the operation only
+        // refers to, or gets from its path, is copied into the operation first, because
+        // that filter doesn't match it and the shared definition serves other operations.
         let present = Set((effective["parameters"]?.arrayValue ?? []).compactMap(Self.parameterKey))
-        var examples = patch.parameterExamples
+        let sourceParameters = source["parameters"]?.arrayValue ?? []
         var added: [JSONValue] = []
-        for (key, value) in patch.addedParameters.sorted(by: { ($0.key.location, $0.key.name) < ($1.key.location, $1.key.name) }) {
-            if present.contains(key) {
-                examples[key] = value
-            } else {
-                added.append(OperationDraftConverter.parameter(name: key.name, location: key.location, example: value))
-            }
-        }
-        for (key, value) in examples {
-            if editAddedParameter(key, method: method, path: path, setExample: value) { continue }
+        let edits = patch.parameterExamples.map { (key: $0.key, value: $0.value, isAddition: false) }
+            + patch.addedParameters.map { (key: $0.key, value: $0.value, isAddition: true) }
+        for (key, value, isAddition) in edits.sorted(by: { ($0.key.location, $0.key.name) < ($1.key.location, $1.key.name) }) {
             let paramTarget = Self.parameterTarget(method: method, path: path, parameterName: key.name, location: key.location)
+            let own = sourceParameters.first { Self.parameterKey($0) == key }
+            let reference = sourceParameters.first { $0["$ref"] != nil && Self.parameterKey(shared.resolved($0)) == key }
+
+            if own == nil, var param = reference.flatMap({ shared.resolved($0).objectValue }) ?? shared.pathParameter(key) {
+                let referenceTarget = reference.flatMap { Self.referenceTarget($0, under: target) }
+                if value.isEmpty {
+                    _ = editAddedParameter(key, method: method, path: path, setExample: nil)
+                    if let referenceTarget { clearCustomizations(target: referenceTarget) }
+                } else {
+                    if let referenceTarget { setRemoval(target: referenceTarget, description: "Own \(key.location) \(key.name) for \(label)") }
+                    if editAddedParameter(key, method: method, path: path, setExample: value) { continue }
+                    param.set("example", .string(value))
+                    added.append(.object(param))
+                }
+                continue
+            }
+            // Adding back a provider parameter: undo its removal, wherever that is.
+            if isAddition, own != nil { document.actions.removeAll { $0.target == paramTarget && $0.isRemoval } }
+            if editAddedParameter(key, method: method, path: path, setExample: value) { continue }
+            if isAddition, own == nil, !present.contains(key) {
+                let param = OperationDraftConverter.parameter(name: key.name, location: key.location, example: value)
+                let repeated = key.location == "query" ? patch.repeatedQuery[key.name] : nil
+                added.append(repeated.map { OperationDraftConverter.repeating(param, values: $0) } ?? param)
+                continue
+            }
+            let exampleTarget = paramTarget + ".example"
             if value.isEmpty {
                 removeUpdateKey("example", target: paramTarget)
+                clearCustomizations(target: exampleTarget)
             } else {
+                // Text can't be merged into an array or object example: that one goes first.
+                if own?["example"]?.arrayValue != nil || own?["example"]?.objectValue != nil,
+                   !document.actions.contains(where: { $0.target == exampleTarget && $0.isRemoval }) {
+                    let i = document.actions.firstIndex { $0.target == paramTarget } ?? document.actions.endIndex
+                    document.actions.insert(.init(target: exampleTarget, remove: true), at: i)
+                }
                 setUpdate(target: paramTarget, value: ["example": .string(value)],
                           description: "Example for \(key.location) \(key.name) of \(label)")
             }
@@ -414,9 +547,15 @@ extension OverlayAuthor {
             }
         }
         for key in patch.removedParameters {
-            if editAddedParameter(key, method: method, path: path, setExample: nil) { continue }
+            let wasAdded = editAddedParameter(key, method: method, path: path, setExample: nil)
+            if let reference = sourceParameters.first(where: { $0["$ref"] != nil && Self.parameterKey(shared.resolved($0)) == key }),
+               let referenceTarget = Self.referenceTarget(reference, under: target) {
+                setRemoval(target: referenceTarget, description: "Removed \(key.location) \(key.name) from \(label)")
+                continue
+            }
+            if wasAdded || shared.pathParameter(key) != nil { continue }
             let paramTarget = Self.parameterTarget(method: method, path: path, parameterName: key.name, location: key.location)
-            document.actions.removeAll { $0.target == paramTarget }
+            document.actions.removeAll { $0.target == paramTarget || $0.target == paramTarget + ".example" }
             setRemoval(target: paramTarget, description: "Removed \(key.location) \(key.name) from \(label)")
         }
 
@@ -429,7 +568,23 @@ extension OverlayAuthor {
             let bodyUpdate: JSONValue = ["example": example]
             let contentTarget = target + "['requestBody']['content']"
             let mediaTarget = contentTarget + "['\(Self.escape(media))']"
-            if let sourceMedia = source["requestBody"]?["content"]?[media] {
+            if var body = shared.referencedBody(source["requestBody"]) {
+                // A body shared through a `$ref`: this operation gets its own copy, schemas
+                // and other media types included, with its examples (saved earlier, or new).
+                var content = body["content"]?.objectValue ?? JSONObject()
+                func setExample(_ value: JSONValue, for media: String) {
+                    var mediaObject = shared.resolved(content[media] ?? [:]).objectValue ?? JSONObject()
+                    mediaObject.set("example", value)
+                    content.set(media, .object(mediaObject))
+                }
+                for (media, value) in effective["requestBody"]?["content"]?.objectValue?.entries ?? [] {
+                    if let saved = value["example"] { setExample(saved, for: media) }
+                }
+                setExample(example, for: media)
+                body.set("content", .object(content))
+                setRemoval(target: target + "['requestBody']['$ref']", description: "Own request body for \(label)")
+                replaceUpdateKey("requestBody", with: .object(body), target: target, description: "Body example for \(label)")
+            } else if let sourceMedia = source["requestBody"]?["content"]?[media] {
                 document.actions.removeAll { $0.target == mediaTarget || $0.target == mediaTarget + ".example" }
                 if sourceMedia["example"] != nil {
                     document.actions.append(.init(target: mediaTarget + ".example", remove: true))
@@ -442,6 +597,11 @@ extension OverlayAuthor {
                                  target: target, description: "Body example for \(label)")
             }
         }
+    }
+
+    /// Targets the `$ref` entry `parameter` of the operation at `target`.
+    private static func referenceTarget(_ parameter: JSONValue, under target: String) -> String? {
+        parameter["$ref"]?.stringValue.map { "\(target).parameters[?@['$ref'] == '\(escape($0))']" }
     }
 
     static func parameterKey(_ param: JSONValue) -> OperationPatch.ParameterKey? {

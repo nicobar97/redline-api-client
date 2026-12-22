@@ -85,15 +85,21 @@ final class AppModel {
 
     // MARK: Runtime (never written into the contract or Overlay)
 
-    var runtimeByOperation: [String: RuntimeInputs] = [:]
+    /// By request key, as edits and auth are: keyed by "METHOD /path", two collections
+    /// with the same path (or two references to one operation) shared their values.
+    var runtimeByRequest: [String: RuntimeInputs] = [:]
     var authByKey: [String: RequestAuth] = [:]
+    /// Each collection's cookie jar, loaded from the Keychain on first use.
+    @ObservationIgnored var cookieJars: [String: CookieJar] = [:]
+    /// Bumped when a jar changes: the jar itself isn't observable.
+    var cookieRevision = 0
     /// Executions are per request, so switching requests switches the response pane.
     var executionByRequest: [String: RequestRun] = [:]
     /// Request keys with a send in flight (per request: concurrent sends no longer
     /// clear each other's spinner).
     var executingKeys: Set<String> = []
-    /// Last status per operation id / draft key — shown as a dot in the sidebar.
-    var lastStatusByOperation: [String: Int] = [:]
+    /// Last status per request key — shown as a dot in the sidebar.
+    var lastStatusByRequest: [String: Int] = [:]
 
     // MARK: UI state
 
@@ -136,6 +142,9 @@ final class AppModel {
     /// immutable, so entries never go stale; they are dropped with their source.
     @ObservationIgnored var snapshotCache: [String: JSONValue] = [:]
 
+    /// False when an unreadable `workspace.json` is still in place: it isn't replaced.
+    @ObservationIgnored private var isWorkspaceWritable = true
+
     init(store: WorkspaceStore,
          secrets: SecretStoring = CachedSecretStore(backing: KeychainStore()),
          preferences: AppPreferences = AppPreferences(),
@@ -145,14 +154,34 @@ final class AppModel {
         self.preferences = preferences
         self.saveLocationPicker = saveLocationPicker
         self.overlay = .emptyCustomizations
-        self.clientData = (try? store.loadClientData()) ?? ClientData()
+        var damage: String?
+        do {
+            self.clientData = try store.loadClientData()
+        } catch {
+            // Saving an empty workspace over a file that can't be read would destroy
+            // it: it is set aside, and collections are rebuilt from their sources.
+            self.clientData = ClientData()
+            do {
+                let file = try store.moveClientDataAside()
+                damage = "The workspace file couldn't be read, so it was kept as \(file?.lastPathComponent ?? "a copy") and the collections were rebuilt from their contracts. Folders, environments and variables are in that file, in \(store.directory.path).\n\n\(error)"
+            } catch let moveError {
+                self.isWorkspaceWritable = false
+                damage = "The workspace file couldn't be read or set aside, so nothing will be saved in this session. It is in \(store.directory.path).\n\n\(moveError)"
+            }
+        }
         self.sources = (try? store.sources.listSources()) ?? []
+        let unreadable = store.sources.unreadableSources()
+        if damage == nil, !unreadable.isEmpty {
+            damage = "\(unreadable.count) collection source\(unreadable.count == 1 ? "" : "s") couldn't be read. The files are untouched:\n"
+                + unreadable.map { "\($0.url.path): \($0.reason)" }.joined(separator: "\n")
+        }
         migrateSourceCollectionLinks()
         migrateToUnifiedRequests()
         if let first = clientData.collections.first {
             selectCollection(first.id)
         }
         restoreTabSession()
+        if let damage { errorMessage = damage }
         startPolling()
     }
 
@@ -237,7 +266,7 @@ final class AppModel {
         activeTabId = nil
         let sourceId = currentCollection?.sourceId
         selectedSourceId = sourceId
-        overlay = sourceId.flatMap { try? store.loadOverlay(sourceId: $0) } ?? .emptyCustomizations
+        overlay = sourceId.flatMap(readableOverlay) ?? .emptyCustomizations
         refreshEffective()
     }
 
@@ -279,6 +308,16 @@ final class AppModel {
         }
     }
 
+    /// A source's contract with its Overlay applied. The open one is at hand; another
+    /// applies its Overlay to the cached snapshot instead of parsing the file again,
+    /// which ⌘T and a cURL import did twice.
+    func effectiveDocument(sourceId: String) -> JSONValue? {
+        if sourceId == selectedSourceId, let projection { return projection.document }
+        guard let source = snapshotValue(sourceId: sourceId),
+              let overlay = try? store.loadOverlay(sourceId: sourceId) else { return nil }
+        return OverlayEngine.apply(overlay, to: source).document
+    }
+
     /// The current snapshot of a source, parsed once and cached.
     func snapshotValue(sourceId: String) -> JSONValue? {
         guard let hash = source(withId: sourceId)?.currentSnapshot else { return nil }
@@ -305,6 +344,7 @@ final class AppModel {
     // MARK: Persistence
 
     func saveClientData() {
+        guard isWorkspaceWritable else { return }
         do { try store.saveClientData(clientData) }
         catch { errorMessage = "Could not save workspace data: \(error)" }
     }

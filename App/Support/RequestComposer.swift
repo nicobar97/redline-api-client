@@ -19,31 +19,20 @@ enum RequestComposer {
     static let timeout: TimeInterval = 60
 
     /// Contract request with a hand-edited URL: the URL wins, everything else
-    /// (headers, body, content type, auth) comes from the effective inputs.
-    static func editedURLRequest(url editedURL: String, method: String, inputs: RuntimeInputs,
+    /// (the contract's saved headers and cookies, body, content type, auth) is the same
+    /// as for an unedited one.
+    static func editedURLRequest(url editedURL: String, method: String, operation: ApiOperation, inputs: RuntimeInputs,
                                  auth: AuthProfile) throws -> URLRequest {
         let substituted = RequestBuilder.substitute(editedURL, variables: inputs.variables)
         guard let url = URL(string: substituted), url.scheme != nil else {
             throw ComposeError.invalidURL(substituted)
         }
-        var request = URLRequest(url: url, timeoutInterval: timeout)
-        request.httpMethod = OperationLocation.wireMethod(method)
-        if let contentType = inputs.contentType {
-            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
-        }
-        for (name, value) in inputs.headers.sorted(by: { $0.key < $1.key }) {
-            request.setValue(RequestBuilder.substitute(value, variables: inputs.variables), forHTTPHeaderField: name)
-        }
-        if let body = inputs.body, !body.isEmpty {
-            request.httpBody = Data(RequestBuilder.substitute(body, variables: inputs.variables).utf8)
-        }
-        try RequestBuilder.applyAuth(auth, to: &request, variables: inputs.variables)
-        return request
+        return try RequestBuilder.complete(url: url, method: method, operation: operation, inputs: inputs, auth: auth)
     }
 
     /// Workspace draft: method, URL, headers and body are all client data.
     static func draftRequest(_ draft: ClientData.DraftRequest, variables: [String: String],
-                             auth: AuthProfile) throws -> URLRequest {
+                             auth: AuthProfile, cookies: RequestCookies = RequestCookies()) throws -> URLRequest {
         let urlString = RequestBuilder.substitute(draft.url, variables: variables)
         guard let url = URL(string: urlString), url.scheme != nil, url.host != nil else {
             throw ComposeError.invalidURL(urlString)
@@ -53,12 +42,11 @@ enum RequestComposer {
         for (name, value) in draft.headers.sorted(by: { $0.key < $1.key }) {
             request.setValue(RequestBuilder.substitute(value, variables: variables), forHTTPHeaderField: name)
         }
-        if let body = draft.body, !body.isEmpty {
-            request.httpBody = Data(RequestBuilder.substitute(body, variables: variables).utf8)
-            if request.value(forHTTPHeaderField: "Content-Type") == nil {
-                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            }
+        if draft.body?.isEmpty == false, request.value(forHTTPHeaderField: "Content-Type") == nil {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
+        cookies.apply(to: &request, variables: variables)
+        RequestBuilder.setBody(draft.body, on: &request, variables: variables)
         try RequestBuilder.applyAuth(auth, to: &request, variables: variables)
         return request
     }

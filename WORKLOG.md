@@ -1861,3 +1861,51 @@ Remaining costs:
   `NSEvent.mouseLocation` vs the chip's screen rect (after 350 ms for the slide); the card
   is only shown if the pointer is inside the chip; `isWarm` also needs the panel visible.
 - Build only; not watched running.
+
+## 2026-12-23
+
+### Audit: cookies, `curl -b`, straight quotes, window-move flicker, bug fixes
+
+User asked for an audit (bugs, performance), cookie support, `curl -b`, no curly quotes in
+the body editor, no top-bar flicker while moving the window, and why macOS removes the app
+as malware after about a week.
+
+- **Cookies.** `CookieJar` per collection (from `Set-Cookie`, sent back to matching URLs,
+  redirects included) plus a request's own cookies (Headers tab). Both are in the Keychain,
+  never in the Overlay or `workspace.json`. Precedence: jar < contract cookie parameters <
+  own < a typed `Cookie` header. Response ▸ Cookies tab; Settings ▸ Workspace ▸ Store and
+  send cookies. Requests use their own `URLSession` (no shared cookies, no cache).
+- **cURL import** moved to ContractKit and rewritten: `-b`/`--cookie`, `-G`, `--json`, `-F`,
+  `--data-urlencode`, `$'…'`, combined short options. A cookie *file* is refused with a reason.
+- **Curly quotes**: macOS smart quotes. `PlainTextInput` turns the typing substitutions off
+  for the app at launch (checked on a live editor, with the opposite setting as a control).
+  Also: a JSON body with a bare `{{variable}}` came back after saving as one escaped string.
+- **Flicker**: `@AppStorage` re-renders on *any* `UserDefaults` write, and AppKit saves the
+  window frame at each step of a move. `@Preference` (per key) replaces it: tab chips went
+  from 890 to 6 re-renders in a 3 s move. User confirmed it is gone.
+- **Data loss fixed**: unreadable `workspace.json` / Overlay were overwritten with empty ones
+  (now set aside and reported); quitting dropped unsaved requests (now asks); Save & Close
+  closed even when the save failed; one bad created request disabled all of them; sync
+  accepted an error page as the new contract; moving a request to another collection broke
+  it; retargeting to a provider path deleted its saved values.
+- **Wrong request/values fixed**: background saves changed the selection; runtime values and
+  statuses leaked between collections; editing a URL saved resolved `{{variables}}`, secrets
+  included; the chosen body type was lost on save; switching environment while typing wrote
+  into the other one; `$ref`/path-level parameters couldn't be edited.
+- **Keychain**: deleting requests, folders, collections or the workspace now deletes their
+  secrets.
+- **Performance**: response bodies in an `NSTextView` that colors only what is on screen
+  (4 MB of JSON: shown 0.4 s after Send, Release; longest main-thread stall 33 ms pretty,
+  111 ms raw). Lines over 20,000 characters are broken for display only; YAML highlighting linear; clipboard no longer parsed on each
+  keystroke; ⌘T no longer re-parses the document.
+- **Repeated query keys** (`tag=a&tag=b`) survive import, editing and saving.
+- **Malware warning**: most likely cause found, nothing changed (no system log entry confirms it). Builds are signed with an *Apple
+  Development* certificate and not notarized. The one that signed the 0.4.0 builds was
+  revoked on 2026-12-16 as "superseded" when a new one was issued, and macOS blocks and
+  removes apps signed with a revoked certificate. Fix: Developer ID + notarization.
+- Checks: 225 XCTest + 9 Swift Testing pass; Release build; 36 in-app checks in an
+  isolated copy (own workspace and Keychain service). Not tried by hand: the quit prompt,
+  the Settings toggle, dragging in the sidebar with the pointer.
+- Known limits: created requests on the same path share one Overlay action; 5,000
+  created requests take ~0.4 s to apply; the body tab still rebuilds its schema example on
+  each keystroke.

@@ -10,8 +10,8 @@ import ContractKit
 /// sent, each with its actions. The content sits on the window background.
 struct ResponseView: View {
     @Environment(AppModel.self) private var model
-    @AppStorage(PreferenceKey.prettyResponses) private var pretty = true
-    @AppStorage(PreferenceKey.responseWrap) private var wrap = false
+    @Preference(PreferenceKey.prettyResponses) private var pretty = true
+    @Preference(PreferenceKey.responseWrap) private var wrap = false
     @State private var side = Side.response
     @State private var tab = ResponseTab.body
     @State private var revealSecrets = false
@@ -27,6 +27,7 @@ struct ResponseView: View {
     enum ResponseTab: String, CaseIterable, Identifiable {
         case body = "Body"
         case headers = "Headers"
+        case cookies = "Cookies"
         var id: String { rawValue }
     }
 
@@ -41,6 +42,7 @@ struct ResponseView: View {
                     case (.request, _): requestTab(run)
                     case (.response, .body): bodyTab(run)
                     case (.response, .headers): headersTab(run.result)
+                    case (.response, .cookies): cookiesTab(run.result)
                     }
                 } else if sending {
                     SendingView { cancel() }
@@ -123,6 +125,9 @@ struct ResponseView: View {
                         if let run, tab == .headers, !run.result.headers.isEmpty {
                             return "Headers \(run.result.headers.count)"
                         }
+                        if let run, tab == .cookies, !run.result.cookies.isEmpty {
+                            return "Cookies \(run.result.cookies.count)"
+                        }
                         return tab.rawValue
                     }
                 case .request:
@@ -196,6 +201,12 @@ struct ResponseView: View {
                     model.statusMessage = "Response headers copied"
                 }
                 .disabled(run.result.headers.isEmpty)
+            case (.response, .cookies):
+                iconButton("doc.on.doc", "Copy as a Cookie header value") {
+                    Pasteboard.copy(CookiePair.header(run.result.cookies.map { CookiePair(name: $0.name, value: $0.value) }))
+                    model.statusMessage = "Cookies copied"
+                }
+                .disabled(run.result.cookies.isEmpty)
             case (.request, _):
                 if let sent = run.request {
                     iconButton(revealSecrets ? "eye.slash" : "eye",
@@ -250,6 +261,9 @@ struct ResponseView: View {
         case (.response, .headers):
             ("No Headers Yet", "list.bullet.rectangle",
              "The response's headers show here once you send the request.")
+        case (.response, .cookies):
+            ("No Cookies Yet", "list.bullet.rectangle",
+             "Cookies the response sets show here once you send the request.")
         case (.request, _):
             ("Not Sent Yet", "arrow.up.forward.square",
              "Once you send, this shows exactly what went out: method, URL, query, headers and body, after variables and auth.")
@@ -286,6 +300,11 @@ struct ResponseView: View {
                         .padding(DS.gutter)
                 }
             } else if let rendered, rendered.runId == run.id {
+                if rendered.breaksLongLines {
+                    Text("Very long lines are broken to show them. Copy Body and Save keep the original.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .padding(.horizontal, DS.gutter).padding(.vertical, DS.space1)
+                }
                 CodeView(rendered: rendered, wrap: wrap)
                     .transition(.opacity)
             } else {
@@ -312,6 +331,35 @@ struct ResponseView: View {
                     .padding(.vertical, DS.space3)
             }
         }
+    }
+
+    // MARK: Cookies
+
+    @ViewBuilder private func cookiesTab(_ result: ExecutionResult) -> some View {
+        if result.cookies.isEmpty {
+            Text(result.statusCode == 0 ? "No response, so no cookies." : "The response sets no cookies.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .padding(DS.gutter)
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: DS.space2) {
+                    HeaderTable(headers: result.cookies.map { ($0.name, Self.describe($0)) }, masked: false)
+                    Text("Including any set by a redirect on the way. Stored ones are listed in the request's Headers tab.")
+                        .font(.caption).foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, DS.gutter)
+                .padding(.vertical, DS.space3)
+            }
+        }
+    }
+
+    private static func describe(_ cookie: ReceivedCookie) -> String {
+        var parts = [cookie.value, "\(cookie.domain)\(cookie.path)",
+                     cookie.expires.map { "expires \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "session"]
+        if cookie.isSecure { parts.append("Secure") }
+        if cookie.isHTTPOnly { parts.append("HttpOnly") }
+        return parts.joined(separator: "  ·  ")
     }
 
     // MARK: Request
@@ -346,7 +394,8 @@ struct ResponseView: View {
                                 .font(.callout).foregroundStyle(.secondary)
                         case .text:
                             if let renderedRequest, renderedRequest.runId == run.id {
-                                CodeView(rendered: renderedRequest, wrap: wrap, scrolls: false)
+                                CodeView(rendered: renderedRequest, wrap: wrap)
+                                    .frame(height: min(420, CGFloat(renderedRequest.lineCount) * CodeTextView.lineHeight + 2 * DS.gutter + 16))
                                     .groupedBox()
                             } else {
                                 ProgressView().controlSize(.small)
@@ -537,50 +586,13 @@ private struct HeaderTable: View {
 }
 
 /// A highlighted body with line numbers, as code editors show it. Line numbers
-/// need unwrapped lines to stay aligned, so with Wrap on they hide and the text
-/// wraps (the body used to always wrap). One `Text`, so a selection can span
-/// lines as before.
+/// need unwrapped lines to stay aligned, so with Wrap on they hide and the text wraps.
 private struct CodeView: View {
     let rendered: RenderedResponse
     let wrap: Bool
-    /// False inside an outer scroll view (the Request tab): only the long lines scroll.
-    var scrolls = true
 
     var body: some View {
-        if scrolls {
-            ScrollView { content }
-        } else {
-            content
-        }
-    }
-
-    @ViewBuilder private var content: some View {
-        if wrap {
-            Text(rendered.highlighted)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(DS.gutter)
-        } else {
-            HStack(alignment: .top, spacing: 0) {
-                Text(rendered.gutter)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-                    .multilineTextAlignment(.trailing)
-                    .padding(.leading, DS.space3)
-                    .padding(.trailing, DS.space2)
-                    .padding(.vertical, DS.gutter)
-                    .accessibilityHidden(true)
-                Divider()
-                ScrollView(.horizontal) {
-                    Text(rendered.highlighted)
-                        .textSelection(.enabled)
-                        .fixedSize()
-                        .padding(.horizontal, DS.space3)
-                        .padding(.vertical, DS.gutter)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
+        CodeTextView(rendered: rendered, wrap: wrap)
     }
 }
 
@@ -589,16 +601,42 @@ private struct CodeView: View {
 struct RenderedResponse: Sendable {
     let runId: UUID
     let language: SyntaxLanguage
-    let highlighted: AttributedString
-    let gutter: String
+    let text: String
+    let tokens: [SyntaxHighlighter.Token]
+    let lineCount: Int
+    /// Whether very long lines were broken to show them (`Copy body` and Save aren't).
+    let breaksLongLines: Bool
 
     init(runId: UUID, data: Data, contentType: String?, pretty: Bool) {
         self.runId = runId
         let json = pretty ? try? JSONValue.parse(data) : nil
-        let text = json?.serialized() ?? (String(data: data, encoding: .utf8) ?? "<\(data.count) bytes of binary data>")
-        language = json != nil ? .json : SyntaxLanguage.detect(contentType: contentType, text: text)
-        highlighted = SyntaxHighlighter.highlight(text, language: language)
-        gutter = LineNumbers.gutter(text)
+        let full = json?.serialized() ?? (String(data: data, encoding: .utf8) ?? "<\(data.count) bytes of binary data>")
+        language = json != nil ? .json : SyntaxLanguage.detect(contentType: contentType, text: full)
+        let text = Self.breakingLongLines(full)
+        self.text = text
+        breaksLongLines = text.utf16.count != full.utf16.count
+        tokens = SyntaxHighlighter.tokens(text, language: language)
+        lineCount = LineNumbers.count(text)
+    }
+}
+
+extension RenderedResponse {
+    /// AppKit lays a line out as a whole: a minified body of a few megabytes, one line,
+    /// hung the window. Lines over 20,000 characters are shown in pieces of 1,000.
+    static func breakingLongLines(_ text: String, over limit: Int = 20_000, every length: Int = 1_000) -> String {
+        var run = 0, longest = 0
+        for byte in text.utf8 { if byte == 0x0A { run = 0 } else { run += 1; longest = max(longest, run) } }
+        guard longest > limit else { return text }
+        return text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+            guard line.utf8.count > limit else { return String(line) }
+            var pieces: [Substring] = [], rest = line
+            while !rest.isEmpty {
+                let piece = rest.prefix(length)
+                pieces.append(piece)
+                rest = rest[piece.endIndex...]
+            }
+            return pieces.joined(separator: "\n")
+        }.joined(separator: "\n")
     }
 }
 

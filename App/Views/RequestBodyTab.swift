@@ -25,7 +25,7 @@ struct RequestBodyTab: View {
 
     private var mediaType: String {
         if mediaTypes.contains(selectedMedia) { return selectedMedia }
-        return edits.bodyMediaType ?? mediaTypes.first ?? "application/json"
+        return model.bodyMediaType(for: operation, key: requestKey) ?? "application/json"
     }
 
     private var media: JSONValue? {

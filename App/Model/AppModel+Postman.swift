@@ -17,9 +17,11 @@ extension AppModel {
         var author = OverlayAuthor(document: .emptyCustomizations)
         var taken = Set<String>()
         var auths: [(key: String, auth: AuthProfile)] = []
+        var cookies: [(key: String, cookies: [CookiePair])] = []
         let inherited = StoredAuth.encode(.custom(postman.auth ?? .none))
         var created = 0
         var kept: [String] = []
+        var unsupported: [String] = []
 
         func convert(_ items: [PostmanCollection.Item]) -> [CollectionItem] {
             items.map { item in
@@ -27,6 +29,7 @@ extension AppModel {
                 case .folder(let name, let children):
                     return .folder(ClientData.Collection(name: name, items: convert(children)))
                 case .request(let request):
+                    if let kind = request.unsupportedAuth { unsupported.append("\(request.name) (\(kind))") }
                     let converted = OperationDraftConverter.convert(
                         name: request.name, method: request.method, url: request.url,
                         headers: request.headers, body: request.body, pathVariables: request.pathVariables)
@@ -35,7 +38,9 @@ extension AppModel {
                     let auth: AuthProfile? = StoredAuth.encode(.custom(effective)) == inherited ? nil : effective
                     guard taken.insert("\(converted.method) \(converted.path)").inserted else {
                         let draft = ClientData.DraftRequest(name: request.name, method: request.method, url: request.url,
-                                                            headers: request.headers, body: request.body)
+                                                            headers: request.headers.filter { $0.key.lowercased() != "cookie" },
+                                                            body: request.body)
+                        cookies.append((RequestKey.draft(draft.id), converted.cookies))
                         if let auth { auths.append((RequestKey.draft(draft.id), auth)) }
                         kept.append(request.name)
                         return .draft(draft)
@@ -44,6 +49,7 @@ extension AppModel {
                     let ref = ClientData.RequestReference(sourceId: sourceId, method: converted.method,
                                                           path: converted.path, displayName: request.name)
                     if let auth { auths.append((ref.id, auth)) }
+                    cookies.append((ref.id, converted.cookies))
                     created += 1
                     return .request(ref)
                 }
@@ -73,6 +79,7 @@ extension AppModel {
         saveClientData()
         if let collectionAuth = postman.auth { setCollectionAuth(collection.id, collectionAuth) }
         for (key, auth) in auths { setAuth(forKey: key, auth) }
+        for (key, own) in cookies { addOwnCookies(own, forKey: key) }
         selectCollection(collection.id)
 
         var message = "Imported \(created) request\(created == 1 ? "" : "s") from Postman into \(postman.name)"
@@ -80,6 +87,11 @@ extension AppModel {
             message += " · \(kept.count) kept as draft\(kept.count == 1 ? "" : "s") (same method and path as another request)"
         }
         statusMessage = message
+        if !unsupported.isEmpty {
+            let shown = unsupported.prefix(10).joined(separator: "\n")
+            let more = unsupported.count > 10 ? "\nand \(unsupported.count - 10) more" : ""
+            errorMessage = "Imported, but these requests use a kind of auth Redline doesn't have, so they are sent without any. Set it in their Auth tab:\n\(shown)\(more)"
+        }
         return collection.id
     }
 

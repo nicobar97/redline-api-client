@@ -69,7 +69,7 @@ final class OperationAuthoringTests: XCTestCase {
         author.setCreatedOperation(["summary": "A", "responses": [:]], method: "get", path: "/a")
         author.setCreatedOperation(["summary": "B", "responses": [:]], method: "post", path: "/a")
         author.setCreatedOperation(["summary": "C", "responses": [:]], method: "get", path: "/c")
-        XCTAssertEqual(author.document.actions.count, 1)
+        XCTAssertEqual(author.document.actions.count, 2, "one action per path")
         let (doc, report) = effective(WorkspaceSource.emptyDocument(title: "t"), author)
         XCTAssertTrue(report.isClean)
         XCTAssertEqual(try Projector.project(doc).operations.count, 3)

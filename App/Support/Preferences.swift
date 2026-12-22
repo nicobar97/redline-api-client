@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Every `UserDefaults` key the app uses, so `@AppStorage` call sites and model
+/// Every `UserDefaults` key the app uses, so `@Preference` call sites and model
 /// reads can never drift apart through a typo.
 enum PreferenceKey {
     static let appearance = "redline.appearance"
@@ -12,6 +12,7 @@ enum PreferenceKey {
     static let allowInsecureHTTP = "redline.allowInsecureHTTP"
     static let allowPrivateNetworks = "redline.allowPrivateNetworks"
     static let verifyCertificates = "redline.verifyCertificates"
+    static let automaticCookies = "redline.automaticCookies"
     static let collectionBar = "redline.collectionBar"
     static let tabPreview = "redline.tabPreview"
     static let tabPreviewDelay = "redline.tabPreviewDelay"
@@ -107,7 +108,7 @@ enum CollectionBarMode: String, CaseIterable, Identifiable {
 }
 
 /// Typed read access to the user's preferences. Toggles that default to *on*
-/// treat a missing key as `true`, matching the `@AppStorage` defaults in Settings.
+/// treat a missing key as `true`, matching the `@Preference` defaults in Settings.
 struct AppPreferences {
     var defaults: UserDefaults = .standard
 
@@ -116,6 +117,9 @@ struct AppPreferences {
     var allowsPrivateNetworks: Bool { bool(PreferenceKey.allowPrivateNetworks, default: true) }
     /// On unless the user turns it off (Settings ▸ Workspace).
     var verifiesCertificates: Bool { bool(PreferenceKey.verifyCertificates, default: true) }
+
+    /// Whether cookies servers set are kept and sent back (Settings ▸ Workspace).
+    var storesCookies: Bool { bool(PreferenceKey.automaticCookies, default: true) }
 
     private func bool(_ key: String, default value: Bool) -> Bool {
         defaults.object(forKey: key) == nil ? value : defaults.bool(forKey: key)

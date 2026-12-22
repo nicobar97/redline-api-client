@@ -24,7 +24,7 @@ public enum SchemaExample {
 
     public static func generate(_ schema: JSONValue, resolver: SchemaResolver? = nil,
                                 options: Options = Options()) -> JSONValue {
-        var generator = Generator(resolver: resolver, options: options)
+        var generator = Generator(refs: CachingResolver(resolver), options: options)
         return generator.value(schema, depth: 0, trail: [])
     }
 
@@ -53,7 +53,7 @@ public enum SchemaExample {
     }
 
     struct Generator {
-        let resolver: SchemaResolver?
+        var refs: CachingResolver
         let options: Options
         var budget = 5_000
         var variantUsed = false
@@ -64,10 +64,10 @@ public enum SchemaExample {
             var trail = trail
             if let ref = raw["$ref"]?.stringValue {
                 // Recursive schema (a tree node containing nodes): stop at the repeat.
-                if trail.contains(ref) { return placeholderForCycle(resolver?.resolve(raw) ?? raw) }
+                if trail.contains(ref) { return placeholderForCycle(refs.resolve(raw)) }
                 trail.append(ref)
             }
-            let schema = resolver?.resolve(raw) ?? raw
+            let schema = refs.resolve(raw)
             guard schema.objectValue != nil else { return .null }
 
             if let example = schema["example"] { return example }
@@ -80,9 +80,10 @@ public enum SchemaExample {
                 if let branches = schema[combiner]?.arrayValue, !branches.isEmpty {
                     let index = chooseBranch(count: branches.count)
                     let chosen = value(branches[index], depth: depth + 1, trail: trail)
-                    // A base schema with properties next to the combiner: merge both.
-                    if schema["properties"] != nil, case .object(let extra) = chosen,
-                       case .object(var base) = objectValue(schema, depth: depth, trail: trail) {
+                    // A base object schema next to the combiner: merge both. A branch that
+                    // only narrows it (`{required: [a]}`) has no value of its own.
+                    if type(of: schema) == "object", case .object(var base) = objectValue(schema, depth: depth, trail: trail) {
+                        guard case .object(let extra) = chosen else { return .object(base) }
                         for (key, value) in extra.entries { base.set(key, value) }
                         return .object(base)
                     }
@@ -123,7 +124,7 @@ public enum SchemaExample {
             let required = Set(schema["required"]?.arrayValue?.compactMap(\.stringValue) ?? [])
             for (key, property) in schema["properties"]?.objectValue?.entries ?? [] {
                 if options.requiredOnly && !required.contains(key) { continue }
-                let resolved = resolver?.resolve(property) ?? property
+                let resolved = refs.resolve(property)
                 if options.direction.excludes(resolved) { continue }
                 object.set(key, value(property, depth: depth + 1, trail: trail))
             }
@@ -158,9 +159,11 @@ public enum SchemaExample {
         /// The smallest allowed value when the schema sets one, so the skeleton is valid.
         func bound(_ schema: JSONValue) -> String? {
             if let min = schema["minimum"], case .number(let lexeme) = min { return lexeme }
-            if let min = schema["exclusiveMinimum"], case .number(let lexeme) = min,
-               let d = Double(lexeme) { return d.rounded() == d ? String(Int(d) + 1) : String(d + 1) }
-            return nil
+            // The next whole number. Decimal: bounds can lie past what Int holds.
+            guard case .number(let lexeme)? = schema["exclusiveMinimum"], var bound = Decimal(string: lexeme) else { return nil }
+            var floor = Decimal()
+            NSDecimalRound(&floor, &bound, 0, .down)
+            return "\(floor + 1)"
         }
 
         func placeholder(format: String?) -> String {

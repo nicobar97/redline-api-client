@@ -163,8 +163,12 @@ struct OperationDetailView: View {
             }
             Button("Copy URL", action: copyURL)
             Button("Copy as cURL") {
-                Pasteboard.copy(model.cURL(for: operation))
-                model.statusMessage = "cURL copied"
+                do {
+                    Pasteboard.copy(try model.cURL(for: operation))
+                    model.statusMessage = "cURL copied with variable values, without auth and cookies"
+                } catch {
+                    model.errorMessage = "Couldn't build the request: \((error as? LocalizedError)?.errorDescription ?? String(describing: error))"
+                }
             }
             Divider()
             Button("Remove from Collection", role: .destructive) {
@@ -403,6 +407,7 @@ struct OperationDetailView: View {
             let pathParams = operation.parameters.filter { $0.location == "path" }
             let queryParams = operation.parameters.filter { $0.location == "query" }
             let headerParams = operation.parameters.filter { $0.location == "header" }
+            let cookieParams = operation.parameters.filter { $0.location == "cookie" }
 
             if !pathParams.isEmpty || !undeclaredPathNames.isEmpty {
                 Text("Path").sectionHeader()
@@ -445,6 +450,12 @@ struct OperationDetailView: View {
             if !headerParams.isEmpty {
                 Text("Headers").sectionHeader()
                 ForEach(headerParams) { parameterCard($0) }
+            }
+            if !cookieParams.isEmpty {
+                Text("Cookies").sectionHeader()
+                ForEach(cookieParams) { parameterCard($0) }
+                Text("Values here are saved in the contract's Overlay. Keep a session token in the Headers tab's Cookies instead, or use a secret {{variable}}.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             if operation.parameters.isEmpty && undeclaredPathNames.isEmpty {
                 Text("No parameters defined.").font(.callout).foregroundStyle(.secondary)
@@ -572,6 +583,7 @@ struct OperationDetailView: View {
             HeaderListEditor(headers: headersBinding)
             Text("Headers are saved with the request (⌘S). Set credentials in Auth — they go to the Keychain.")
                 .font(.caption2).foregroundStyle(.tertiary)
+            CookieEditor(requestKey: requestKey, url: model.previewURL(for: operation))
         }
     }
 
@@ -600,7 +612,12 @@ struct OperationDetailView: View {
                         edits.parameterValues.removeValue(forKey: param.id)
                     }
                 }
-                edits.addedHeaders = headers.filter { !declaredNames.contains($0.key) }
+                edits.addedHeaders = headers.filter { !declaredNames.contains($0.key) && $0.key.lowercased() != "cookie" }
+            }
+            // Headers are saved in the Overlay; a cookie is a credential.
+            if let cookie = headers.first(where: { $0.key.lowercased() == "cookie" }), !declaredHeaders.contains(where: { $0.name == cookie.key }) {
+                model.addOwnCookies(CookiePair.parse(cookie.value), forKey: requestKey)
+                model.statusMessage = "Added to Cookies below: they are kept in the Keychain"
             }
         }
     }

@@ -168,8 +168,4 @@ enum LineNumbers {
     static func count(_ text: String) -> Int {
         text.utf8.reduce(1) { $1 == 0x0A ? $0 + 1 : $0 }
     }
-
-    static func gutter(_ text: String) -> String {
-        (1...count(text)).map(String.init).joined(separator: "\n")
-    }
 }

@@ -50,7 +50,8 @@ struct VariablesEditor: View {
 
             List(selection: $selection) {
                 ForEach(items) { item in
-                    VariableRowView(item: item, onSet: onSet, onRemove: onRemove)
+                    VariableRowView(item: item, isTaken: { name in items.contains { $0.name == name } },
+                                    onSet: onSet, onRemove: onRemove)
                         .tag(item.name)
                         .contextMenu { rowMenu(item) }
                 }
@@ -141,12 +142,15 @@ struct VariablesEditor: View {
 private struct VariableRowView: View {
     @Environment(\.accent) private var accent
     let item: VariableItem
+    /// Whether another variable already has a name: renaming onto it would replace it.
+    let isTaken: (_ name: String) -> Bool
     let onSet: (_ name: String, _ value: String, _ secret: Bool) -> Void
     let onRemove: (_ name: String) -> Void
 
     @State private var name = ""
     @State private var value = ""
     @State private var revealed = false
+    @State private var removed = false
     @FocusState private var focus: Field?
     private enum Field { case name, value }
 
@@ -195,7 +199,10 @@ private struct VariableRowView: View {
             }
             .buttonStyle(.borderless)
             .help("Copy value")
-            Button { onRemove(item.name) } label: {
+            Button {
+                removed = true
+                onRemove(item.name)
+            } label: {
                 Image(systemName: "trash")
             }
             .buttonStyle(.borderless)
@@ -211,11 +218,18 @@ private struct VariableRowView: View {
         .onChange(of: focus) { old, new in
             if old != nil && new == nil { commit() }
         }
+        // Closing the sheet or switching environment while typing keeps the edit.
+        .onDisappear(perform: commit)
     }
 
     private func commit() {
+        guard !removed else { return }
         let trimmed = name.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { name = item.name; return }
+        guard !trimmed.isEmpty, trimmed == item.name || !isTaken(trimmed) else {
+            name = item.name
+            if value != item.value { onSet(item.name, value, item.isSecret) }
+            return
+        }
         if trimmed != item.name {
             onRemove(item.name)
             onSet(trimmed, value, item.isSecret)

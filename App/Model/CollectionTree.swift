@@ -74,6 +74,26 @@ extension Array where Element == CollectionItem {
         }
     }
 
+    /// Changes one request reference in place.
+    func updatingReference(_ id: String, _ mutate: (inout ClientData.RequestReference) -> Void) -> [CollectionItem] {
+        mapTree { existing in
+            guard case .request(var ref) = existing, ref.id == id else { return existing }
+            mutate(&ref)
+            return .request(ref)
+        }
+    }
+
+    /// Every request reference in this tree.
+    var references: [ClientData.RequestReference] {
+        flatMap { item -> [ClientData.RequestReference] in
+            switch item {
+            case .request(let ref): return [ref]
+            case .folder(let folder): return folder.items.references
+            default: return []
+            }
+        }
+    }
+
     func updatingDraft(_ id: String, _ mutate: (inout ClientData.DraftRequest) -> Void) -> [CollectionItem] {
         mapTree { existing in
             guard case .draft(var draft) = existing, draft.id == id else { return existing }

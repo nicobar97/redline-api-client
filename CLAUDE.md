@@ -51,7 +51,8 @@ project; the load-bearing constraints are restated here.
 7. Overlay semantics follow spec 1.2.0 exactly: update = recursive object merge / array
    concat / primitive replace, other combos are errors; `remove: true` deletes matched
    nodes; `copy` selects from the target document; `update`/`copy` mutually exclusive.
-8. Secrets (auth profiles) go to the **Keychain**, never plaintext workspace files.
+8. Secrets (auth profiles, cookies) go to the **Keychain**, never plaintext workspace files
+   or the Overlay.
 
 ## Build & test
 
@@ -144,6 +145,11 @@ How to apply:
   default, and ignores the user's choice). Read `@Environment(\.accent)` or use the
   `.tint` shape style; scene roots apply it with `.appAccent(_:)`. Windows SwiftUI
   doesn't parent (the `{{` completion panel) get the accent passed in.
+- **Preferences**: use `@Preference(key)`, never `@AppStorage`. `@AppStorage` re-renders on
+  every `UserDefaults` write, and AppKit writes the window frame at each step of a move.
+- Per-request state (edits, runtime values, auth, cookies, status) is keyed by the request
+  key, never by "METHOD /path". Model helpers take `key:`; pass it when the request may not
+  be the open one.
 - Engine code lives in ContractKit; App code must not reimplement spec logic.
 - Errors are surfaced as diagnostics/reports, not swallowed; unsupported JSONPath syntax
   must produce an explicit diagnostic, never a silent no-op or wrong match.

@@ -143,24 +143,15 @@ private struct FolderSummary: View {
     let folder: ClientData.Collection
     let sourceId: String?
 
-    /// The folder's requests (anywhere below it) with their keys.
-    private struct Entry {
-        let key: String
-        let statusKey: String?
-    }
-
-    private var entries: [Entry] {
-        func walk(_ items: [ClientData.Collection.Item]) -> [Entry] {
-            items.flatMap { item -> [Entry] in
+    /// The keys of the folder's requests (anywhere below it).
+    private var entries: [String] {
+        func walk(_ items: [ClientData.Collection.Item]) -> [String] {
+            items.flatMap { item -> [String] in
                 switch item {
                 case .request(let ref):
-                    // Statuses are kept for the open source only (as in the sidebar).
-                    let status = ref.sourceId == model.selectedSourceId
-                        ? "\(ref.method.uppercased()) \(ref.path)" : nil
-                    return [Entry(key: ref.id, statusKey: status)]
+                    return [ref.id]
                 case .draft(let draft):
-                    let key = RequestKey.draft(draft.id)
-                    return [Entry(key: key, statusKey: key)]
+                    return [RequestKey.draft(draft.id)]
                 case .folder(let sub):
                     return walk(sub.items)
                 }
@@ -173,8 +164,8 @@ private struct FolderSummary: View {
         let entries = entries
         let direct = folder.items.filter { if case .folder = $0 { return false } else { return true } }.count
         let subfolders = folder.items.folderCount
-        let unsaved = entries.filter { model.isDirty($0.key) }.count
-        let statuses = entries.compactMap { $0.statusKey.flatMap { model.lastStatusByOperation[$0] } }
+        let unsaved = entries.filter { model.isDirty($0) }.count
+        let statuses = entries.compactMap { model.lastStatusByRequest[$0] }
         let failed = statuses.filter { !(200..<400).contains($0) }.count
 
         HStack(alignment: .top, spacing: 0) {

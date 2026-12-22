@@ -730,6 +730,13 @@ struct BaseURLEditor: View {
 
     private var isCustomized: Bool { model.isBaseURLCustomized }
 
+    /// With its `{{variables}}` as written: showing (then saving) their values would
+    /// put a secret one in the Overlay.
+    private var current: String? {
+        let raw = model.projection?.servers.first?["url"]?.stringValue
+        return raw?.contains("{{") == true ? raw : model.effectiveServerURL
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: DS.space2) {
             HStack(spacing: DS.space2) {
@@ -738,11 +745,11 @@ struct BaseURLEditor: View {
                     .font(.system(.caption, design: .monospaced))
                     .onSubmit(save)
                 Button("Save", action: save)
-                    .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || draft == model.effectiveServerURL)
+                    .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || draft == current)
                 if isCustomized {
                     Button("Reset") {
                         model.resetBaseURL()
-                        draft = model.effectiveServerURL ?? ""
+                        draft = current ?? ""
                     }
                     .help("Restore the provider's original servers")
                 }
@@ -756,14 +763,14 @@ struct BaseURLEditor: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         }
-        .onAppear { draft = model.effectiveServerURL ?? "" }
-        .onChange(of: model.effectiveServerURL) { _, new in draft = new ?? "" }
+        .onAppear { draft = current ?? "" }
+        .onChange(of: current) { _, new in draft = new ?? "" }
     }
 
     private func save() {
         let trimmed = draft.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty, trimmed != model.effectiveServerURL else { return }
+        guard !trimmed.isEmpty, trimmed != current else { return }
         model.setBaseURL(trimmed)
-        draft = model.effectiveServerURL ?? draft
+        draft = current ?? draft
     }
 }

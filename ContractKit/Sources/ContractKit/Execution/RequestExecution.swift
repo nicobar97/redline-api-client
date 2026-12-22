@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Runtime values for one execution. These take precedence over examples/defaults
@@ -7,6 +8,10 @@ public struct RuntimeInputs: Sendable {
     public var pathParameters: [String: String]
     public var queryParameters: [String: String]
     public var headers: [String: String]
+    /// Values for the contract's `in: cookie` parameters.
+    public var cookieParameters: [String: String] = [:]
+    /// The request's own cookies and its collection's jar.
+    public var cookies = RequestCookies()
     public var body: String?
     public var contentType: String?
     /// Environment variables substituted for {{name}} at execution time.
@@ -44,8 +49,11 @@ public struct ExecutionResult: Sendable {
     public var headers: [(name: String, value: String)]
     public var body: Data
     public var duration: TimeInterval
+    /// Where the response came from: the final URL after redirects.
     public var url: String
     public var error: String?
+    /// Cookies set by the response and by any redirect on the way to it.
+    public var cookies: [ReceivedCookie] = []
 
     public init(statusCode: Int, headers: [(name: String, value: String)], body: Data,
                 duration: TimeInterval, url: String, error: String? = nil) {
@@ -143,6 +151,23 @@ public enum RequestBuilder {
         path = substitute(path, variables: inputs.variables)
 
         var components = URLComponents(string: base + path)
+        let queryItems = queryItems(for: operation, inputs: inputs)
+        if !queryItems.isEmpty {
+            // Added to a query the server URL already has. `URLComponents` leaves `+`
+            // as is, which servers read as a space: `+02:00` or `a+b@c.d` arrived wrong.
+            let existing = components?.queryItems ?? []
+            components?.queryItems = existing + queryItems
+            let query = components?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+            components?.percentEncodedQuery = query
+        }
+        guard let url = components?.url else { throw BuildError.invalidURL(base + path) }
+
+        return try complete(url: url, method: operation.method, operation: operation, inputs: inputs, auth: auth)
+    }
+
+    /// The query a request sends, values as text (not percent-encoded): what `build`
+    /// uses, and what a preview of the URL shows.
+    public static func queryItems(for operation: ApiOperation, inputs: RuntimeInputs) -> [URLQueryItem] {
         // Query: runtime values first, then contract examples/defaults for params not set.
         var queryItems: [URLQueryItem] = []
         var handled = Set<String>()
@@ -154,21 +179,28 @@ public enum RequestBuilder {
             handled.insert(name)
         }
         for param in operation.parameters where param.location == "query" && !handled.contains(param.name) {
-            if let example = param.example.flatMap(stringify) ?? param.schema?["default"].flatMap(stringify),
+            // An array stays JSON here: joined with commas, a value containing one was
+            // split again below into two.
+            let declared = param.example ?? param.schema?["default"]
+            if let example = declared.flatMap({ $0.arrayValue == nil ? stringify($0) : $0.serialized(pretty: false) }),
                !example.isEmpty {
                 queryItems += queryParameterItems(name: param.name, value: substitute(example, variables: inputs.variables),
                                                   param: param)
             }
         }
-        if !queryItems.isEmpty { components?.queryItems = queryItems }
-        guard let url = components?.url else { throw BuildError.invalidURL(base + path) }
+        return queryItems
+    }
 
+    /// Everything after the URL (headers, cookies, body, auth) for a contract request,
+    /// whether its URL was built from the contract or edited by hand.
+    public static func complete(url: URL, method: String, operation: ApiOperation, inputs: RuntimeInputs,
+                                auth: AuthProfile) throws -> URLRequest {
         var request = URLRequest(url: url, timeoutInterval: 60)
-        request.httpMethod = OperationLocation.wireMethod(operation.method)
+        request.httpMethod = OperationLocation.wireMethod(method)
 
         // Headers: contract parameter examples/defaults, then runtime overrides.
         for param in operation.parameters where param.location == "header" {
-            if let value = param.example.flatMap(stringify) ?? param.schema?["default"].flatMap(stringify) {
+            if let value = declaredValue(param) {
                 request.setValue(substitute(value, variables: inputs.variables), forHTTPHeaderField: param.name)
             }
         }
@@ -178,13 +210,47 @@ public enum RequestBuilder {
         for (name, value) in inputs.headers.sorted(by: { $0.key < $1.key }) {
             request.setValue(substitute(value, variables: inputs.variables), forHTTPHeaderField: name)
         }
-
-        if let body = inputs.body, !body.isEmpty {
-            request.httpBody = Data(substitute(body, variables: inputs.variables).utf8)
+        let cookies = operation.parameters.filter { $0.location == "cookie" }.compactMap { param in
+            (inputs.cookieParameters[param.name] ?? declaredValue(param))
+                .flatMap { $0.isEmpty ? nil : CookiePair(name: param.name, value: $0) }
         }
+        inputs.cookies.apply(to: &request, declared: cookies, variables: inputs.variables)
+        setBody(inputs.body, on: &request, variables: inputs.variables)
         // Last: an AWS signature covers the method, URL, headers and body.
         try applyAuth(auth, to: &request, variables: inputs.variables)
         return request
+    }
+
+    private static func declaredValue(_ param: ApiParameter) -> String? {
+        param.example.flatMap(stringify) ?? param.schema?["default"].flatMap(stringify)
+    }
+
+    /// Sets the body after `{{variable}}` substitution. A `multipart/form-data` body is
+    /// edited as a JSON object of fields and encoded here, with its boundary; it used
+    /// to be sent as that JSON text, which no server can read as a form.
+    public static func setBody(_ body: String?, on request: inout URLRequest, variables: [String: String]) {
+        guard let body, !body.isEmpty else { return }
+        let text = substitute(body, variables: variables)
+        if let type = request.value(forHTTPHeaderField: "Content-Type"),
+           type.lowercased().hasPrefix("multipart/form-data"), !type.lowercased().contains("boundary="),
+           let fields = (try? JSONValue.parse(text))?.objectValue {
+            // Derived from the content, so the same body always builds the same request.
+            let digest = SHA256.hash(data: Data(text.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+            let boundary = "Redline-\(digest)"
+            var out = ""
+            for (name, value) in fields.entries {
+                for item in value.arrayValue ?? [value] {
+                    let quoted = name.replacingOccurrences(of: "\"", with: "%22")
+                        .replacingOccurrences(of: "\r", with: "%0D").replacingOccurrences(of: "\n", with: "%0A")
+                    let content = stringify(item) ?? (item.isNull ? "" : item.serialized(pretty: false))
+                    out += "--\(boundary)\r\nContent-Disposition: form-data; name=\"\(quoted)\"\r\n\r\n\(content)\r\n"
+                }
+            }
+            request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data((out + "--\(boundary)--\r\n").utf8)
+        } else {
+            request.httpBody = Data(text.utf8)
+        }
     }
 
     /// Single source of truth for auth headers: every request path (contract
@@ -209,13 +275,37 @@ public enum RequestBuilder {
         }
     }
 
-    /// {{name}} substitution; unknown variables are left intact (visible, not silent).
+    /// `{{name}}` substitution; unknown variables are left intact (visible, not silent).
+    /// A value may use other variables: those are filled in too, except a variable that
+    /// refers back to itself. One pass over the text. (It used to replace variable by
+    /// variable in dictionary order, so a nested one resolved or not by chance.)
     public static func substitute(_ text: String, variables: [String: String]) -> String {
-        var result = text
-        for (name, value) in variables {
-            result = result.replacingOccurrences(of: "{{\(name)}}", with: value)
+        guard !variables.isEmpty, text.contains("{{") else { return text }
+        return substitute(text, variables: variables, resolving: [])
+    }
+
+    private static func substitute(_ text: String, variables: [String: String], resolving: Set<String>) -> String {
+        var result = ""
+        var rest = text[...]
+        while let close = rest.range(of: "}}") {
+            // The nearest opening braces: in `{"id":{{{x}}}` only `{{x}}` is a variable.
+            guard let open = rest[..<close.lowerBound].range(of: "{{", options: .backwards) else {
+                result += rest[..<close.upperBound]
+                rest = rest[close.upperBound...]
+                continue
+            }
+            let raw = String(rest[open.upperBound..<close.lowerBound])
+            let name = variables[raw] != nil ? raw : raw.trimmingCharacters(in: .whitespaces)
+            result += rest[..<open.lowerBound]
+            if let value = variables[name], !resolving.contains(name) {
+                result += value.contains("{{")
+                    ? substitute(value, variables: variables, resolving: resolving.union([name])) : value
+            } else {
+                result += rest[open.lowerBound..<close.upperBound]
+            }
+            rest = rest[close.upperBound...]
         }
-        return result
+        return result + rest
     }
 
     /// A parameter value as text. Arrays of scalars become comma-separated (the
@@ -247,9 +337,9 @@ public enum RequestBuilder {
             return [URLQueryItem(name: name, value: value)]
         }
         let values: [String]
-        if value.hasPrefix("["), let parsed = try? JSONValue.parse(Data(value.utf8)),
-           let joined = stringify(parsed) {
-            values = joined.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        if value.hasPrefix("["), let items = (try? JSONValue.parse(Data(value.utf8)))?.arrayValue,
+           items.allSatisfy({ stringify($0) != nil }) {
+            values = items.compactMap(stringify)
         } else {
             values = value.split(separator: ",", omittingEmptySubsequences: false)
                 .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -264,12 +354,25 @@ public enum RequestBuilder {
 }
 
 public enum RequestExecutor {
+    /// Requests have their own session, not `URLSession.shared`: no response cache (a
+    /// repeated GET must reach the server) and no hidden cookie storage shared by every
+    /// collection. Cookies are Redline's own (`CookieJar`).
+    static let session: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        return URLSession(configuration: configuration)
+    }()
+
     /// `verifiesCertificates: false` accepts a server certificate that doesn't pass
     /// the system's checks (self-signed, an internal CA this Mac doesn't trust, a
     /// name that doesn't match). Only for the user's own servers: Settings ▸ Workspace.
-    public static func execute(_ request: URLRequest, session: URLSession = .shared,
+    /// `jar` receives the cookies the response, and any redirect before it, sets.
+    public static func execute(_ request: URLRequest, session: URLSession? = nil,
                                allowInsecureHTTP: Bool = true,
-                               verifiesCertificates: Bool = true) async -> ExecutionResult {
+                               verifiesCertificates: Bool = true, jar: CookieJar? = nil) async -> ExecutionResult {
         let start = Date()
         if request.url?.scheme?.lowercased() == "http" && !allowInsecureHTTP {
             return ExecutionResult(
@@ -281,44 +384,91 @@ public enum RequestExecutor {
         }
         // URLSession refuses a GET with a body; curl sends it.
         if CurlTransport.isNeeded(for: request) {
-            return await CurlTransport.execute(request, verifiesCertificates: verifiesCertificates)
+            return await CurlTransport.execute(request, verifiesCertificates: verifiesCertificates, jar: jar)
         }
+        var request = request
+        request.httpShouldHandleCookies = false
+        let delegate = SendDelegate(request: request, jar: jar, verifiesCertificates: verifiesCertificates)
         do {
-            let (data, response) = verifiesCertificates
-                ? try await session.data(for: request)
-                : try await session.data(for: request, delegate: TrustingDelegate())
+            let (data, response) = try await (session ?? Self.session).data(for: request, delegate: delegate)
             let http = response as? HTTPURLResponse
             var headers: [(name: String, value: String)] = []
             if let http {
+                delegate.receive(http)
                 for (key, value) in http.allHeaderFields {
                     headers.append((name: String(describing: key), value: String(describing: value)))
                 }
                 headers.sort { $0.name.lowercased() < $1.name.lowercased() }
             }
-            return ExecutionResult(
+            var result = ExecutionResult(
                 statusCode: http?.statusCode ?? 0,
                 headers: headers,
                 body: data,
                 duration: Date().timeIntervalSince(start),
-                url: request.url?.absoluteString ?? "",
+                url: (response.url ?? request.url)?.absoluteString ?? "",
                 error: nil
             )
+            result.cookies = delegate.cookies
+            return result
         } catch {
-            return ExecutionResult(
+            var result = ExecutionResult(
                 statusCode: 0, headers: [], body: Data(),
                 duration: Date().timeIntervalSince(start),
                 url: request.url?.absoluteString ?? "",
                 error: error.localizedDescription
             )
+            result.cookies = delegate.cookies
+            return result
         }
     }
 }
 
-/// Accepts any server certificate for one task (certificate verification off).
-private final class TrustingDelegate: NSObject, URLSessionTaskDelegate {
+/// One send's delegate: keeps the cookies set along redirects, gives each redirected
+/// request the cookies that belong to its URL, and, when certificate verification is
+/// off, accepts any server certificate.
+private final class SendDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let origin: URL?
+    /// Cookies the user set on the request, as opposed to the jar's.
+    private let own: [CookiePair]
+    private let jar: CookieJar?
+    private let verifiesCertificates: Bool
+    private let lock = NSLock()
+    private var received: [ReceivedCookie] = []
+
+    init(request: URLRequest, jar: CookieJar?, verifiesCertificates: Bool) {
+        origin = request.url
+        let stored = Set(jar?.pairs(for: request.url) ?? [])
+        own = CookiePair.parse(request.value(forHTTPHeaderField: "Cookie") ?? "").filter { !stored.contains($0) }
+        self.jar = jar
+        self.verifiesCertificates = verifiesCertificates
+    }
+
+    var cookies: [ReceivedCookie] { lock.withLock { received } }
+
+    func receive(_ response: HTTPURLResponse) {
+        let set = CookieJar.cookies(in: response)
+        if let url = response.url { jar?.store(set, for: url) }
+        lock.withLock { received += set.map(ReceivedCookie.init) }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest: URLRequest) async -> URLRequest? {
+        receive(response)
+        var request = newRequest
+        request.httpShouldHandleCookies = false
+        // The user's own cookies were meant for the address they typed: they never
+        // follow a redirect to another host, nor from HTTPS down to HTTP.
+        let sameHost = request.url?.host?.lowercased() == origin?.host?.lowercased()
+        let downgraded = origin?.scheme?.lowercased() == "https" && request.url?.scheme?.lowercased() != "https"
+        let pairs = CookiePair.merging((jar?.pairs(for: request.url) ?? []) + (sameHost && !downgraded ? own : []))
+        request.setValue(pairs.isEmpty ? nil : CookiePair.header(pairs), forHTTPHeaderField: "Cookie")
+        return request
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge)
         async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+        guard !verifiesCertificates,
+              challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               let trust = challenge.protectionSpace.serverTrust else {
             return (.performDefaultHandling, nil)
         }

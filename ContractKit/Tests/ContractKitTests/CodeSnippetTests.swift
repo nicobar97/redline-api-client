@@ -16,7 +16,7 @@ struct CodeSnippetTests {
         curl -X POST 'https://api.example.com/v1/pets?limit=5' \\
           -H 'Authorization: Bearer abc' \\
           -H 'Content-Type: application/json' \\
-          --data '{"name":"Rex","note":"it'\\''s \\"good\\""}'
+          --data-raw '{"name":"Rex","note":"it'\\''s \\"good\\""}'
         """)
         #expect(CodeSnippetGenerator.generate(get, language: .curl) == "curl -X GET 'https://api.example.com/v1/pets'")
     }

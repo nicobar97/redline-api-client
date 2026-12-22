@@ -45,6 +45,7 @@ struct CollectionVariablesEditor: View {
                 model.setCollectionVariable(collectionId, name: name, value: value, secret: secret)
             },
             onRemove: { name in model.removeCollectionVariable(collectionId, name: name) })
+        .id(collectionId)
     }
 
     private var items: [VariableItem] {

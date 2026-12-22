@@ -93,12 +93,25 @@ extension AppModel {
     }
 
     /// Saves whatever the request behind `key` holds: Overlay edits or a draft.
-    func save(key: String) {
+    /// Returns whether nothing is left unsaved.
+    @discardableResult
+    func save(key: String) -> Bool {
         if let draftId = RequestKey.draftId(key) {
             saveDraft(draftId)
-        } else {
-            saveRequest(key: key, operation: operation(forRefId: key))
+            return true
         }
+        return saveRequest(key: key, operation: operation(forRefId: key))
+    }
+
+    /// Saves several requests, stopping at the first that can't be saved: that one is
+    /// left open and active, with its edits. Each is opened first, since a save resolves
+    /// variables, servers and conflicts against the open collection.
+    func saveAll(_ keys: [String]) -> Bool {
+        for key in keys where isDirty(key) {
+            if let tab = openTabs.first(where: { $0.id == key }) { activateTab(tab) }
+            guard save(key: key) else { return false }
+        }
+        return true
     }
 
     // MARK: Closing
@@ -152,7 +165,10 @@ extension AppModel {
         case .collection(let id): ids = openTabs.filter { $0.collectionId == id }.map(\.id)
         }
         if shouldSave {
-            for id in ids { save(key: id) }
+            let active = openTabs.first { $0.id == activeTabId }
+            // Closing now would drop the edits that couldn't be saved.
+            guard saveAll(ids) else { return }
+            if let active, activeTabId != active.id { activateTab(active) }
         } else {
             // Discard only the closing tabs' in-memory edits; other dirty tabs keep theirs.
             for id in ids { discardEdits(for: id) }
@@ -270,12 +286,21 @@ extension AppModel {
         performClose(openTabs.filter { items.contains(RequestKey.draftId($0.id) ?? $0.id) }.map(\.id))
     }
 
-    /// Drops per-request bookkeeping for references/drafts that no longer exist.
+    /// Drops everything kept for references/drafts that no longer exist, including
+    /// their credentials in the Keychain, which used to stay there forever.
     func forgetRequestState(_ itemIds: [String]) {
+        var accounts = Set<String>()
         for id in itemIds {
-            lastStatusByOperation.removeValue(forKey: RequestKey.draft(id))
+            for key in [id, RequestKey.draft(id)] {
+                accounts.formUnion([SecretAccount.auth(key), SecretAccount.cookies(key)])
+                authByKey.removeValue(forKey: key)
+                runtimeByRequest.removeValue(forKey: key)
+                lastStatusByRequest.removeValue(forKey: key)
+                discardEdits(for: key)
+            }
             if selectedRequestId == id { selectedRequestId = nil; selectedOperationId = nil }
         }
+        secrets.delete(accounts: accounts)
     }
 }
 

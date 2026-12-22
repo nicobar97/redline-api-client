@@ -109,4 +109,39 @@ final class PostmanCollectionTests: XCTestCase {
         let request = try RequestBuilder.build(operation: get, inputs: .init(variables: ["baseUrl": "https://api.shop.test"]))
         XCTAssertEqual(request.url?.absoluteString, "https://api.shop.test/users/42?expand=all")
     }
+
+    // MARK: Requests that used to be sent wrong
+
+    private func single(_ request: String, auth: String = "null") throws -> (PostmanCollection, PostmanCollection.Request) {
+        let c = try PostmanCollection.parse(Data("""
+        {"info": {"name": "P", "_postman_id": "x"}, "auth": \(auth), "variable": [{"key": "apikey_key", "value": "taken"}],
+         "item": [{"name": "R", "request": \(request)}]}
+        """.utf8))
+        return (c, try XCTUnwrap(requests(c.items).first))
+    }
+
+    func testUrlencodedBodyKeepsVariablesAndEscapesSeparators() throws {
+        let (_, r) = try single("""
+        {"method": "POST", "url": "https://x.test", "body": {"mode": "urlencoded", "urlencoded": [
+          {"key": "client", "value": "{{clientId}}"}, {"key": "p", "value": "a&b=c+d {{x y}}!"}]}}
+        """)
+        XCTAssertEqual(r.body, "client={{clientId}}&p=a%26b%3Dc%2Bd%20{{x y}}!")
+    }
+
+    func testUnsupportedAuthDoesNotSendTheCollectionsCredentials() throws {
+        let parent = #"{"type": "bearer", "bearer": [{"key": "token", "value": "COLLECTION"}]}"#
+        let (_, digest) = try single(#"{"url": "https://x.test", "auth": {"type": "digest", "digest": []}}"#, auth: parent)
+        XCTAssertNil(digest.auth)
+        XCTAssertEqual(digest.unsupportedAuth, "digest")
+        let (_, oauth) = try single(#"{"url": "https://x.test", "auth": {"type": "oauth2", "oauth2": [{"key": "accessToken", "value": "MINE"}]}}"#, auth: parent)
+        guard case .bearer("MINE")? = oauth.auth else { return XCTFail("\(String(describing: oauth.auth))") }
+    }
+
+    func testLiteralQueryApiKeyBecomesASecretVariable() throws {
+        let auth = #"{"type": "apikey", "apikey": {"key": "key", "value": "S3CR&T", "in": "query"}}"#
+        let (c, r) = try single(#"{"url": "https://x.test/a?b=1"}"#, auth: auth)
+        XCTAssertEqual(r.url, "https://x.test/a?b=1&key={{apikey_key_2}}", "the name avoids the collection's own variables")
+        XCTAssertEqual(c.variables.last, .init(key: "apikey_key_2", value: "S3CR&T", isSecret: true))
+        XCTAssertEqual(c.variables.count, 2)
+    }
 }

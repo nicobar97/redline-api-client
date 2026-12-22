@@ -19,8 +19,14 @@ public struct ApiProjection: Sendable {
 
     public var resolver: SchemaResolver { SchemaResolver(document: document) }
 
-    public var title: String { info["title"]?.stringValue ?? "Untitled API" }
-    public var version: String { info["version"]?.stringValue ?? "" }
+    public var title: String { Self.text(info["title"]) ?? "Untitled API" }
+    public var version: String { Self.text(info["version"]) ?? "" }
+
+    /// Unquoted in YAML, `version: 1.10` is a number.
+    private static func text(_ value: JSONValue?) -> String? {
+        if case .number(let lexeme)? = value { return lexeme }
+        return value?.stringValue
+    }
 }
 
 public struct ApiOperation: Identifiable, Sendable {
@@ -218,13 +224,16 @@ public enum Projector {
             }
         }
 
+        let refs = Set(externalRefs)
+        diagnostics += refs.filter { $0.hasPrefix("#") }.sorted().map { "The reference '\($0)' points to nothing in this document" }
+
         return ApiProjection(
             openapiVersion: version,
             info: root["info"] ?? .object(JSONObject()),
             servers: root["servers"]?.arrayValue ?? [],
             operations: operations,
             schemas: schemas,
-            externalRefs: Array(Set(externalRefs)).sorted(),
+            externalRefs: refs.filter { !$0.hasPrefix("#") }.sorted(),
             diagnostics: diagnostics,
             document: effective
         )
@@ -320,7 +329,7 @@ extension Projector {
 
 /// Resolves local `$ref`s (JSON Pointer within the document). External refs are
 /// recorded, never fetched implicitly (brief §11 security; fetching is an explicit,
-/// guarded operation).
+/// guarded operation). Local refs that point to nothing are recorded with them.
 struct RefResolver {
     let document: JSONValue
     static let maxDepth = 64
@@ -331,7 +340,12 @@ struct RefResolver {
         if ref.hasPrefix("#") {
             let pointer = String(ref.dropFirst())
             if trail.contains(ref) { return value } // cycle: leave the $ref node as-is
-            guard let target = resolvePointer(pointer) else { return value }
+            // A URI fragment is percent-encoded (`Page%3CUser%3E`); some documents
+            // write a key that contains `%` as is.
+            guard let target = pointer.removingPercentEncoding.flatMap(resolvePointer) ?? resolvePointer(pointer) else {
+                externalRefs.append(ref)
+                return value
+            }
             var resolved = resolve(target, externalRefs: &externalRefs, trail: trail + [ref])
             // OAS 3.1: siblings of $ref (e.g. summary/description) override the target.
             if var resolvedObj = resolved.objectValue {

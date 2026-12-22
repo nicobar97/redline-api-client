@@ -67,11 +67,14 @@ public enum CodeSnippetGenerator {
 
     // MARK: Shell
 
-    /// `curl -X METHOD 'url' \` with one `-H` per header and `--data` for the body.
+    /// `curl -X METHOD 'url' \` with one `-H` per header and `--data-raw` for the body.
     static func curl(_ r: SnippetRequest) -> String {
-        var parts = ["curl -X \(r.method) \(shellQuoted(r.url))"]
+        // `-X HEAD` makes curl wait for a body that never comes.
+        let method = r.method == "HEAD" && r.body == nil ? "--head" : "-X \(r.method)"
+        var parts = ["curl \(method) \(shellQuoted(r.url))"]
         for header in r.headers { parts.append("-H \(shellQuoted("\(header.name): \(header.value)"))") }
-        if let body = r.body { parts.append("--data \(shellQuoted(body))") }
+        // `--data` would read a body that starts with `@` from a file.
+        if let body = r.body { parts.append("--data-raw \(shellQuoted(body))") }
         return parts.joined(separator: " \\\n  ")
     }
 

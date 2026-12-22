@@ -4,13 +4,17 @@ import ContractKit
 
 @main
 struct RedlineApp: App {
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model: AppModel
-    @AppStorage(PreferenceKey.appearance) private var appearance = AppAppearance.system.rawValue
-    @AppStorage(PreferenceKey.accent) private var accent = AppAccent.standard.rawValue
+    @Preference(PreferenceKey.appearance) private var appearance = AppAppearance.system.rawValue
+    @Preference(PreferenceKey.accent) private var accent = AppAccent.standard.rawValue
 
     init() {
+        PlainTextInput.apply()
         do {
-            _model = State(initialValue: try AppModel.openDefaultWorkspace())
+            let model = try AppModel.openDefaultWorkspace()
+            _model = State(initialValue: model)
+            AppDelegate.model = model
         } catch {
             fatalError("Could not open workspace: \(error)")
         }
@@ -41,6 +45,32 @@ struct RedlineApp: App {
                 .appAccent(tint)
         }
         .commands { RedlineCommands(model: model, appearance: $appearance) }
+    }
+}
+
+/// Asks before quitting with unsaved requests: they live in memory only, and quitting
+/// (or an update relaunching the app) dropped them without a word.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    @MainActor static weak var model: AppModel?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model = Self.model else { return .terminateNow }
+        model.persistPendingAuth()
+        let unsaved = model.openTabs.map(\.id).filter(model.isDirty)
+        guard !unsaved.isEmpty else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = unsaved.count == 1
+            ? "Save the changes to 1 request before quitting?"
+            : "Save the changes to \(unsaved.count) requests before quitting?"
+        alert.informativeText = "Your changes will be lost if you don't save them."
+        alert.addButton(withTitle: "Save All")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Don’t Save").hasDestructiveAction = true
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return model.saveAll(unsaved) ? .terminateNow : .terminateCancel
+        case .alertThirdButtonReturn: return .terminateNow
+        default: return .terminateCancel
+        }
     }
 }
 

@@ -52,10 +52,12 @@ extension AppModel {
             case .notModified:
                 if interactive { statusMessage = "\(collection.name): remote unchanged (304)" }
             case .updated(let data, let etag, let lastModified):
-                let (snapshot, isNew) = try store.sources.addSnapshot(sourceId: source.id, data: data,
-                                                                      etag: etag, lastModified: lastModified)
+                let update = try store.sources.storeSnapshot(sourceId: source.id, data: data,
+                                                             etag: etag, lastModified: lastModified)
+                let snapshot = update.snapshot
                 reloadSources()
-                guard isNew else {
+                // Not `isNew`: a provider going back to an earlier version is a change too.
+                guard update.changedCurrent else {
                     if interactive { statusMessage = "\(collection.name): remote content identical to current snapshot" }
                     return
                 }
@@ -66,7 +68,7 @@ extension AppModel {
                 let newSource = try cachedSnapshotValue(sourceId: source.id, hash: snapshot.hash)
                 let sourceOverlay = collectionId == selectedCollectionId
                     ? overlay
-                    : ((try? store.loadOverlay(sourceId: source.id)) ?? .emptyCustomizations)
+                    : (readableOverlay(source.id) ?? .emptyCustomizations)
                 let report = Reconciler.reconcile(overlay: sourceOverlay, oldSource: oldSource, newSource: newSource)
                 // Surface the report when the user asked, or when customizations
                 // need attention — never silently discard (brief §9).
@@ -79,7 +81,7 @@ extension AppModel {
             }
         } catch {
             if interactive {
-                errorMessage = "Sync failed: \(error)"
+                errorMessage = "Sync failed: \((error as? LocalizedError)?.errorDescription ?? String(describing: error))"
             } else {
                 let message = "Polling \(collection.name) failed: \(error)"
                 if statusMessage != message { statusMessage = message }

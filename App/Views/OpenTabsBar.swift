@@ -62,8 +62,8 @@ struct OpenTabsBar: View {
 private struct TabChip: View {
     @Environment(AppModel.self) private var model
     let tab: AppModel.RequestTab
-    @AppStorage(PreferenceKey.tabPreview) private var previewEnabled = true
-    @AppStorage(PreferenceKey.tabPreviewDelay) private var previewDelay = TabPreviewDelay.standard.rawValue
+    @Preference(PreferenceKey.tabPreview) private var previewEnabled = true
+    @Preference(PreferenceKey.tabPreviewDelay) private var previewDelay = TabPreviewDelay.standard.rawValue
     @Environment(\.accent) private var accent
     @State private var hovering = false
     /// Set by a click: no preview for this tab until the pointer leaves it, so

@@ -25,8 +25,26 @@ public struct SchemaResolver: Sendable {
     /// The last component of a local `$ref` (`#/components/schemas/Pet` → `Pet`).
     public static func refName(_ schema: JSONValue) -> String? {
         guard let ref = schema["$ref"]?.stringValue, ref.hasPrefix("#") else { return nil }
-        return ref.split(separator: "/").last.map { $0.replacingOccurrences(of: "~1", with: "/")
+        return (ref.removingPercentEncoding ?? ref).split(separator: "/").last.map { $0.replacingOccurrences(of: "~1", with: "/")
                                                       .replacingOccurrences(of: "~0", with: "~") }
+    }
+}
+
+/// `resolve` for one walk over a schema, following each plain `$ref` only once: every
+/// lookup scans the document's components, and a body can repeat a type thousands of times.
+struct CachingResolver {
+    let resolver: SchemaResolver?
+    private var resolved: [String: JSONValue] = [:]
+
+    init(_ resolver: SchemaResolver?) { self.resolver = resolver }
+
+    mutating func resolve(_ schema: JSONValue) -> JSONValue {
+        guard let resolver, let object = schema.objectValue, let ref = object["$ref"]?.stringValue else { return schema }
+        guard object.count == 1 else { return resolver.resolve(schema) }
+        if let known = resolved[ref] { return known }
+        let value = resolver.resolve(schema)
+        resolved[ref] = value
+        return value
     }
 }
 
@@ -109,20 +127,22 @@ public enum SchemaValidator {
     public static func validate(_ value: JSONValue, against schema: JSONValue,
                                 resolver: SchemaResolver? = nil,
                                 direction: SchemaDirection = .request) -> [SchemaIssue] {
-        var walker = Walker(resolver: resolver, direction: direction)
+        var walker = Walker(refs: CachingResolver(resolver), direction: direction)
         walker.check(value, schema, path: "$", trail: [])
         return walker.issues
     }
 
     struct Walker {
-        let resolver: SchemaResolver?
+        var refs: CachingResolver
         let direction: SchemaDirection
         var issues: [SchemaIssue] = []
         var budget = 20_000
+        /// Out of budget: part of the value was left unchecked.
+        var isIncomplete = false
 
         mutating func check(_ value: JSONValue, _ raw: JSONValue, path: String, trail: [String]) {
             budget -= 1
-            guard budget > 0 else { return }
+            guard budget > 0 else { isIncomplete = true; return }
             // `trail` holds the refs followed for this same value: a repeat means a
             // schema that references itself without descending (A: allOf [A]). It is
             // reset for child values, so recursive schemas validate values of any depth.
@@ -131,20 +151,24 @@ public enum SchemaValidator {
                 if trail.contains(ref) { return }
                 trail.append(ref)
             }
-            let schema = resolver?.resolve(raw) ?? raw
+            let schema = refs.resolve(raw)
             guard schema.objectValue != nil else { return }        // `true`/`{}`-like schemas accept anything
 
             if let allOf = schema["allOf"]?.arrayValue {
                 for member in allOf { check(value, member, path: path, trail: trail) }
             }
             if let anyOf = schema["anyOf"]?.arrayValue, !anyOf.isEmpty {
-                if !anyOf.contains(where: { matches(value, $0, trail: trail) }) {
+                // Stops at the first match, or at the first branch too large to check.
+                if !anyOf.contains(where: { matches(value, $0, trail: trail) != false }) {
                     issues.append(SchemaIssue(path: path, message: "doesn't match any of the allowed shapes (anyOf)"))
                 }
             }
             if let oneOf = schema["oneOf"]?.arrayValue, !oneOf.isEmpty {
-                let count = oneOf.filter { matches(value, $0, trail: trail) }.count
-                if count == 0 {
+                let results = oneOf.map { matches(value, $0, trail: trail) }
+                let count = results.filter { $0 == true }.count
+                if results.contains(nil) {
+                    // Too large to check in full: no verdict rather than a false one.
+                } else if count == 0 {
                     issues.append(SchemaIssue(path: path, message: "doesn't match any of the allowed shapes (oneOf)"))
                 } else if count > 1 {
                     issues.append(SchemaIssue(path: path, message: "matches \(count) shapes; oneOf allows exactly one"))
@@ -201,13 +225,13 @@ public enum SchemaValidator {
             let properties = schema["properties"]?.objectValue
             for name in schema["required"]?.arrayValue?.compactMap(\.stringValue) ?? [] where !object.contains(name) {
                 // A required readOnly property is not expected in a request (and vice versa).
-                if let property = properties?[name], direction.excludes(resolver?.resolve(property) ?? property) { continue }
+                if let property = properties?[name], direction.excludes(refs.resolve(property)) { continue }
                 issues.append(SchemaIssue(path: path, message: "missing required property \"\(name)\""))
             }
             for (key, child) in object.entries {
                 let childPath = Self.childPath(path, key)
                 if let property = properties?[key] {
-                    let resolved = resolver?.resolve(property) ?? property
+                    let resolved = refs.resolve(property)
                     if direction == .request, resolved["readOnly"]?.boolValue == true {
                         issues.append(SchemaIssue(path: childPath, message: "is read-only; the server ignores or rejects it in a request"))
                     }
@@ -249,12 +273,15 @@ public enum SchemaValidator {
             }
         }
 
-        /// Whether `value` satisfies `schema`, without recording issues.
-        mutating func matches(_ value: JSONValue, _ schema: JSONValue, trail: [String]) -> Bool {
-            var probe = Walker(resolver: resolver, direction: direction, budget: budget / 4)
+        /// Whether `value` satisfies `schema`, without recording issues. Nil when the
+        /// budget ran out before a problem was found.
+        mutating func matches(_ value: JSONValue, _ schema: JSONValue, trail: [String]) -> Bool? {
+            var probe = Walker(refs: refs, direction: direction, budget: budget / 4)
             probe.check(value, schema, path: "$", trail: trail)
             budget -= max(0, budget / 4 - probe.budget)
-            return probe.issues.isEmpty
+            refs = probe.refs
+            if !probe.issues.isEmpty { return false }
+            return probe.isIncomplete ? nil : true
         }
 
         func typeMatches(_ value: JSONValue, _ schema: JSONValue) -> Bool {

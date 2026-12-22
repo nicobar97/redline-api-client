@@ -16,7 +16,8 @@ extension AppModel {
     /// Returns false (and reports) when the Overlay could not be written.
     @discardableResult
     func commitOverlayEdit(sourceId: String, _ mutate: (inout OverlayAuthor) -> Void) -> Bool {
-        var author = OverlayAuthor(document: (try? store.loadOverlay(sourceId: sourceId)) ?? .emptyCustomizations)
+        guard let current = readableOverlay(sourceId) else { return false }
+        var author = OverlayAuthor(document: current)
         mutate(&author)
         do {
             try store.saveOverlay(author.document, sourceId: sourceId)
@@ -31,13 +32,31 @@ extension AppModel {
         }
     }
 
+    /// A source's Overlay. One that can't be read is set aside (and reported) before an
+    /// empty one is used: the next edit used to replace it, customizations and all. Nil
+    /// when it can't be set aside, so nothing gets written over it.
+    func readableOverlay(_ sourceId: String) -> OverlayDocument? {
+        do {
+            return try store.loadOverlay(sourceId: sourceId)
+        } catch {
+            do {
+                let file = try store.moveOverlayAside(sourceId: sourceId)
+                errorMessage = "This collection's customizations couldn't be read. The file was kept: \(file?.path ?? "")\n\n\(error)"
+                return .emptyCustomizations
+            } catch {
+                errorMessage = "This collection's customizations can't be read or replaced: \(error)"
+                return nil
+            }
+        }
+    }
+
     /// The operation a request reference points at, projected from its own source.
     func operation(forRefId refId: String) -> ApiOperation? {
         guard let (_, ref) = clientData.collections.reference(withId: refId) else { return nil }
         if ref.sourceId == selectedSourceId {
             return operation(method: ref.method, path: ref.path)
         }
-        guard let (doc, _) = try? store.effectiveDocument(sourceId: ref.sourceId),
+        guard let doc = effectiveDocument(sourceId: ref.sourceId),
               let projection = try? Projector.project(doc) else { return nil }
         return projection.operations.first { $0.method == ref.method.uppercased() && $0.path == ref.path }
     }
@@ -171,7 +190,9 @@ extension AppModel {
     func beginDuplicate(op: ApiOperation, collectionId: String) {
         pendingCreation = RequestCreation(
             collectionId: collectionId, folderId: nil, method: op.method,
-            path: op.path + "-copy", summary: "Copy of \(op.summary ?? op.id)", copyOf: op)
+            path: clientData.collections.first { $0.id == collectionId }?.sourceId
+                .map { uniquePath(op.path + "-copy", method: op.method, sourceId: $0) } ?? op.path + "-copy",
+            summary: "Copy of \(op.summary ?? op.id)", copyOf: op)
     }
 
     /// Creates the operation in the OpenAPI Overlay (so it survives sync and appears
@@ -186,7 +207,12 @@ extension AppModel {
         let method = creation.method.uppercased()
         // Never overwrite: a second GET /x would otherwise replace the first one.
         guard !operationExists(method: method, path: path, sourceId: sourceId) else {
-            errorMessage = "\(method) \(path) already exists in this collection. Choose another path."
+            if creation.copyOf == nil, collection.items.reference(method: method, path: path) == nil {
+                pendingCreation = nil
+                reattach(method: method, path: path, collectionId: collection.id, folderId: creation.folderId)
+            } else {
+                errorMessage = "\(method) \(path) already exists in this collection. Choose another path."
+            }
             return
         }
         let saved = commitOverlayEdit(sourceId: sourceId) { author in

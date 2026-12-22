@@ -7,6 +7,9 @@ protocol SecretStoring: AnyObject {
     func read(account: String) -> String?
     func save(_ value: String, account: String)
     func delete(account: String)
+    /// Deletes those of `accounts` that exist, listing the stored ones once instead of
+    /// asking for each (deleting a large collection names thousands of accounts).
+    func delete(accounts: Set<String>)
 }
 
 /// Keychain account names in one place: a typo here would silently orphan a secret.
@@ -14,6 +17,10 @@ enum SecretAccount {
     static func environment(_ environmentId: String, _ name: String) -> String { "\(environmentId).\(name)" }
     static func collection(_ collectionId: String, _ name: String) -> String { "collection.\(collectionId).\(name)" }
     static func auth(_ requestKey: String) -> String { "auth.\(requestKey)" }
+    /// A request's own cookies.
+    static func cookies(_ requestKey: String) -> String { "cookies.\(requestKey)" }
+    /// The cookies servers set for a collection's requests.
+    static func cookieJar(_ collectionId: String) -> String { "cookiejar.\(collectionId)" }
 }
 
 /// Secrets live in the Keychain, never in workspace files (brief §3.3).
@@ -46,6 +53,22 @@ final class KeychainStore: SecretStoring {
 
     func delete(account: String) {
         SecItemDelete(baseQuery(account: account) as CFDictionary)
+    }
+
+    func delete(accounts: Set<String>) {
+        guard !accounts.isEmpty else { return }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+        ]
+        var result: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let items = result as? [[String: Any]] else { return }
+        for case let account as String in items.map({ $0[kSecAttrAccount as String] }) where accounts.contains(account) {
+            delete(account: account)
+        }
     }
 
     private func baseQuery(account: String) -> [String: Any] {
@@ -96,5 +119,10 @@ final class CachedSecretStore: SecretStoring {
         guard cache[account] != .absent else { return }
         backing.delete(account: account)
         cache[account] = .absent
+    }
+
+    func delete(accounts: Set<String>) {
+        backing.delete(accounts: accounts)
+        for account in accounts { cache[account] = .absent }
     }
 }

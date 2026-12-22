@@ -130,6 +130,17 @@ public struct JSONObject: Equatable, Sendable {
         }
     }
 
+    /// Changes the value of `key` in place, without copying it. False when absent.
+    @discardableResult
+    mutating func modify(_ key: String, _ change: (inout JSONValue) -> Void) -> Bool {
+        guard let i = entries.firstIndex(where: { $0.key == key }) else { return false }
+        change(&entries[i].value)
+        return true
+    }
+
+    /// Adds a member known to be absent, without searching for it again.
+    mutating func append(_ key: String, _ value: JSONValue) { entries.append((key, value)) }
+
     @discardableResult
     public mutating func remove(_ key: String) -> JSONValue? {
         guard let i = entries.firstIndex(where: { $0.key == key }) else { return nil }

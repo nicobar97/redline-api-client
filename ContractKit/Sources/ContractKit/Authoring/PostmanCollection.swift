@@ -26,6 +26,9 @@ public struct PostmanCollection: Sendable {
         public var body: String?
         /// Effective auth after inheritance; nil means none.
         public var auth: AuthProfile?
+        /// Postman's name for the request's auth when Redline can't send it (`digest`,
+        /// `hawk`, an OAuth 2 setup without a token). `auth` is nil then.
+        public var unsupportedAuth: String?
     }
 
     public indirect enum Item: Sendable {
@@ -39,6 +42,8 @@ public struct PostmanCollection: Sendable {
     }
 
     public var name: String
+    /// Its variables, plus a secret one for each API key that Postman sends in the query
+    /// string: requests carry `name={{apikey_name}}`, never the key itself.
     public var variables: [Variable]
     /// The collection-level auth (nil when none, or when it is a query-string API key,
     /// which is folded into each request's URL instead).
@@ -59,7 +64,7 @@ public struct PostmanCollection: Sendable {
 
     public static func parse(_ document: JSONValue) throws -> PostmanCollection {
         guard isPostmanCollection(document) else { throw ParseError.notAPostmanCollection }
-        let variables: [Variable] = (document["variable"]?.arrayValue ?? []).compactMap { variable in
+        var variables: [Variable] = (document["variable"]?.arrayValue ?? []).compactMap { variable in
             guard let key = variable["key"]?.stringValue ?? variable["id"]?.stringValue, !key.isEmpty,
                   variable["disabled"]?.boolValue != true else { return nil }
             return Variable(key: key, value: text(variable["value"]) ?? "",
@@ -68,11 +73,12 @@ public struct PostmanCollection: Sendable {
         let rootAuth = auth(document["auth"], inherited: .none)
         var collectionAuth: AuthProfile?
         if case .profile(let profile) = rootAuth { collectionAuth = profile }
+        let items = items(document["item"]?.arrayValue ?? [], inheritedAuth: rootAuth, variables: &variables)
         return PostmanCollection(
             name: document["info"]?["name"]?.stringValue ?? "Postman Collection",
             variables: variables,
             auth: collectionAuth,
-            items: items(document["item"]?.arrayValue ?? [], inheritedAuth: rootAuth))
+            items: items)
     }
 
     // MARK: Items
@@ -83,25 +89,27 @@ public struct PostmanCollection: Sendable {
         case none
         case profile(AuthProfile)
         case query(name: String, value: String)
+        case unsupported(String)
     }
 
-    private static func items(_ values: [JSONValue], inheritedAuth: Auth) -> [Item] {
+    private static func items(_ values: [JSONValue], inheritedAuth: Auth, variables: inout [Variable]) -> [Item] {
         values.compactMap { value in
             let name = value["name"]?.stringValue ?? "Untitled"
             if let children = value["item"]?.arrayValue {
                 let folderAuth = auth(value["auth"], inherited: inheritedAuth)
-                return .folder(name: name, items: items(children, inheritedAuth: folderAuth))
+                return .folder(name: name, items: items(children, inheritedAuth: folderAuth, variables: &variables))
             }
             guard let request = value["request"] else { return nil }
-            return .request(self.request(request, name: name, inheritedAuth: inheritedAuth))
+            return .request(self.request(request, name: name, inheritedAuth: inheritedAuth, variables: &variables))
         }
     }
 
-    private static func request(_ value: JSONValue, name: String, inheritedAuth: Auth) -> Request {
+    private static func request(_ value: JSONValue, name: String, inheritedAuth: Auth,
+                                variables: inout [Variable]) -> Request {
         // v2 allows a bare URL string as the whole request.
         if let url = value.stringValue {
             return applying(inheritedAuth, to: Request(name: name, method: "GET", url: url, pathVariables: [:],
-                                                       headers: [:], body: nil, auth: nil))
+                                                       headers: [:], body: nil, auth: nil), variables: &variables)
         }
         var headers: [String: String] = [:]
         for header in value["header"]?.arrayValue ?? [] where header["disabled"]?.boolValue != true {
@@ -116,19 +124,36 @@ public struct PostmanCollection: Sendable {
         let request = Request(name: name,
                               method: (value["method"]?.stringValue ?? "GET").uppercased(),
                               url: url, pathVariables: pathVariables, headers: headers, body: body, auth: nil)
-        return applying(auth(value["auth"], inherited: inheritedAuth), to: request)
+        return applying(auth(value["auth"], inherited: inheritedAuth), to: request, variables: &variables)
     }
 
-    private static func applying(_ auth: Auth, to request: Request) -> Request {
+    private static func applying(_ auth: Auth, to request: Request, variables: inout [Variable]) -> Request {
         var request = request
         switch auth {
         case .none: break
         case .profile(let profile): request.auth = profile
         case .query(let name, let value):
             let separator = request.url.contains("?") ? "&" : "?"
-            request.url += separator + name + "=" + value
+            request.url += separator + name + "=" + queryReference(name: name, value: value, variables: &variables)
+        case .unsupported(let type): request.unsupportedAuth = type
         }
         return request
+    }
+
+    /// A credential must not be written into the Overlay, where the URL ends up: it
+    /// becomes a secret variable. A value that already is a `{{reference}}` stays.
+    private static func queryReference(name: String, value: String, variables: inout [Variable]) -> String {
+        guard !value.isEmpty, !value.contains("{{") else { return value }
+        let base = "apikey_" + String(name.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "_" })
+        var key = base
+        var number = 2
+        while let existing = variables.first(where: { $0.key == key }) {
+            if existing.isSecret, existing.value == value { return "{{\(key)}}" }
+            key = "\(base)_\(number)"
+            number += 1
+        }
+        variables.append(Variable(key: key, value: value, isSecret: true))
+        return "{{\(key)}}"
     }
 
     // MARK: URL
@@ -184,10 +209,7 @@ public struct PostmanCollection: Sendable {
             }
             return (raw, type)
         case "urlencoded":
-            let pairs = fields(value["urlencoded"]).map { key, val in
-                (key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? key) + "="
-                    + (val.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? val)
-            }
+            let pairs = fields(value["urlencoded"]).map { formEncoded($0) + "=" + formEncoded($1) }
             return pairs.isEmpty ? (nil, nil) : (pairs.joined(separator: "&"), "application/x-www-form-urlencoded")
         case "formdata":
             // Text fields only; file parts can't be carried as an example.
@@ -204,6 +226,22 @@ public struct PostmanCollection: Sendable {
         default:
             return (nil, nil)
         }
+    }
+
+    /// Percent-encodes form text, leaving `{{variables}}` readable for substitution.
+    private static func formEncoded(_ text: String) -> String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&=+")
+        func encoded(_ part: Substring) -> String {
+            part.addingPercentEncoding(withAllowedCharacters: allowed) ?? String(part)
+        }
+        var result = ""
+        var rest = text[...]
+        while let open = rest.range(of: "{{"), let close = rest[open.upperBound...].range(of: "}}") {
+            result += encoded(rest[..<open.lowerBound]) + rest[open.lowerBound..<close.upperBound]
+            rest = rest[close.upperBound...]
+        }
+        return result + encoded(rest)
     }
 
     private static func fields(_ value: JSONValue?, textOnly: Bool = false) -> [(String, String)] {
@@ -238,8 +276,11 @@ public struct PostmanCollection: Sendable {
             return .profile(.awsSignature(.init(accessKey: field("accessKey"), secretKey: field("secretKey"),
                                                 sessionToken: field("sessionToken"), region: field("region"),
                                                 service: field("service"))))
+        case "oauth2" where !field("accessToken").isEmpty && field("addTokenTo") != "queryParams":
+            return .profile(.bearer(token: field("accessToken")))
         default:
-            return inherited
+            // Never the parent's: that would send another credential than Postman does.
+            return .unsupported(type)
         }
     }
 

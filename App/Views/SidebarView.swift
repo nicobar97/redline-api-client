@@ -363,7 +363,7 @@ private struct SidebarRows: View {
     /// Read once here for every row's selection bubble: each bubble used to hold
     /// its own `@AppStorage` (a UserDefaults observer) and environment read, set up
     /// again for every row the List realized while scrolling.
-    @AppStorage(PreferenceKey.motion) private var motion = MotionSpeed.standard.rawValue
+    @Preference(PreferenceKey.motion) private var motion = MotionSpeed.standard.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let searchText: String
 
@@ -393,15 +393,14 @@ private struct SidebarRows: View {
                            summary: operation?.summary ?? ref.displayName,
                            hasOperation: operation != nil,
                            isDirty: model.isDirty(ref.id),
-                           status: inOpenSource
-                               ? model.lastStatusByOperation["\(ref.method.uppercased()) \(ref.path)"] : nil)
+                           status: model.lastStatusByRequest[ref.id])
                     .equatable()
                     .sidebarRow(tag: ref.id, selected: selected == ref.id, animation: bubble)
             case .draft(let draft):
                 let key = RequestKey.draft(draft.id)
                 DraftRow(draft: draft, collectionId: row.collectionId, parentFolderId: row.parentFolderId,
                          depth: row.depth, isDirty: model.isDirty(key),
-                         status: model.lastStatusByOperation[key])
+                         status: model.lastStatusByRequest[key])
                     .sidebarRow(tag: key, selected: selected == key, animation: bubble)
             }
         }
@@ -803,7 +802,7 @@ private struct RequestRow: View, Equatable {
                 }
                 Button("Copy URL") {
                     guard let operation else { return }
-                    Pasteboard.copy(model.previewURL(for: operation))
+                    Pasteboard.copy(model.previewURL(for: operation, key: reference.id))
                     model.statusMessage = "URL copied"
                 }
                 Button("Restore Customizations") {
