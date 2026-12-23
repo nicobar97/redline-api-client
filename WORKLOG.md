@@ -1909,3 +1909,21 @@ as malware after about a week.
 - Known limits: created requests on the same path share one Overlay action; 5,000
   created requests take ~0.4 s to apply; the body tab still rebuilds its schema example on
   each keystroke.
+
+### Releases signed with a self-signed certificate
+
+User doesn't want to pay for a Developer ID and asked for scripts and CI to self-sign.
+The 0.5.0 run had failed: `MAC_CERT_P12` held no valid identity (it dates from the day
+the old Apple Development certificate was revoked).
+
+- `scripts/signing-certificate.sh` (create / import / status), `scripts/sign-app.sh`
+  (signs inside-out, then checks that every binary carries the certificate);
+  `release.sh` builds unsigned and calls it; `setup-release-ci.sh` uploads only that
+  certificate (it used to export every identity in the login keychain) and has
+  `--cert-only`. The workflow no longer changes the keychain search list.
+- Install notes said Control-click → Open, which macOS no longer accepts: now Open Anyway.
+- Checked with throwaway certificates: create, import, the workflow's import step,
+  Release build, signing, launch with Sparkle loaded (isolated workspace). An app
+  updated under the same certificate reads its Keychain items without a prompt; one
+  that moves from the Apple certificate is asked.
+- Not checked: the workflow on GitHub, and a real Sparkle update from 0.4.0.

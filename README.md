@@ -58,7 +58,7 @@ The name comes from *redlining* a contract: you mark it up, but the original sta
 
 1. Download the latest `.dmg` from [GitHub Releases](https://github.com/nicobar97/redline-api-client/releases/latest).
 2. Open it and drag **Redline** to **Applications**.
-3. The first time, Control-click Redline and choose **Open**. Builds are signed but not notarized yet, so macOS asks once.
+3. Open Redline. Builds are not notarized by Apple, so macOS blocks the first launch: go to **System Settings → Privacy & Security** and click **Open Anyway**.
 
 Redline needs a Mac with **Apple silicon** and **macOS 26 or later**. Earlier macOS versions stay on the last release that supports them (0.3.x). Version 0.1.6 is the last release that runs on Intel Macs.
 

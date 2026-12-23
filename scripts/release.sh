@@ -9,7 +9,9 @@ usage() {
   echo "  RELEASE_TITLE         Title of a release the script creates (default: \"Redline VERSION\");" >&2
   echo "                        an existing release keeps its own title and description" >&2
   echo "  SPARKLE_KEY_FILE      Sparkle EdDSA private key file, instead of the login Keychain" >&2
-  echo "  RELEASE_SIGN_IDENTITY Code-signing identity (name or SHA-1) for a headless build" >&2
+  echo "  RELEASE_SIGN_IDENTITY SHA-1 of the signing certificate (default: the one from" >&2
+  echo "                        scripts/signing-certificate.sh)" >&2
+  echo "  RELEASE_KEYCHAIN      Keychain that holds it (default: the search list)" >&2
   echo "  RELEASE_DRY_RUN=1     Build, sign and verify everything, then stop: no commit," >&2
   echo "                        tag, push or release" >&2
   exit 2
@@ -35,12 +37,6 @@ KEY_ARGS=()
 if [[ -n "${SPARKLE_KEY_FILE:-}" ]]; then
   [[ -s "$SPARKLE_KEY_FILE" ]] || { echo "SPARKLE_KEY_FILE is empty or missing." >&2; exit 1; }
   KEY_ARGS=(--ed-key-file "$SPARKLE_KEY_FILE")
-fi
-# A named identity overrides the project's automatic signing (CI: the certificate
-# imported into a temporary keychain). Unset: the project's settings apply.
-SIGN_ARGS=()
-if [[ -n "${RELEASE_SIGN_IDENTITY:-}" ]]; then
-  SIGN_ARGS=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=$RELEASE_SIGN_IDENTITY")
 fi
 BRANCH="$(git branch --show-current)"
 [[ "$BRANCH" == "main" ]] || { echo "Release from main (current branch: $BRANCH)." >&2; exit 1; }
@@ -138,7 +134,7 @@ cat >> "$WORK/github-notes.md" <<'EOF'
 
 ## Install
 
-Download the DMG, open it, and drag Redline to Applications. Requires a Mac with Apple silicon and macOS 26 or later. This build is signed with an Apple Development certificate but is not notarized; macOS may require Control-click → Open on first launch.
+Download the DMG, open it, and drag Redline to Applications. Requires a Mac with Apple silicon and macOS 26 or later. This build is not notarized by Apple, so macOS blocks the first launch: open Redline once, then go to System Settings → Privacy & Security and click **Open Anyway**.
 EOF
 fi
 
@@ -172,12 +168,14 @@ xcodebuild -resolvePackageDependencies -project Redline.xcodeproj -scheme Redlin
 # generate_appcast sees the arm64-only binary and marks the update
 # `sparkle:hardwareRequirements` arm64, so Intel Macs stay on the last universal
 # release (0.1.6) instead of installing one that can't launch.
+# Built unsigned, then signed by sign-app.sh: Xcode refuses a self-signed certificate,
+# and its automatic signing can make Apple revoke the certificate of earlier builds.
 xcodebuild -project Redline.xcodeproj -scheme Redline -configuration Release \
   -destination 'generic/platform=macOS' -derivedDataPath "$WORK/DerivedData" \
   ARCHS=arm64 ONLY_ACTIVE_ARCH=NO DEPLOYMENT_POSTPROCESSING=YES STRIP_INSTALLED_PRODUCT=YES \
-  ${SIGN_ARGS[@]+"${SIGN_ARGS[@]}"} build
+  CODE_SIGNING_ALLOWED=NO build
 APP="$WORK/DerivedData/Build/Products/Release/Redline.app"
-codesign --verify --deep --strict "$APP"
+scripts/sign-app.sh "$APP"
 [[ "$(lipo -archs "$APP/Contents/MacOS/Redline")" == "arm64" ]] || {
   echo "Expected an arm64-only app, got: $(lipo -archs "$APP/Contents/MacOS/Redline")" >&2; exit 1;
 }

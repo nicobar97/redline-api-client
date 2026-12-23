@@ -37,15 +37,35 @@ Sparkle's signing tools and options vary by release. Refer to the bundled
 when generating a feed. Keep a secure backup of the private key so future updates
 remain verifiable.
 
+## Signing certificate
+
+Releases are signed with a self-signed certificate, "Redline Release Signing". Apple
+revokes an Apple Development certificate when a newer one replaces it, and macOS can
+then block or remove the apps it signed. Apple can't revoke this one. It is no
+substitute for notarization: a downloaded copy still needs **Open Anyway** in System
+Settings → Privacy & Security.
+
+- **Make it once.** Keep `~/.redline-signing/redline-signing.p12` and its password in a
+  safe place. macOS ties saved secrets to the certificate, so a new one makes every
+  user approve Keychain access again. Another Mac gets it with
+  `scripts/signing-certificate.sh import FILE`.
+- Xcode refuses a certificate Apple didn't issue, so `scripts/release.sh` builds
+  unsigned and `scripts/sign-app.sh` signs the result. Builds from Xcode itself keep
+  the project's automatic signing.
+- The first release signed with it asks existing users for Keychain access, possibly
+  once per saved secret (**Always Allow**).
+
 ## Releasing from GitHub Actions
 
 `.github/workflows/release.yml` runs `scripts/release.sh` on a macOS runner, so a
 release needs no Mac of yours.
 
-One-time setup: run `scripts/setup-release-ci.sh` on the Mac that holds the Sparkle
-key and the signing certificate. It sets the repository secrets `SPARKLE_ED_KEY`,
-`MAC_CERT_P12`, `MAC_CERT_PASSWORD` and `KEYCHAIN_PASSWORD`. Re-run it when the
-certificate is renewed (Apple Development certificates last a year).
+One-time setup, on the Mac that makes the releases:
+
+1. `scripts/signing-certificate.sh create` makes the signing certificate (see below).
+2. `scripts/setup-release-ci.sh` sets the repository secrets `SPARKLE_ED_KEY`,
+   `MAC_CERT_P12`, `MAC_CERT_PASSWORD` and `KEYCHAIN_PASSWORD`. With `--cert-only` it
+   replaces the certificate and leaves the Sparkle key alone.
 
 Each release: on GitHub, **Releases ▸ Draft a new release**. Choose a new tag
 `v<version>` (newer than the last release), write the **title** and the
